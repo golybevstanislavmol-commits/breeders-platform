@@ -47,7 +47,7 @@ const point=fields('id point city address hours note warehouse label');
 const details=fields(`method name phone payment contact for_other address addr_note addr_label date slot point
   paymentLabel payment_review onecPaymentForm orderWarehouse delivery_price version buyer_phone kind feeCents
   recipientName recipientPhone recipientOther recipientScope interval desiredDate pointGeneration city street flat
-  entrance floor intercom warehouse route zoneId kennelId comment wish needsApproval contactRequired paymentForm
+  entrance floor intercom warehouse route zoneId kennelId comment orderNote wish needsApproval contactRequired paymentForm
   collectMoney revision gross discount earned redeliveryCents allowBeforePayment`,{
   applied:[true],buyer:fields('name phone'),addr:fields('city street flat entrance floor intercom note label'),
   pickup_location:point,delivery:fields('zoneId warehouse route price matched'),division:fields('id name'),

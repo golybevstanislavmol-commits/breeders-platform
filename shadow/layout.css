@@ -33,7 +33,8 @@
  .ll-order-line+.ll-order-line{border-top:1px solid var(--line)}
  .ll-order-line:hover{background:var(--subtle)}
  .ll-order-link{color:inherit;text-decoration:none;font-size:17px;line-height:1.3}
- .ll-order-link:hover,.ll-more:hover,.ll-order-head>a:hover{text-decoration:underline}
+ .ll-order-link>a{display:block;color:inherit;text-decoration:none}
+ .ll-order-link>a:hover,.ll-more:hover,.ll-order-head>a:hover{text-decoration:underline}
  .ll-order-link b{display:block;font-weight:720}
  .ll-order-link .ll-photos{margin-top:7px}
  .ll-home>.ll-hint{margin:0 0 12px}

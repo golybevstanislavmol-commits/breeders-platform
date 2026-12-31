@@ -174,7 +174,10 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.match(body,/action="\/application"/);
       await check('/club',200);
     }else await check('/club',403);
-    if(role==='lead')assert.match(body,/Заказы отдела/);
+    if(role==='lead'){
+      assert.equal(auth.to,'/');
+      assert.match((await check('/team',200)).body,/Заказы отдела/);
+    }
     if(roles.shopper(role)){
       const catalog=await check('/catalog?basic=1',200);
       assert.match(catalog.body,/action="\/cart\/add"/);

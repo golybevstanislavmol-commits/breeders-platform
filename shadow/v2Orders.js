@@ -111,6 +111,7 @@ function project({record,channel}){
   check(['pickup','delivery'].includes(d.method)&&
     (['qr_cash','online'].includes(d.payment)||isCustomPayment(d.payment)),wrongTerms);
   const details={version:2,method:d.method,payment:d.payment,feeCents:fee,recipientOther:!!d.recipientOther};
+  if(!desk&&d.orderNote)details.orderNote=text(d.orderNote,500);
   if(details.recipientOther){
     details.recipientName=text(d.recipientName,120);
     details.recipientPhone=normalize(d.recipientPhone,true);

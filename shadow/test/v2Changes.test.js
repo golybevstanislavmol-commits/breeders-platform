@@ -242,6 +242,7 @@ test('V2 до отправки. Редактор и способ оплаты р
   });
   await t.test('Личный заказ из магазина. Смену ответственного проверяем при сохранении и сохраняем автора',async()=>{
     const order=structuredClone(initial);
+    order.record.details.orderNote='Запакуйте отдельно';
     order.session=client;
     order.channel='shop';
     order.key=randomUUID();
@@ -258,6 +259,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.equal(model.canPay,true);
     assert.equal(await get(another),null);
     const record=structuredClone(order.record);
+    record.details.orderNote='Не заменять исходный комментарий';
     record.id=order.key;
     record.total=8017;
     record.items[0].qty=1;
@@ -271,6 +273,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.equal(stored.channel,'shop');
     assert.equal(stored.details.onec_manager_id,2);
     assert.equal(stored.details.deskEditor,2);
+    assert.equal(stored.details.orderNote,order.record.details.orderNote);
     assert.equal(Number(stored.total_cents),801700);
     assert.equal((await get(session)).version,2);
     assert.equal(await get(client),null);

@@ -50,12 +50,12 @@ test('Фильтры допускают только известные поля
 test('Список безопасно выводит адрес до дома и питомник, счётчик не передаёт строки клиенту',async()=>{
  const {index}=fixture();
  const show=(b,role='manager')=>handle({index,session:{...session,role},kind:'orders',post:true,b,send:(code,data)=>({code,data})});
- const screen=await show({q:'№ 100'});
+ const screen=await show({q:'№ 100',scope:'all'});
  assert.equal(screen.code,200);
  assert.match(screen.data,/№ 100 — 200/);assert.match(screen.data,/Тест &lt;Лапы&gt;/);
  assert.match(screen.data,/Лесная, д. 1/);assert.match(screen.data,/30.12.2026/);
  assert.doesNotMatch(screen.data,/secret|00УТ-000200/);
- assert.deepEqual(JSON.parse((await show({preview:'count',q:'200'})).data),{total:1});
+ assert.deepEqual(JSON.parse((await show({preview:'count',q:'200',scope:'all'})).data),{total:1});
  assert.equal((await show({preview:'count'},'owner')).code,403);
  const report=require('../historyProbe').staffLists(index);
  assert.ok(report.render&&report.clientSearch&&report.orderSearch&&report.filter);
@@ -114,7 +114,7 @@ test('Список, кабинет и сводка используют одни
  const key=randomUUID(),doc=randomUUID();
  const record={id:101,user_id:u.id,kind:u.role,status:'new',number:'KM-000101',checkout_key:key,
    total_cents:12345,fee_cents:0,created_at:'2026-12-31T08:00:00Z',doc_ref:doc,doc_number:'00УТ-000333',
-   details:{version:2,kind:u.role,buyer_phone:u.phone,managerName:'Иван',payment:'online',feeCents:0},
+   details:{version:2,kind:u.role,buyer_phone:u.phone,onec_manager_id:11,managerName:'Мария',payment:'online',feeCents:0},
    lines:[{name:'Товар',unit:12345,qty:1}]};
  const {merge}=require('../staffHistory');
  const describe=row=>({...row,label:'Новый',path:'/v2/orders/'+row.checkout_key});
@@ -124,9 +124,9 @@ test('Список, кабинет и сводка используют одни
  assert.equal(merge(merged,[record],describe).visible.length,merged.visible.length);
  const draft=randomUUID(),hidden=randomUUID();
  const trials=[{id:draft,created:'2027-01-01',reviewRole:'manager',buyer:'Клиент',buyerSubject:'u1',
-   phone:u.phone,items:[{qty:1}],details:{feeCents:0},total:123},
+   phone:u.phone,items:[{qty:1}],details:{feeCents:0,onec_manager_id:11},total:123},
    {id:hidden,created:'2027-01-02',reviewRole:'admin',buyer:'Скрытый клиент',total:12}];
- const role='lead',opts={index:merged,store:{orderRevision:2},session:{role},partial:true,trials,
+ const role='lead',opts={index:merged,store:{orderRevision:2},session:{role},orderViewer:{key:'u11'},partial:true,trials,
    send:(code,body)=>{assert.equal(code,200);return body}};
  const page=select({...opts,kind:'orders',state:read({},'orders')});
  assert.equal(page.total,34);
@@ -148,4 +148,34 @@ test('Список, кабинет и сводка используют одни
  assert.match(team,/В работе<strong>32<\/strong>/);
  assert.ok(cabinet.includes('/manager/v2-orders/new?repeat=v2-'+key));
  assert.doesNotMatch(team,/Клиент 0|7900000/);
+});
+
+test('Менеджер и главный начинают со своих заказов, отдел доступен отдельно. Администратор видит весь список',async()=>{
+ const {index}=fixture();
+ const page=(role,b)=>handle({kind:'orders',index,session:{...session,role,identity:{...session.identity,role}},
+   post:!!b,b,send:(code,body)=>{assert.equal(code,200);return body}});
+ for(const role of ['manager','lead']){
+   const initial=await page(role);
+   assert.match(initial,/<option value="mine" selected>Мои заказы<\/option>/);
+   assert.match(initial,/Найдено · 31</);
+   assert.doesNotMatch(initial,/href="\/orders\/100"/);
+   assert.match(initial,/href="\/orders\/101"/);
+   assert.match(await page(role,{q:'№ 100'}),/Найдено · 0</);
+   assert.match(await page(role,{scope:'mine',page:2}),/Найдено · 31</);
+   const team=await page(role,{scope:'all',q:'№ 100'});
+   assert.match(team,/<option value="all" selected>Заказы отдела<\/option>/);
+   assert.match(team,/href="\/orders\/100"/);
+   assert.doesNotMatch(await page(role),/href="\/orders\/100"/);
+ }
+ assert.match(await page('admin'),/Найдено · 32</);
+});
+test('Для проверки роли используется только сохранённая действующая привязка менеджера',()=>{
+ const {index}=fixture(),{orderViewer}=require('../staffAssignment');
+ const who={role:'lead',identity:{id:'shadow.lead',role:'lead',version:'v'}};
+ const store={profiles:new Map([['order-defaults/lead/shadow.lead',{version:'v',manager:'10:2'}]])};
+ Object.assign(index.managers.get(10),{revision:2,ref:'aaaaaaaa-bbbb-cccc-dddd-000000000010'});
+ assert.equal(orderViewer(index,who,store).key,'u10');
+ index.managers.get(10).revision=3;
+ assert.equal(orderViewer(index,who,store),null);
+ assert.equal(orderViewer(index,{...who,identity:{...who.identity,id:'11',live:true}},store).key,'u11');
 });

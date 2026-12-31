@@ -89,6 +89,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
   });
   await t.test('Одновременные повторы одной формы создают один заказ и одну пару заданий',async()=>{
     const ctx=order();
+    ctx.record.details.orderNote='Позвонить заранее';
     const results=await Promise.all(Array.from({length:8},()=>save(structuredClone(ctx))));
     assert.equal(results.filter(r=>!r.duplicate).length,1);
     assert.deepEqual(results[0],{id:101,number:'KM-000101',total_cents:60030,duplicate:false});
@@ -96,6 +97,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     const jobs=await local.query('SELECT target,state FROM v2.queue WHERE order_id=101 ORDER BY target');
     assert.deepEqual(jobs.rows,[{target:'bank',state:'held'},{target:'onec',state:'queued'}]);
     const saved=await one('SELECT * FROM v2.orders WHERE id=101');
+    assert.equal(saved.details.orderNote,ctx.record.details.orderNote);
     assert.equal(saved.details.recipientName,'Покупатель 4');
     assert.equal(saved.details.buyer_phone,phone(4));
     assert.equal(saved.details.warehouseRef,warehouse);
@@ -176,6 +178,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     ctx.buyer.id=5;
     assert.ok((await save(ctx)).id);
     for(const change of [
+      c=>c.record.details.orderNote='я'.repeat(501),
       c=>c.record.items[0].packKey='wrong',
       c=>c.record.items[0].manual=true,
       c=>c.record.items[0].qty++,

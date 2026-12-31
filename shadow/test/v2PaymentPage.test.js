@@ -73,7 +73,7 @@ test('Платёжная страница на локальном HTTP. Толь
   assert.ok(items.body.includes('src="'+image+'" loading="lazy" referrerpolicy="no-referrer"'));
   for(const page of [first,denied])assert.ok(!page.body.includes(image));
   assert.match(items.body,/Доставка · 3,45 ₽/);
-  assert.doesNotMatch(items.body,/Цена назначена|orderId|1234/);
+  assert.doesNotMatch(items.body,/Цена назначена|orderId|1234|href="\/catalog/);
   assert.equal(opens,1);
   assert.equal((await call(path+'/confirm',{ticket:key()})).status,409);
   const go=await call(path+'/confirm',{ticket});

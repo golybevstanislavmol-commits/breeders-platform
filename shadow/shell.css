@@ -133,13 +133,15 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .order-card .oc-body,.order-card .oc-side,.order-card .panel,.order-card .products li>*{min-width:0}
 .order-card .oc-product{flex-wrap:nowrap;gap:10px}
 .order-card .oc-product>div{min-width:0}
+.order-card a.oc-product{color:var(--accent);text-decoration:none;border-radius:10px}
+.order-card a.oc-product:is(:hover,:focus-visible) strong{text-decoration:underline;text-underline-offset:3px}
 .order-card .oc-product small{display:block;color:var(--muted);font-size:13px}
 .order-card .shop-thumb{flex:0 0 52px;width:52px;height:52px;display:grid;place-items:center}
 .order-card .shop-thumb img{height:100%;width:100%;object-fit:contain}
 .order-card .oc-total{font-size:19px;padding:12px 0;border-block:1px solid var(--line);margin-block:14px}
 .order-card dl:empty,.order-card small:empty{display:none}
 .order-card .panel h3{margin:16px 0 6px}
-.order-card .panel dd{min-width:0}
+.order-card .panel dd{min-width:0;overflow-wrap:anywhere;white-space:pre-line}
 .order-card .products li:last-child{border-bottom:0;padding-bottom:0}
 .order-card .columns .panel{order:0}
 @media(max-width:800px){

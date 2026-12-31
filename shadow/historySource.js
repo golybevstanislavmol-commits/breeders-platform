@@ -3,6 +3,7 @@
 // The caller passes the existing source.readOnly wrapper. A complete generation
 // comes from one MVCC snapshot. Nothing here opens a connection or stores a cache.
 const {normalize}=require('./access');
+const {guid}=require('../src/onec/identity');
 const {labels}=require('../src/onec/commentStats');
 const {staleSql,status:paymentStatus}=require('../src/utPaymentView');
 const warehouseLabel=require('../src/warehouseLabel');
@@ -18,12 +19,15 @@ async function scan(db,sql,consume){
   await db.query('CLOSE history_rows');
 }
 
-const blocked=`SELECT lower(trim(job->>'ref')) AS ref FROM public.ut_orders
+// Every reference here stays excluded from the archive. Only a direct
+// order link can also supply the manager of an existing site order.
+const blocked=`SELECT lower(trim(job->>'ref')) AS ref,order_id FROM public.ut_orders
     WHERE job->>'ref' IS NOT NULL
-  UNION ALL SELECT ut_ref::text FROM public.order_payment_links WHERE ut_ref IS NOT NULL
-  UNION ALL SELECT ut_ref::text FROM public.order_payment_pages
-  UNION ALL SELECT ref::text FROM public.archive_orders WHERE data ? 'redacted'`;
-const staff=`SELECT u.id,u.name,m.manager_ref AS ref FROM public.users u
+  UNION ALL SELECT ut_ref::text,NULL FROM public.order_payment_links WHERE ut_ref IS NOT NULL
+  UNION ALL SELECT ut_ref::text,NULL FROM public.order_payment_pages
+  UNION ALL SELECT ref::text,NULL FROM public.archive_orders WHERE data ? 'redacted'
+  ORDER BY order_id DESC NULLS LAST`;
+const staff=`SELECT u.id,u.name,m.manager_ref AS ref,to_jsonb(m)->>'revision' AS revision FROM public.users u
   LEFT JOIN public.ut_managers m ON m.uid=u.id
   WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest`;
 // Propagate a stop to the linked guest and verified numbers. A caller must
@@ -176,8 +180,13 @@ async function readHistory(read){
       (SELECT count(*)::int FROM public.archive_exclusions) AS excluded`);
     if(mode.ro!=='on'||mode.isolation!=='repeatable read')throw Error('source_mode');
     const orders=[],customers=[],managers=[],contacts=new Map(),blockedRefs=new Set(),blockedPhones=new Set();
-    await scan(db,blocked,r=>{if(uuid.test(r.ref))blockedRefs.add(r.ref)});
-    await scan(db,staff,r=>managers.push({id:r.id,name:clean(r.name),ref:r.ref}));
+    const siteRefs=new Set();
+    await scan(db,blocked,r=>{
+      if(!uuid.test(r.ref))return;
+      blockedRefs.add(r.ref);
+      if(r.order_id!=null&&guid(r.ref))siteRefs.add(r.ref);
+    });
+    await scan(db,staff,r=>managers.push({id:r.id,name:clean(r.name),ref:r.ref,...(r.revision!=null&&{revision:Number(r.revision)})}));
     const owners=mode.owners?new Map():null;
     await scan(db,policies(mode),r=>{
       if(r.subject){owners?.set(r.subject,{id:r.manager,admin:r.admin});return}
@@ -226,7 +235,7 @@ async function readHistory(read){
         city,street,warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
         managerRef:null,managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
     });
-    return {orders,customers,contacts:[...contacts.values()],managers,owners,blockedRefs,blockedPhones,excludedCount:mode.excluded};
+    return {orders,customers,contacts:[...contacts.values()],managers,owners,siteRefs,blockedRefs,blockedPhones,excludedCount:mode.excluded};
   });
 }
 module.exports={readHistory,recipientOnly};

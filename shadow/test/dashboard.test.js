@@ -62,14 +62,14 @@ test('Заводчик сохраняет только черновик, дей�
 function account(role){
   const {profile}=fixture(role);
   profile.hasArchive=true;
-  const row={id:'42',order:{id:42,user_id:7,created_at:'2026-01-01',status:'new',total:100,items:[{qty:1}],details:{}},
+  const row={id:'42',order:{id:42,user_id:7,onec_manager_id:11,created_at:'2026-01-01',status:'new',total:100,items:[{qty:1}],details:{}},
     related:{buyer:{id:7,phone:'+70000000000',name:'Тестовый покупатель'},ut:{ref:'A'}},
     ut:{posted:true,ref:'A',totalCents:10000,invoices:[{posted:true,totalCents:11000}]}};
   const store={get:()=>row,currentOrders:()=>[row]};
-  const history={origin:'archive',number:'УТ-123',ref:'a7',order:{name:'Тест <архив>'},uid:7,
+  const history={origin:'archive',number:'УТ-123',ref:'a7',order:{name:'Тест <архив>',managerId:11},uid:7,
     lines:[{qty:1,cancelled:false}],total:24500,date:'2025-12-01',statusLabel:'Доставлен'};
   const index={visible:[{row},history],cards:new Map([[7,{}]])};
-  const render=()=>show({profile,path:'/account',post:false,store,index,phoneNonce:'nonce',
+  const render=(orderViewer={key:'u11'})=>show({profile,path:'/account',post:false,store,index,phoneNonce:'nonce',orderViewer,
     applicationBox:{get:()=>({status:'pending',kind:'owner',city:'Казань'})},
     send:(code,body)=>{assert.equal(code,200);return body}});
   return {profile,render};
@@ -102,6 +102,11 @@ test('В кабинете каждой роли один набор действ
       assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=a7&amp;subject=u7"/);
       assert.match(body,/href="\/manager\/v2-orders\/new\?repeat=42"/);
     }else assert.doesNotMatch(body,/Тестовый покупатель|Тест &lt;архив&gt;|\/history\/|\/manager\//);
+    if(roles.manager(role)){
+      assert.match(body,/Мои заказы/);
+      assert.doesNotMatch(render({key:'u12'}),/class="ll-order-line"/);
+      assert.doesNotMatch(render(null),/class="ll-order-line"/);
+    }
     if(role==='lead')assert.match(body,/Всего заказов · 2/);
     if(role==='applicant')assert.match(body,/На рассмотрении[\s\S]*Владелец питомца · Казань/);
   }

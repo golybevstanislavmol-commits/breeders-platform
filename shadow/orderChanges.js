@@ -128,7 +128,9 @@ async function revise(ctx,{change,record,buyer}){
       // contact preference. Only the verified desk routing belongs here.
       delete d.warehouse;
       Object.assign(d,{buyerName:buyer.name,buyer_phone:buyer.phone,contact:before.contact,
-        wish:before.wish,comment:before.comment,point:d.pickup_location?.point});
+        orderNote:before.orderNote,point:d.pickup_location?.point});
+      if(d.method==='delivery')Object.assign(d,{wish:before.wish,comment:before.comment,
+        addr_note:before.addr_note||before.addr?.note});
     }
     if(!persist(ctx,s,record))return {error:conflict};
   }

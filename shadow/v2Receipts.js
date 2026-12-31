@@ -79,16 +79,16 @@ async function history(db,scope,index,staff,env=process.env){
   const rows=await transaction(db,async()=>{
     const who=await viewer(db,scope,env);
     if(!who||who.staff!==staff)return [];
-    // Pack identifiers are needed only to match the buyer's own repeat.
+    // Keep the original pack for exact product links. Gift quantities are only needed for a repeat.
     const documents=await documentsAvailable(db);
-    const pack=staff?'':", 'id',l->'id','packKey',l->'packKey','offerGiftQty',l->'offerGiftQty','autoGift',l->'autoGift'";
+    const gifts=staff?'':", 'packKey',l->'packKey','offerGiftQty',l->'offerGiftQty','autoGift',l->'autoGift'";
     return (await db.query(`SELECT ${orderFields},o.user_id,o.kind,q.reason AS exchange_reason,
         ${documents?'doc.ref AS doc_ref,doc.number AS doc_number,':''}
         jsonb_build_object('version',2,'feeCents',o.fee_cents,${staffFields},
           'pickup_location',jsonb_build_object('city',o.details#>'{pickup_location,city}',
             'address',o.details#>'{pickup_location,address}')) AS details,
         (SELECT jsonb_agg(jsonb_build_object('name',l->'name','sku',l->'sku',
-            'qty',l->'qty','pack',l->'pack','unit',l->'unit'${pack}) ORDER BY pos)
+            'id',l->'id','qty',l->'qty','pack',l->'pack','unit',l->'unit'${gifts}) ORDER BY pos)
           FROM jsonb_array_elements(o.items) WITH ORDINALITY x(l,pos)) AS lines
       ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${ownerSQL(who)}`,params(who))).rows;
@@ -161,17 +161,17 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
     const order=require('./history').customerOrder(entry,require('./catalog').ready(snapshot)&&
       require('./deskRepeat').matcher(snapshot),p);
     actions=buyer.actions(session,order,snapshot);
-    items=buyer.items(order,who.role,snapshot).map((item,i)=>({...item,supply:row.items[i].supply}));
+    items=buyer.items(order,snapshot).map((item,i)=>({...item,supply:row.items[i].supply}));
   }
   const body=card.render({...p,address:address||p.address},{
-    staff:who.staff,admin:who.role==='admin',snapshot,title,items,actions,edit:!hidden&&changes,token,unavailable:hidden,
+    staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&changes,token,unavailable:hidden,
     delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
       ['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
       ['Покупатель',!who.staff&&d.recipientOther&&d.buyerName],['Телефон покупателя',!who.staff&&d.recipientOther&&d.buyer_phone]],
     deliveryNote:pickup&&point?.note,
     processing:[['Причина проверки',who.role==='admin'&&deliveryReview(row,o.fee_cents)],
       ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
-      ['Маршрут',!pickup&&d.route],['Комментарий к заказу',!hidden&&d.onecNotes?.order],['Для доставки',!hidden&&d.onecNotes?.delivery]],
+      ['Маршрут',!pickup&&d.route]],instructions:who.staff&&d.onecNotes,
     goods:Number(row.goods_cents),fee:o.fee_cents,
     settlement:({bank_paid:'Подтверждена банком',settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
       awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason],

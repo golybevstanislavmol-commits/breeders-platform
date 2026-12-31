@@ -53,6 +53,7 @@
 .sl-row a:not(.sl-target){position:relative}
 .sl-row small{margin-top:3px;color:var(--grey);font-size:12.5px;font-weight:510}
 .sl-row .sl-person{color:var(--deep);font-weight:700}
+.sl-orders .sl-manager>span:not(.sl-no-manager){display:none}
 .sl-row .sl-kennel{color:#265b7b;font-weight:590}
 .sl-price{font-weight:730;text-align:right}
 li .sl-price{font-size:15px}
@@ -103,8 +104,8 @@ html:has(.sl-dialog[open]){overflow:hidden}
 .sl-scroll{max-height:220px;overflow:auto;overscroll-behavior:contain;padding:4px}
 @media(max-width:1200px){
  .sl{--pad:15px}
- .sl-orders{grid-template-columns:1fr 1.35fr 1.15fr 1.8fr 1.12fr .9fr}
- .sl-orders .sl-manager,.sl-chevron{display:none}
+ .sl-orders{grid-template-columns:1fr 1.28fr 1.15fr 1.55fr 1.06fr 1fr .88fr}
+ .sl-chevron{display:none}
  .sl-row{column-gap:11px;font-size:13px}
  .sl-row small,.sl-labels{font-size:12px}
  li .sl-price{font-size:14px}
@@ -124,8 +125,8 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-sort{justify-content:center;min-width:0}
  .sl-sort select{min-width:0}
  .sl-row{padding-block:16px;gap:9px 10px}
- .sl-orders{grid-template-columns:minmax(0,1fr) minmax(96px,40%);grid-template-areas:'id state' 'name price' 'receive receive' 'pay pay' 'alert alert'}
- .sl-orders:not(:has(.sl-warning)){grid-template-areas:'id state' 'name price' 'receive receive' 'pay pay'}
+ .sl-orders{grid-template-columns:minmax(0,1fr) minmax(96px,40%);grid-template-areas:'id state' 'name price' 'receive receive' 'manager manager' 'pay pay' 'alert alert'}
+ .sl-orders:not(:has(.sl-warning)){grid-template-areas:'id state' 'name price' 'receive receive' 'manager manager' 'pay pay'}
  .sl-shopper .sl-orders:not(:has(.sl-warning)){grid-template-columns:minmax(0,1fr) minmax(114px,40%);grid-template-areas:'id state' 'receive receive' 'pay price' 'repeat repeat'}
  .sl-repeat{grid-area:repeat}
  .sl-repeat:empty{display:none}
@@ -141,6 +142,9 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-delivery span{font-weight:630}
  .sl-delivery small{font-size:13px}
  .sl-delivery small:not(.sl-address){padding-left:20px}
+ .sl-orders .sl-manager{grid-area:manager;padding-left:20px;color:var(--grey);font-size:13px;margin-top:-5px}
+ .sl-orders .sl-manager>span:not(.sl-no-manager){display:inline}
+ .sl-orders .sl-manager:has(.sl-no-manager){display:none}
  .sl-row .sl-warning{grid-area:alert;background:#fff4e6;border-radius:7px;padding:5px 8px;justify-self:start;margin:0}
  .sl-pay{grid-area:pay;color:var(--grey);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
  .sl-pay small{margin:0;font-size:13px}

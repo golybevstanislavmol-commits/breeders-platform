@@ -1,6 +1,7 @@
 'use strict';
 const {html,frame,tokenField,rub,time,icon}=require('./view').helpers;
 const {number,path}=require('./staffOrder');
+const {productUrl,thumb}=require('./catalogView');
 const {parse}=require('./deskPhone');
 const {createHash}=require('node:crypto');
 const join=a=>a.filter(Boolean).join(' · ');
@@ -26,11 +27,13 @@ function order(r,{shopper=false,personal=false,actions,snapshot}={}){
  const first=personal&&r.entry.lines[0];
  const product=first&&require('./catalog').ready(snapshot)&&require('./deskRepeat').matcher(snapshot)
    .product(first,r.entry.origin==='archive',true);
+ const href=product&&productUrl(r.entry.row?.order?.details?.kind,product.id);
+ const item=personal&&html`${product&&thumb(html,product,product.original)}<b>${first?.name||'Состав не сохранён'}</b>`;
  const receive=join([r.method,r.due?(r.requested?'На согласовании · ':'')+day(r.due):r.active||r.method?'Дата не указана':'']);
  const title=r.title||(r.number?'№ '+r.number:'Без номера');
  return html`<li class="sl-row sl-orders">
    <div class="sl-id"><a class="sl-target" href="${r.path}">${title}</a>${note(time(r.date))}</div>
-   ${personal?html`<div class="sl-name">${product&&require('./catalogView').thumb(html,product,product.original)}<b>${first?.name||'Состав не сохранён'}</b>
+   ${personal?html`<div class="sl-name">${href?html`<a href="${href}">${item}</a>`:item}
      ${note(r.entry.lines.length>1&&'Ещё позиций · '+(r.entry.lines.length-1))}</div>`:
      !shopper&&identity(r,r.subject&&'/history/'+r.subject)}
    <div class="sl-state"><span class="sl-status" data-tone="${r.tone}">${r.status}</span>
@@ -41,7 +44,7 @@ function order(r,{shopper=false,personal=false,actions,snapshot}={}){
     ${note(r.warehouse&&'Склад · '+r.warehouse)}
     ${!receive&&!r.address&&!r.warehouse&&html`<small>Нет данных о получении</small>`}
    </div>
-   ${!shopper&&html`<div class="sl-manager">${r.manager||'Не указан'}</div>`}
+   ${!shopper&&html`<div class="sl-manager">${r.manager?html`<span>Менеджер · </span>${r.manager}`:html`<span class="sl-no-manager">Не указан</span>`}</div>`}
    <div class="sl-pay"><span title="${r.payLabel}">${r.payMethod}</span>${r.pay&&html`<small class="${r.pay==='Оплачен'?'sl-paid':''}">${r.pay}</small>`}</div>
    <div class="sl-price">${rub(r.total)}${r.provisional&&note('Без доставки')}</div>
    ${shopper?html`<div class="sl-repeat">${actions}</div>`:html`<span class="sl-chevron">${icon('chevron-right',16)}</span>`}
@@ -116,7 +119,7 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  <form method="post" action="${clients?'/clients':'/search'}" role="search" autocomplete="off" data-page="${s.page}">
  ${tokenField(token)}<input type="hidden" name="filters" value="${JSON.stringify(s.f)}"><input type="hidden" name="tab" value="${s.tab}">
  <div class="sl-heading"><h1>${title}</h1>
- ${(m.mine||s.scope==='mine')&&select('scope','Область просмотра',{all:'Весь отдел',mine:clients?'Мои клиенты':'Мои заказы'},s.scope)}
+ ${(m.mine||s.scope==='mine'||!clients&&role!=='admin')&&select('scope','Область просмотра',clients?{all:'Весь отдел',mine:'Мои клиенты'}:{mine:'Мои заказы',all:'Заказы отдела'},s.scope)}
  ${!clients&&html`<a class="new-order" href="/manager/v2-orders">${icon('plus',19)}Создать заказ</a>`}</div>
  ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
  ${role==='admin'&&status?.source==='error'&&html`<p role="alert">Показаны данные последней успешной синхронизации.</p>`}
@@ -136,8 +139,12 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
   <div class="sl-count" role="status">Найдено · ${m.total}</div>
   ${rows.length?html`${headers(kind)}
     <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
-   html`<div class="sl-none"><h2>Совпадений нет</h2><p>Измените запрос или условия отбора.</p>
-     ${!n&&html`<button type="button" data-all>Показать все</button>`}</div>`}
+   !clients&&s.scope==='mine'&&!m.mine?html`<div class="sl-none"><h2>Менеджер не определён</h2>
+     ${session.identity?.live?html`<p>Проверьте привязку учётной записи с администратором.</p>`:
+       html`<p><a href="/profile">Выберите менеджера 1С в настройках заказов</a>, чтобы видеть его заказы здесь.</p>`}</div>`:
+   html`<div class="sl-none"><h2>Совпадений нет</h2>
+     <p>${!clients&&s.scope==='mine'?'Измените условия поиска или выберите «Заказы отдела».':'Измените запрос или условия отбора.'}</p>
+     ${!n&&(s.q||s.tab!=='all')&&html`<button type="button" data-all>Сбросить поиск</button>`}</div>`}
   ${pager(m)}
  </div>
  ${drawer(m)}
@@ -147,6 +154,6 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
     ${applications.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${time(r.created)}</a></p>`)}</details>`}
   ${role==='admin'&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM</a></div>`}`}
  </section>
- ${phoneNonce&&html`<script src="/staffClient.js?v=1" nonce="${phoneNonce}" defer></script>`}`,token,false,role);
+ ${phoneNonce&&html`<script src="/staffClient.js?v=2" nonce="${phoneNonce}" defer></script>`}`,token,false,role);
 }
 module.exports={list,headers,order};

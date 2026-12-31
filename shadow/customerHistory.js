@@ -77,7 +77,7 @@ function actions(session,order,snapshot,mode='card'){
     ${mode==='card'&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
   </form>`;
 }
-function items(order,kind,snapshot){
+function items(order,snapshot){
   const catalog=new Map(snapshot?.products?.map(p=>[p.id,p]));
   return order.items.map(item=>{
     const product=productFor(order,item,catalog);
@@ -86,7 +86,7 @@ function items(order,kind,snapshot){
     return {name,sku,qty,unit,cancelled,pack:item.pack||product?.pack,
       sum:order.mirrored?item.sum:qty*unit,
       stockText:!order.mirrored&&require('./shop').stockText(item,order.point),
-      ...(product&&{product,url:'/catalog?kind='+kind+'&id='+product.id})};
+      product};
   });
 }
 function display(order){
@@ -99,16 +99,14 @@ function display(order){
     fee:order.feeCents,provisional:order.feeCents===null};
 }
 function card(session,order,kind,snapshot){
-  return require('./orderCard').purchase({...display(order),items:items(order,kind,snapshot)},
-    {title:title(order),actions:actions(session,order,snapshot)});
+  return require('./orderCard').purchase({...display(order),items:items(order,snapshot)},
+    {kind,title:title(order),actions:actions(session,order,snapshot)});
 }
 function view(session,kind,snapshot,partial){
   const rows=purchases(session,{drafts:true});
   const list=require('./staffView');
   return html`<section class="sl sl-shopper"><h1>Мои заказы</h1>
     ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
-    ${session.statistics&&!partial&&html`<details class="shop-statistics">
-      <summary>Статистика покупок</summary>${session.statistics}</details>`}
     ${rows.some(r=>!r.mirrored)&&html`<p>Черновики доступны до выхода из кабинета или завершения сеанса.</p>`}
     ${rows.length?html`<div class="sl-panel">${list.headers('orders',{shopper:true})}
       <ul>${rows.map(r=>list.order(display(r),{shopper:true,actions:actions(session,r,snapshot,'list')}))}</ul></div>`:

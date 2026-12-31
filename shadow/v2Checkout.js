@@ -100,9 +100,8 @@ function draftReceipt(order,role,token,edit,index,snapshot){
       (i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий')})),
     delivery:[['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
       ['Связь',require('../src/services/v2/ship').contactsList[d.contact]],['Время',d.interval],
-      ['Желаемый день',d.desiredDate],['Пожелания',d.wish]],
-    processing:[['Подразделение 1С',d.divisionName],['Маршрут',d.route],
-      ['Комментарий к заказу',!hidden&&(d.onecNotes?.order||d.orderNote)],['Для доставки',!hidden&&(d.onecNotes?.delivery||d.comment)]],
+      ['Желаемый день',d.desiredDate]],
+    processing:[['Подразделение 1С',d.divisionName],['Маршрут',d.route]],instructions:d.onecNotes,
     goods:d.gross,fee:d.feeCents
   });
   return frame('Карточка заказа',body,token,false,role,0,'orders');

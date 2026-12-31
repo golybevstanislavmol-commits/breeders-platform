@@ -167,6 +167,7 @@ async function save(db,ctx,env=process.env){
         // The original shopper remains the author. Only server-validated
         // staff changes can add manual prices, instructions and series.
         data.details.deskEditor=actor.id;
+        if(d.orderNote)data.details.orderNote=d.orderNote;
         if(data.details.method==='delivery'&&d.addr_note)data.details.addr_note=d.addr_note;
       }
       orders.applyBuyer(data.details,customer);

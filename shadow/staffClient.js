@@ -166,7 +166,7 @@
      if(!Array.isArray(f[k])||!f[k].length)delete f[k];
      load({filters:JSON.stringify(f)});
    }else if(b.matches('[data-reset]'))load({filters:'{}'});
-   else if(b.matches('[data-all]'))load({filters:'{}',q:'',scope:'all',tab:'all'});
+   else if(b.matches('[data-all]'))load({filters:'{}',q:'',tab:'all'});
  });
  root.addEventListener('close',e=>{
    if(e.target===dialog()){
@@ -179,7 +179,9 @@
    const old=JSON.parse(sessionStorage.getItem(key));
    if(old&&old.k===root.dataset.key&&Date.now()-old.at<1800000&&
       (location.pathname==='/'||location.pathname==='/clients')&&
-      (document.referrer.startsWith(location.origin+'/')||performance.getEntriesByType('navigation')[0]?.type==='back_forward')){
+      (performance.getEntriesByType('navigation')[0]?.type==='back_forward'||
+       (document.referrer.startsWith(location.origin+'/')&&(root.dataset.kind==='clients'||
+         /^\/(orders\/\d+|history\/[ad]\d+|v2\/orders\/[\da-f-]+|manager\/v2-orders\/[\da-f-]+)$/.test(new URL(document.referrer).pathname))))){
      if(JSON.stringify(old.args)===JSON.stringify(fields()))scrollTo(0,old.y);
      else load(old.args,old.y);
    }else sessionStorage.removeItem(key);

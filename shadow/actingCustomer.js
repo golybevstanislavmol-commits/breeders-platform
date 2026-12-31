@@ -65,6 +65,18 @@ function line(item,v2){
   return {id,qty,unit,sum,sku:text(item.sku),pack:text(item.pack),brand:text(item.brand),
     name:text(item.name)||text(item.sku)||'Товар'};
 }
+// The order note and courier instructions are separate from internal 1C notes.
+// Only use the address note for the buyer's own destination.
+function customerNotes(order,staff=false){
+  const d=order?.details||{};
+  const clean=v=>text(v)==='[удалено]'?'':text(v);
+  const orderNote=clean(d.orderNote)||clean(order?.comment);
+  const own=!d.for_other&&!d.recipientOther&&(!d.recipientPhone||d.recipientPhone===d.buyer_phone);
+  const delivery=d.method!=='pickup'&&(staff||own);
+  const addr_note=delivery&&(clean(d.addr_note)||clean(d.addr?.note)||clean(d.comment));
+  const wish=delivery&&clean(d.wish);
+  return {...(orderNote&&{orderNote}),...(addr_note&&{addr_note}),...(wish&&{wish})};
+}
 function purchase(order){
   const d=order.details||{},a=amounts(order);
   const items=Array.isArray(order.items)?order.items.filter(i=>i&&typeof i==='object'):[];
@@ -101,4 +113,4 @@ function historyView(history,kind,snapshot){
   return require('./customerHistory').view({readOnly:true,purchases:history},kind,snapshot);
 }
 
-module.exports={search,resolve,historyView,purchase};
+module.exports={search,resolve,historyView,purchase,customerNotes};

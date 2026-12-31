@@ -43,7 +43,7 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
   session.purchases.push({...doc,origin:'v2',ref:'v111',number:'KM-000111',displayNumber:'111 — 735',
     path:url,date:'2024-12-01'});
   const all=(await go('/purchases')).body;
-  assert.match(all,/Сводка заказов/);
+  for(const content of [all,account()])assert.doesNotMatch(content,/Статистика покупок|Сводка заказов|Средний чек|Следующая покупка/);
   assert.equal((all.match(/<li class="sl-row sl-orders">/g)||[]).length,5);
   assert.match(all,/Заказ № 100[\s\S]*Черновик заказа № 1[\s\S]*Не отправлен[\s\S]*Заказ № 111 — 735[\s\S]*Заказ № 7[\s\S]*Заказ № 3/);
   assert.match(all,/Отменён/);
@@ -58,6 +58,10 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
     assert.equal(status,200);
     assert.equal((body.match(/class="order-card"/g)||[]).length,1);
     assert.match(body,/Корм &lt;архив&gt;/);
+    const links=body.match(/<a class="oc-product"[^>]*>[\s\S]*?<\/a>/g);
+    assert.equal(links?.length,1);
+    assert.ok(links[0].includes('href="/catalog?kind='+kind+'&amp;id=11"'));
+    assert.match(links[0],/shop-thumb[\s\S]*Корм &lt;архив&gt;/);
     assert.match(body,/1\s818 ₽/);
     assert.doesNotMatch(body,/1\s270,5 ₽|<архив>|УТ-|KM-|Менеджер 1С|Изменить заказ/);
     assert.ok(!body.includes(row.onec_ref));

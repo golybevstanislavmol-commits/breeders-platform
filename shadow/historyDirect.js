@@ -159,7 +159,7 @@ function directory(managers){
   }
   return mapped;
 }
-// Only the filtered SQL archive can supply these keys. No document details,
+// Only the SQL archive or explicit site order links can supply these keys. No document details,
 // inserts or status changes, even for a deleted or non-retail 1C document.
 async function missingManagers(get,missing,history,run){
   const limit=Math.min(36,Math.max(0,get.remaining()-1)*12);
@@ -176,7 +176,8 @@ async function missingManagers(get,missing,history,run){
     for(const key of batch){
       if(!verified.has(key))run.issue||='historyManagers';
       else history.exact.add(key);
-      history.refs.set(key,verified.get(key)??null);
+      // Undefined means unread, null is a verified empty manager.
+      history.refs.set(key,verified.get(key));
     }
   }
 }
@@ -186,6 +187,8 @@ async function load(env,now,report,previous,history,run){
   const scope=await retail(get);
   run.stage='headers';
   const known=new Set(report.contacts.map(c=>c.phone)),archived=new Set(report.orders.map(o=>ref(o.ref)).filter(Boolean));
+  const siteRefs=new Set([...(report.siteRefs||[])].filter(key=>ref(key)&&report.blockedRefs.has(key)));
+  const tracked=key=>siteRefs.has(key)||archived.has(key)&&!report.blockedRefs.has(key);
   const base=local(now-2*day),oldest=local(now-7*day),end=local(now);
   let start=base;
   // If the daily import is late, extend the *live* header query for up to a
@@ -200,6 +203,13 @@ async function load(env,now,report,previous,history,run){
   if(headers.length===501)run.issue='headers';
   for(const r of headers){
     const key=ref(r.Ref_Key);
+    // Site documents must not enter docs/pending, even when 1C assigns
+    // them a different customer number. Retain only the exact manager key.
+    if(key&&siteRefs.has(key)){
+      if(r.Posted===true&&r.DeletionMark===false&&Object.hasOwn(r,'Менеджер_Key'))
+        recent.set(key,ref(r.Менеджер_Key));
+      continue;
+    }
     if(!key||!scope.accept(r)||report.blockedRefs.has(key))continue;
     const when=date(r.Date).slice(0,19);
     check(when>=start&&when<=end&&!recent.has(key));
@@ -262,20 +272,20 @@ async function load(env,now,report,previous,history,run){
 
   // Use spare request slots for manager IDs, without text, lines or
   // customer data. Keep the same daily scan and hard cycle budget.
-  // Keep only references of documents which passed the SQL archive filters.
-  if(archived.size&&now>=history.next){
+  // The same scan covers filtered archive records and linked site orders.
+  if((archived.size||siteRefs.size)&&now>=history.next){
     if(!history.offset){
       history.until=end;
       history.scanned.clear();
       history.complete=false;
     }
     await optional('historyManagers',async()=>{
-      const pageLimit=values.length||ids.length?1:Math.min(7,Math.ceil(archived.size/1000)+1);
+      const pageLimit=values.length||ids.length?1:Math.min(7,Math.ceil((archived.size+siteRefs.size)/1000)+1);
       for(let page=0;page<pageLimit;page++){
         const rows=await get(orders,managerFields,scope.where+" and Date le datetime'"+history.until+"'",1000,'Date desc,Ref_Key',history.offset);
         for(const r of rows){
           const key=ref(r.Ref_Key);
-          if(!archived.has(key)||report.blockedRefs.has(key))continue;
+          if(!tracked(key)||!Object.hasOwn(r,'Менеджер_Key'))continue;
           history.scanned.add(key);
           history.refs.set(key,ref(r.Менеджер_Key));
           history.exact.delete(key);
@@ -295,12 +305,12 @@ async function load(env,now,report,previous,history,run){
       }
     });
   }
-  for(const key of history.refs.keys())if(!archived.has(key)||report.blockedRefs.has(key)){
+  for(const key of history.refs.keys())if(!tracked(key)){
     history.refs.delete(key);
     history.exact.delete(key);
   }
   if(history.complete){
-    const missing=[...archived].filter(k=>!report.blockedRefs.has(k)&&!history.refs.has(k)&&!recent.has(k));
+    const missing=[...archived,...siteRefs].filter(k=>tracked(k)&&!history.refs.has(k)&&!recent.has(k));
     if(missing.length)await optional('historyManagers',()=>missingManagers(get,missing,history,run));
   }
   const mapped=directory(report.managers);
@@ -318,14 +328,19 @@ function merge(report,fresh,history,stage){
   const mapped=directory(report.managers),known=report.excludedCount?new Set(report.contacts.map(c=>c.phone)):null;
   const exactManagers=new Set();
   let managerCount=0;
-  function manager(key){
+  function manager(key,site=false){
     key=ref(key);
     const recent=fresh?.recent.has(key);
-    const id=report.blockedRefs.has(key)?null:recent?fresh.recent.get(key):history.refs.get(key);
-    if(id&&!recent&&history.exact.has(key))exactManagers.add(key);
+    const id=!site&&report.blockedRefs.has(key)?null:recent?fresh.recent.get(key):history.refs.get(key);
+    if(!site&&id&&!recent&&history.exact.has(key))exactManagers.add(key);
     const user=mapped.get(id),name=user?.name||history.labels.get(id)||'';
-    if(name)managerCount++;
+    if(!site&&name)managerCount++;
     return {managerRef:id??null,managerId:user?.id??null,manager:name};
+  }
+  const siteManagers=new Map();
+  for(const key of report.siteRefs||[]){
+    if(report.blockedRefs.has(key)&&(fresh?.recent.has(key)||history.refs.get(key)!==undefined))
+      siteManagers.set(key,manager(key,true));
   }
   const archived=new Set(report.orders.map(o=>o.ref));
   const result=report.orders.map(o=>({...o,...manager(o.ref)}));
@@ -343,7 +358,7 @@ function merge(report,fresh,history,stage){
       lines:order.lines.map(l=>({...l,...(fresh.products.get(l.ref)||{name:'',sku:''})}))});
   }
   if(seen.size)result.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
-  return {...report,orders:result,exactManagers,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
+  return {...report,orders:result,siteManagers,exactManagers,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
     syncedAt:fresh?new Date(fresh.at).toISOString():null}};
 }
 

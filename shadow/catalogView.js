@@ -46,6 +46,11 @@ function catalogReturn(search,kind){
   const path='/catalog?'+params.toString();
   return path.length<=3500?path:null;
 }
+// Use only the current storefront ID. A staff-only pack has no public page.
+function productUrl(kind,id){
+  if(!Number.isSafeInteger(id)||id<1)return null;
+  return '/catalog?kind='+(kind==='owner'?'owner':'breeder')+'&id='+id;
+}
 function thumb(html,p,originalOnly=false){
   const original=cover(p);
   const src=originalOnly?original:media.variant(original)?.thumb||original;
@@ -59,4 +64,4 @@ const quantity=(n,one,few,many)=>units.format(n)+' '+({one,few}[plural.select(n)
 const productCount=n=>quantity(n,'товар','товара','товаров');
 const countText=n=>quantity(n,'упаковка','упаковки','упаковок');
 
-module.exports={balanceFor,thumb,countText,quantity,productCount,catalogReturn,gallery,cover,productName:name,features,description};
+module.exports={balanceFor,productUrl,thumb,countText,quantity,productCount,catalogReturn,gallery,cover,productName:name,features,description};

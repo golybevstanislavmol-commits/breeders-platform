@@ -264,4 +264,4 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
   if(e.duplicate&&!post)return redirect('/orders/'+e.duplicate);
   return page('Карточка заказа',archive(e,index,session,q,catalog?.()));
 }
-module.exports={handle,summary,controls,row,compare,archive,report};
+module.exports={handle,controls,row,compare,archive,report};

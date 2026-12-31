@@ -257,10 +257,16 @@ async function orderCards(base,{store,catalog,cache}){
   const session={role:'manager',token:randomUUID()},paths=new Set();
   const out={cards:0,unique:0,repeat:0,editable:0,paymentChanges:0,customers:0,
     buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};
-  const snapshot=catalog?.(),samples=new Set();
+  const snapshot=catalog?.(),samples=new Set(),owners=new Map();
   const match=require('./catalog').ready(snapshot)&&repeat.matcher(snapshot);
   const {cover}=require('./catalogView');
-  out.noImage=out.unmatched=0;
+  out.noImage=out.unmatched=out.links=out.buyerLinks=out.buyerStats=0;
+  out.withNotes=out.withDeliveryNotes=out.named=0;
+  const productLinks=(page,kind,ids)=>{
+    const links=Array.from(page.matchAll(/<a class="oc-product" href="\/catalog\?kind=(breeder|owner)&amp;id=(\d+)">/g));
+    if(links.length!==ids.length||links.some(([,k,id],i)=>k!==kind||+id!==ids[i]))out.mismatch++;
+    return links.length;
+  };
   out.adminOnly=roles.names.every(role=>['/state','/cjm','/history/review','/history/a1/compare']
     .every(path=>roles.allowed(role,path,false)===(role==='admin')));
   const photos=page=>page.match(/class="shop-thumb"><img /g)?.length||0;
@@ -276,18 +282,34 @@ async function orderCards(base,{store,catalog,cache}){
       const state=original?changes.site(store,original):require('./orderActions').archive(e);
       const body=original?view.detail({row:{...e.row,training:false},original,edit:state?.canPay?{...state,options:[]}:state,
         uid:e.uid,staffEntry:p,token:session.token,role:session.role,snapshot}):views.archive(e,index,session,'',snapshot).content;
+      const hasName=!!p.manager&&row.includes(html`${p.manager}`.content)&&body.includes(html`<dd>${p.manager}</dd>`.content);
+      if(hasName)out.named++;
+      if(cache&&/^u\d+$/.test(p.owner)&&index.managers?.get(+p.owner.slice(1)))
+        owners.set(p.owner,(owners.get(p.owner)||0)+1);
+      if(e.ref==='118'&&e.origin==='site'){
+        const personal=order(p,{personal:true,snapshot}).content;
+        out.checkAssignment={paired:p.number==='118 — 19828',linked:!!e.row?.related?.ut?.ref,
+          resolved:!!e.managerRef&&!!e.manager,waiting:!!e.managerPending,
+          consistent:hasName&&personal.includes(html`${p.manager}`.content),
+          warning:[row,personal,body].some(s=>s.includes('Назначить менеджера'))};
+      }
+      if(body.includes('<dt>Комментарий к заказу</dt>'))out.withNotes++;
+      if(body.includes('<dt>Для курьера</dt>'))out.withDeliveryNotes++;
       out.lines+=e.lines.length;
       const shown=photos(body);
       out.photos+=shown;
-      if(match&&shown!==e.lines.length){
+      if(match){
+        const ids=[];
         let illustrated=0;
         for(const line of e.lines){
           const product=match.product(line,e.origin==='archive',true);
+          if(product?.id)ids.push(product.id);
           if(!product)out.unmatched++;
           else if(!cover(product))out.noImage++;
           else illustrated++;
         }
         if(illustrated!==shown)out.mismatch++;
+        out.links+=productLinks(body,e.row?.order?.details?.kind==='owner'?'owner':'breeder',ids);
       }
       if(cache&&samples.size<3){
         const id=body.match(/src="\/catalog-photo\/([a-f0-9]{32})\/160\.webp"/)?.[1];
@@ -320,6 +342,7 @@ async function orderCards(base,{store,catalog,cache}){
         const pageOf=purchaseRef=>shop.handle({session:own,role,kind:role,path:'/purchases',snapshot,
           current:()=>true,purchaseRef,send:(code,body)=>code===200?body:''});
         const list=await pageOf();
+        if(/Статистика покупок|ll-h-summary|Средний чек/.test(list))out.buyerStats++;
         for(const item of records){
           const e=index.byId.get(item.ref),p=project(e,index);
           const page=await pageOf(item.ref);
@@ -327,7 +350,9 @@ async function orderCards(base,{store,catalog,cache}){
             e.uid!==uid||!verify(page,p)||page.includes('/manager/')||page.includes('/history/')||
             page.includes('name="action" value="repeatPurchase"')!==!!customer.repeatable(own,item))out.mismatch++;
           if(diagnostics(page))out.diagnostics++;
+          const links=productLinks(page,role,item.items.map(l=>l.photoId).filter(Boolean));
           if(role===kinds[0]){
+            out.buyerLinks+=links;
             out.buyerCards++;
             out.buyerPhotos+=photos(page);
           }
@@ -338,6 +363,21 @@ async function orderCards(base,{store,catalog,cache}){
     await yieldLoop();
   }
   if(cache){
+    const sample=[...owners].find(([,n])=>n<index.visible.length);
+    if(sample){
+      const [key,n]=sample;
+      for(const role of ['manager','lead']){
+        const who={role,token:randomUUID(),identity:{live:true,id:key.slice(1),role}};
+        const render=b=>require('./staffList').handle({kind:'orders',index,session:who,post:!!b,b,
+          send:(status,page)=>status===200?page:''});
+        const own=await render();
+        await yieldLoop();
+        const team=await render({scope:'all'});
+        out[role+'Scope']=own.includes('value="mine" selected>Мои заказы<')&&own.includes('Найдено · '+n+'<')&&
+          team.includes('value="all" selected>Заказы отдела<')&&team.includes('Найдено · '+index.visible.length+'<');
+        await yieldLoop();
+      }
+    }
     out.samples=samples.size;
     out.loaded=0;
     for(const id of samples){

@@ -94,7 +94,7 @@
   .shop-step button {min-width:38px}
 }
 .shop-history .heading small {margin-bottom:.35rem}
-.shop-history .shop-composition summary,.shop-trials>summary,.shop-statistics>summary {font-size:.88rem;padding-block:.7rem}
+.shop-history .shop-composition summary,.shop-trials>summary {font-size:.88rem;padding-block:.7rem}
 .shop-trials {margin-top:1rem;border-block:1px solid var(--line);padding-bottom:.1rem}
 .shop-trials[open] {padding-bottom:.85rem}
 

@@ -90,6 +90,41 @@ test('Проверка тарифа, доступных оплат, времен
   assert.equal(requests.length,0);
 });
 
+test('Комментарий покупателя хранится в заказе и черновике отдельно от адреса и не переносится при повторе',async()=>{
+  for(const role of ['breeder','owner']){
+    const shop=await fixture({role});
+    assert.equal(shop.form.body.match(/name="comment"/g)?.length,1);
+    assert.match(shop.form.body,/Комментарий к заказу<textarea name="comment"[^>]*maxlength="500"/);
+    const invalid=await shop.submit({...delivery,comment:'я'.repeat(501)});
+    assert.equal(invalid.status,422);
+    assert.match(invalid.body,/до 500 символов/);
+    assert.equal((await shop.submit({...delivery,comment:'abc\0'})).status,422);
+    assert.equal((await shop.submit({...delivery,orderNote:'Подмена'})).status,400);
+    const retry=await shop.submit({...delivery,comment:'</textarea><script>',payment:disabled});
+    assert.equal(retry.status,422);
+    assert.match(retry.body,/&lt;\/textarea&gt;&lt;script&gt;<\/textarea>/);
+    assert.equal(shop.requests.length,0);
+    const comment='я'.repeat(500);
+    const pickup={method:'pickup',point:'0',expected_delivery:'0',payment:'qr_cash',addr_note:'Лишнее',comment};
+    assert.equal((await shop.submit(pickup)).location,'/receipt');
+    const d=shop.submissions[0].record.details;
+    assert.equal(d.orderNote,comment);
+    assert.equal(d.addr_note,undefined);
+    assert.ok(!JSON.stringify(shop.requests[0].fields).includes(comment));
+    const trial=await fixture({role,trial:true});
+    const form={...delivery,addr_note:'Вторая дверь',comment:'  Для щенка\r\nМожно позвонить  '};
+    assert.equal((await trial.submit(form)).location,'/purchases');
+    const draft=trial.session.shop.history[0];
+    assert.equal(draft.orderNote,'Для щенка\nМожно позвонить');
+    assert.equal(draft.addr_note,form.addr_note);
+    const card=require('../customerHistory').card(trial.session,draft,role).content;
+    assert.match(card,/Для щенка\nМожно позвонить/);
+    assert.match(card,/Вторая дверь/);
+    assert.equal((await trial.go('/cart',{action:'repeat',id:String(draft.number),key:draft.repeatKey})).location,'/cart');
+    assert.doesNotMatch((await trial.go('/checkout')).body,/Для щенка|Вторая дверь/);
+  }
+});
+
 test('Динамические тарифы. Покупатель может запросить дату вне расписания, стоимость сверяется всегда',async()=>{
   const {desk,submit,submissions}=await fixture({zone:route});
   const {quote}=await desk.terms.quote({...delivery,goods:'1500'});

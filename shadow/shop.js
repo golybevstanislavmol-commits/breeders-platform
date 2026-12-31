@@ -9,14 +9,13 @@ const {isCustomPayment,paymentOption}=require('../src/paymentMethods');
 const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
 const {picker,matchesPickup}=require('./shopCity');
-const {balanceFor,thumb,countText,catalogReturn}=require('./catalogView');
+const {balanceFor,productUrl,thumb,countText,catalogReturn}=require('./catalogView');
 const {forCheckout}=require('./catalog');
 const history=require('./customerHistory');
 
 const kinds={owner:'Владелец',breeder:'Заводчик'};
 const payments={qr_cash:'QR или наличные при получении',online:'Онлайн'};
 const field=(name,value)=>html`<input type="hidden" name="${name}" value="${value}">`;
-const productUrl=(kind,id)=>'/catalog?kind='+kind+'&id='+id;
 const validQty=n=>Number.isInteger(n)&&n>0&&n<=999;
 const canBuy=(snapshot,p,kind)=>p?.linked===true&&Number.isSafeInteger(p[kind])&&p[kind]>0&&
   (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
@@ -213,7 +212,10 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
           <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,'Товары')}
         </details>
         ${customerSections({...settings,addresses,addressVersion:quote.addressVersion,addressCity},points,values)}
-        <section class="df-box"><h2>Контакты покупателя</h2>${mail.field(email)}</section>
+        <section class="df-box"><h2>Контакты покупателя</h2>${mail.field(email)}
+          <label>Комментарий к заказу<textarea name="comment" rows="2" maxlength="500"
+            placeholder="Например, позвонить за час до приезда">${values.comment}</textarea></label>
+        </section>
       </div>
       <aside class="df-box df-total">
         <h2>Сумма заказа</h2>
@@ -479,12 +481,15 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }
     return showCheckout(quote);
   }
-  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email',
+  if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email','comment',
     'addr','addr_edit','addr_label','addr_note','addressVersion',...addressKeys]))return send(400);
   const quote=state.quote;
   if(!quote?.points||!quote.settings||quote.key!==b.key||!reviewed(quote))return expired();
   const contact=mail.parse(b.email);
   if(contact===null)return showCheckout(quote,mail.error);
+  const orderNote=text(b.comment).replace(/\r\n?/g,'\n');
+  if(orderNote.length>500)return showCheckout(quote,'Сократите комментарий к заказу до 500 символов.');
+  if(/[\0\ud800-\udfff]/u.test(orderNote))return showCheckout(quote,'Проверьте символы в комментарии к заказу.');
   state.busy=true;
   storage?.begin();
   try{
@@ -533,18 +538,19 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         catch{console.warn('shop_address_save_failed')}
       }
     };
+    const notes={...(orderNote&&{orderNote}),
+      ...(prepared.destination?.address.note&&{addr_note:prepared.destination.address.note})};
     if(working){
       // Rebind the price simulation to the authenticated customer. Never
       // persist its placeholder phone, warehouse or synthetic shipping point.
       const id=orderAccess.identity.customerId??Number(orderAccess.customer?.subject.slice(1));
       const details={version:order.details?.version,kind:order.details?.kind,method:b.method,
-        payment:b.payment,orderWarehouse:quote.orderWarehouse,feeCents,recipientOther};
+        payment:b.payment,orderWarehouse:quote.orderWarehouse,feeCents,recipientOther,...notes};
       if(recipientOther)Object.assign(details,{recipientName:fields.recipientName,recipientPhone:fields.recipientPhone});
       if(prepared.pickup)Object.assign(details,{point:prepared.point,pickup_location:{...prepared.pickup,point:prepared.point}});
       else{
         Object.assign(details,{date,interval:slot});
         for(const name of addressKeys)details[name]=fields[name];
-        if(prepared.destination.address.note)details.addr_note=prepared.destination.address.note;
       }
       const record={items:order.items,total:total/100,details};
       const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
@@ -555,7 +561,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       storage?.save();
       return active()?redirect(created.path):send(403);
     }
-    state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,
+    state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,recipientOther,...notes,
       items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
     remember();
     state.lines.clear();

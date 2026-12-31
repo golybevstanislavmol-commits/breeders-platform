@@ -95,7 +95,7 @@ function team({store,status,session,send,index,partial,trials:records}){
     <div class="cab-columns"><section class="panel"><h2>Заказы по статусам</h2>
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
     </section>${trials(records||store.trials(),session.role)}</div>
-    <section class="panel"><div class="heading"><h2>Последние заказы</h2><a href="/">Все заказы</a></div>
+    <section class="panel"><div class="heading"><h2>Последние заказы</h2><a href="/?scope=all">Все заказы</a></div>
       ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path}">
         <strong>${r.number?'№ '+r.number:'Без номера'}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
       </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}

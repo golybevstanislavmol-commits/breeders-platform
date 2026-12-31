@@ -11,6 +11,17 @@ function current(index,session){
   return staff(index?.managers?.get(Number(identity.id)));
 }
 
+// This is a list filter, never an authorisation check. A preview account
+// has no employee ID. Its own saved, revision-checked choice can filter orders.
+function orderViewer(index,session,store){
+  const mine=current(index,session);
+  if(mine||!store||session.identity?.live||!roles.manager(session.role))return mine;
+  const choice=require('./deskDefaults').read(store,session)?.manager;
+  if(!choice)return null;
+  const user=index?.managers?.get(Number(choice.split(':')[0]));
+  return user?.ref&&Number.isInteger(user.revision)&&choice===user.id+':'+user.revision?staff(user):null;
+}
+
 function client(index,u){
   if(index?.owners===null)return {key:'unknown',name:'Нет данных'};
   // A guest linked by desk_contact_id shares the archive contact's assignment.
@@ -38,4 +49,4 @@ function order(index,e){
   return staff(index?.managers?.get(id))||{key:'u'+id,name:e.manager||'Сотрудник недоступен'};
 }
 
-module.exports={client,current,order};
+module.exports={client,current,order,orderViewer};

@@ -56,7 +56,7 @@ const shapes = {
   details: fields(`method name phone payment contact for_other address addr_note addr_label date slot point
     paymentLabel payment_review onecPaymentForm orderWarehouse delivery_price version buyer_phone kind feeCents
     recipientName recipientPhone recipientOther recipientScope interval desiredDate requestedDate pointGeneration city street flat
-    entrance floor intercom warehouse route zoneId kennelId comment wish needsApproval contactRequired paymentForm
+    entrance floor intercom warehouse route zoneId kennelId comment orderNote wish needsApproval contactRequired paymentForm
     collectMoney revision gross discount earned redeliveryCents allowBeforePayment`, {
     applied: [true],
     buyer: fields('name phone'),

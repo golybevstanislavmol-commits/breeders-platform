@@ -141,7 +141,7 @@ function attention(e,p,admin){
   if(p.requested)return 'Согласовать дату';
   if(p.provisional)return 'Уточнить доставку';
   if(e.exchangeState==='held')return 'Проверить заказ';
-  if(e.origin!=='archive'&&!p.manager&&!p.managerRef&&!p.managerId)return 'Назначить менеджера';
+  if(e.origin!=='archive'&&!e.managerPending&&!p.manager&&!p.managerRef&&!p.managerId)return 'Назначить менеджера';
   return '';
 }
 

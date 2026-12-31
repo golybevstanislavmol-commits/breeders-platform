@@ -5,7 +5,7 @@ const {summary,feed}=require('./cabinets');
 const roles=require('./roles');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
-const {thumb}=require('./catalogView');
+const {productUrl,thumb}=require('./catalogView');
 
 const labels={pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
 function links(entries){
@@ -24,9 +24,9 @@ const dateLabel=value=>{
 const repeat=html`${icon('rotate-ccw',18)} Повторить`;
 function entry({title,sub,url,amount,status,at,action,photos}){
   const color=/отмен|отклон/i.test(status)?'cancelled':/отгружен|доставлен/i.test(status)?'done':'waiting';
-  const caption=html`<b>${title}</b><small>${sub}</small>${photos}`;
+  const caption=html`<b>${title}</b><small>${sub}</small>`;
   return html`<li class="ll-order-line">
-    ${action?html`<a class="ll-order-link" href="${url}">${caption}</a>`:html`<div class="ll-order-link">${caption}</div>`}
+    <div class="ll-order-link">${action?html`<a href="${url}">${caption}</a>`:caption}${photos}</div>
     <strong>${amount}</strong><span class="ll-stage ${color}">${status}</span>
     <time title="${time(at)} МСК">${dateLabel(at)}</time>
     ${action||html`<a class="ll-more" href="${url}">Подробнее ${icon('chevron-right',15)}</a>`}
@@ -46,7 +46,7 @@ function staffOrders(profile,recent,nonce){
     const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.uid||e.contact);
     const key=linked&&repeatRef(e);
     const subject=e.origin==='archive'?'&subject='+r.subject:'';
-    const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind)].filter(Boolean).join(' · ');
+    const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind),r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');
     return entry({title:r.name||r.kennel||'Покупатель не указан',sub,
       url:r.path,amount:r.provisional?'Уточняется':rub(r.total),at:r.date,status:r.status,
       action:key&&html`<a class="ll-again" href="${desk.base}/new?repeat=${key}${subject}">${repeat}</a>`});
@@ -58,7 +58,9 @@ function ownOrders(profile,snapshot,partial){
   const catalog=recent.length?new Map(snapshot?.products?.map(p=>[p.id,p])):null;
   function photos(order){
     const products=order.items.slice(0,2).map(item=>history.productFor(order,item,catalog)).filter(Boolean);
-    return products.length?html`<span class="ll-photos">${products.map(product=>thumb(html,product))}</span>`:null;
+    const packs=new Map(products.map(p=>[p.id,p]));
+    return packs.size?html`<span class="ll-photos">${Array.from(packs.values(),p=>html`
+      <a href="${productUrl(profile.role,p.id)}" aria-label="${[p.name,p.pack].filter(Boolean).join(' · ')}">${thumb(html,p)}</a>`)}</span>`:null;
   }
   return html`<div class="ll-order-head"><h2>Последние заказы</h2><a href="/purchases">Все заказы ${icon('chevron-right',16)}</a></div>
     ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}
@@ -69,7 +71,7 @@ function ownOrders(profile,snapshot,partial){
       at:o.date,status:history.status(o),amount:rub(o.total),
       action:history.actions(profile,o,snapshot,'home')}))}</ul>`;
 }
-function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials}){
+function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials,orderViewer}){
   const {role,personal:data,defaultsSaved}=profile,staff=roles.staff(role),owner=role==='owner',admin=role==='admin';
   const saved=(staff||role==='applicant')&&applicationBox?.get();
   let shortcut,main,primary;
@@ -79,10 +81,11 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,
     const team=role==='lead'||admin?summary(store,index,trials,role,rows):null;
     const mismatch=admin&&team.issues.find(i=>i.invoice);
     primary=['/manager/v2-orders','plus','Создать заказ'];
-    main=staffOrders(profile,rows.slice(0,3),phoneNonce);
+    const recent=admin?rows:rows.filter(r=>r.owner===orderViewer?.key);
+    main=staffOrders(profile,recent.slice(0,3),phoneNonce);
     shortcut=[
       mismatch&&[mismatch.path+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.number,'Сумма счёта отличается от заказа'],
-      ['/','package','Все заказы','Поиск по клиенту и номеру заказа'],
+      ['/','package',admin?'Все заказы':'Мои заказы','Поиск по клиенту и номеру заказа'],
       ['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
       admin&&profile.hasLogistics&&['/admin/delivery','map-pin','Логистика','Зоны, тарифы, рейсы и самовывоз'],
       admin&&['/admin/catalog-filters','sliders-horizontal','Фильтры и характеристики','Порядок, видимость и выделение в каталоге'],

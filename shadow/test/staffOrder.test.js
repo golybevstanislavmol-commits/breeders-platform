@@ -23,6 +23,30 @@ function snapshot(rows=[],orders=[],customers=[buyer],contacts=[]){
   return compile({customers,orders,contacts,managers:[{id:12,name:'Сотрудник'}]},
     {profiles:new Map(),currentOrders:()=>rows});
 }
+test('Связанный документ сайта определяет менеджера заказа независимо от закрепления клиента',()=>{
+  const row=site(),first='12345678-1234-1234-1234-123456789012',next='12345678-1234-1234-1234-123456789013';
+  const data={customers:[buyer],orders:[],contacts:[],managers:[{id:12,name:'Прежний',ref:first},{id:13,name:'Назначенный',ref:next}],
+    owners:new Map([['u8',{id:12}]]),siteManagers:new Map([[ref,{managerRef:next,manager:'Назначенный'}]])};
+  const read=()=>{
+    const index=compile(data,{profiles:new Map(),currentOrders:()=>[row]});
+    const entry=index.visible[0];
+    return {index,entry,shown:project(entry,index)};
+  };
+  assert.equal(read().shown.manager,'Назначенный');
+  row.order.onec_manager_id=null;
+  const {shown,entry,index}=read();
+  assert.equal(entry.managerRef,next);
+  assert.equal(shown.owner,'u13');
+  assert.equal(shown.manager,'Назначенный');
+  assert.equal(shown.operational,'');
+  assert.equal(index.forUser(buyer.id)[0],entry);
+  assert.equal(require('../historyReport').summary(index).rows[0].name,'Назначенный');
+  data.siteManagers.clear();
+  assert.equal(read().shown.manager,'');
+  assert.equal(read().shown.operational,'');
+  data.siteManagers.set(ref,{managerRef:null,manager:''});
+  assert.equal(read().shown.operational,'Назначить менеджера');
+});
 
 test('Двойной номер, оба пространства идентификаторов и исходные ссылки',()=>{
   const e=snapshot([site()]).visible[0];

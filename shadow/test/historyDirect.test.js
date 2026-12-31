@@ -316,6 +316,27 @@ test('Свободный текст после номера дома не рас
 
 const managerOnly=c=>c.entity==='Document_ЗаказКлиента'&&c.fields==='Ref_Key,Менеджер_Key';
 const targeted=c=>managerOnly(c)&&c.ids.length>0;
+test('Менеджеры заказов сайта читаются по точной связи без импорта документов и обращений по платёжным ссылкам',async t=>{
+  const previous=randomUUID(),extra=randomUUID(),payment=randomUUID();
+  const source=report({siteRefs:new Set([fresh,previous,extra]),
+    blockedRefs:new Set([fresh,previous,extra,payment])});
+  const calls=fake(t,{rows:[{...base,НомерПоДаннымКлиента:'KM-118'}],respond:c=>{
+    if(!managerOnly(c))return null;
+    const ids=targeted(c)?c.ids:[legacy,previous,payment];
+    return {body:{value:ids.map(Ref_Key=>({Ref_Key,Менеджер_Key:manager}))}};
+  }});
+  const data=await create(env,{clock:()=>now}).refresh(source);
+  assert.equal(data.direct.count,0);
+  assert.equal(data.direct.managerCount,1);
+  assert.equal(data.orders.length,1);
+  assert.equal(data.exactManagers.size,0);
+  assert.equal(data.siteManagers.size,3);
+  for(const id of [fresh,previous,extra])assert.deepEqual(data.siteManagers.get(id),
+    {managerRef:manager,managerId:2,manager:'Менеджер'});
+  assert.equal(data.siteManagers.has(payment),false);
+  assert.equal(calls.filter(c=>c.fields.includes('Товары')).length,0);
+  checkTargets(calls,[{ref:extra}]);
+});
 function archivedRows(n){
   return Array.from({length:n},(_,i)=>({...old,id:i+20,num:'Архив-'+i,ref:randomUUID(),posted:i%3===2}));
 }

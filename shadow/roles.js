@@ -13,7 +13,7 @@ const shopper=role=>role==='breeder'||role==='owner';
 const manager=role=>role==='manager'||role==='lead';
 const staff=role=>role==='admin'||manager(role);
 const home=role=>valid(role)?({
-  admin:'/account',lead:'/team',manager:'/',applicant:'/application',
+  admin:'/account',lead:'/',manager:'/',applicant:'/application',
   breeder:'/account',owner:'/account'
 })[role]:null;
 const shopPaths=new Set(['/cart','/cart/add','/checkout','/purchases']);

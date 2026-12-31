@@ -85,4 +85,4 @@ function handle({store,session,options,post,b,send,redirect}){
   session.profile.defaultsSaved=true;
   return redirect('/account');
 }
-module.exports={resolve,rememberOrder,handle};
+module.exports={resolve,rememberOrder,handle,read};

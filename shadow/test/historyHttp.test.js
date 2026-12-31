@@ -15,7 +15,8 @@ async function fixture(t){
   const orders=[1,2].map(id=>({id,num:'УТ-'+id,ref:randomUUID(),primary:u.phone,name:u.name,phones:[u.phone],
     currency:'руб.',posted:true,total:500,status:'Закрыт',date:'2024-03-02T12:00:00+03:00',lines:[item]}));
   const data={orders,customers:[u,other],contacts:[],managers:[],direct:{state:'ok',count:0,partial:false}};
-  const row={id:'100',events:[],related:{buyer:u},order:{id:100,user_id:u.id,items:[],details:{kind:'breeder'},total:1,
+  const row={id:'100',events:[],related:{buyer:u},order:{id:100,user_id:u.id,items:[],comment:'Привезти <завтра>',
+    details:{kind:'breeder',addr_note:'Вход у ворот',onecNotes:{order:'Служебное 1С'}},total:1,
     status:'delivered',created_at:'2025-06-02T08:00:00Z',manager_note:'privileged'}};
   store.page([row]);store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{id:25,sku:'25',name:item.name,brand:'Корм',
@@ -60,7 +61,12 @@ test('Общая лента и личные кабинеты. Админ под�
   const customer=await issue(u),second=await issue(other);
   const testAccount=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
   const manager=await enter('shadow.manager',testAccount.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
-  const orders=(await visit('/',200,manager)).body;
+  const personalOrders=(await visit('/',200,manager)).body;
+  assert.match(personalOrders,/value="mine" selected>Мои заказы/);
+  assert.match(personalOrders,/Выберите менеджера 1С/);
+  assert.doesNotMatch(personalOrders,/href="\/orders\/100"/);
+  const orders=(await visit('/?scope=all',200,manager)).body;
+  assert.match(orders,/value="all" selected>Заказы отдела/);
   assert.ok(orders.indexOf('/orders/100')<orders.indexOf('/history/a1'));
   assert.match((await visit('/history/a1',200,manager)).body,/Повторить заказ/);
   await visit('/history/report',403,manager);
@@ -80,13 +86,25 @@ test('Общая лента и личные кабинеты. Админ под�
   for(const session of [customer,second])await visit('/history/a1',403,session);
   const personal=(await visit('/purchases',200,customer)).body;
   assert.match(personal,/Заказ № 100[\s\S]*Заказ № 2[\s\S]*Заказ № 1</);
-  assert.doesNotMatch(personal,/privileged|УТ-|Источник заказа/);
+  assert.doesNotMatch(personal,/privileged|УТ-|Источник заказа|Статистика покупок|ll-h-summary|Средний чек/);
+  const account=(await visit('/account',200,customer)).body;
+  assert.doesNotMatch(account,/Статистика покупок|ll-h-summary|Средний чек/);
+  assert.match(account,/href="\/catalog\?kind=breeder&amp;id=25"/);
+  assert.match(before,/Средний чек/);
+  assert.match(before,/href="\/catalog\?kind=breeder&amp;id=25"/);
   for(const ref of ['100','a1','a2']){
     const url='/purchases?order='+ref;
     assert.ok(personal.includes('href="'+url+'"'));
     const detail=(await visit(url,200,customer)).body;
     assert.match(detail,/class="order-card"/);
     assert.doesNotMatch(detail,/privileged|Связать или разделить|Менеджер 1С|Изменить заказ/);
+    if(ref==='100'){
+      for(const page of [detail,(await visit('/orders/100',200,manager)).body]){
+        assert.equal(page.split('Привезти &lt;завтра&gt;').length,2);
+        assert.equal(page.split('Вход у ворот').length,2);
+        assert.doesNotMatch(page,/Служебное 1С/);
+      }
+    }
     await visit(url,404,second);
     await visit(url,403,manager);
   }
@@ -382,7 +400,7 @@ test('Одна карточка и одна сумма для покупател
   const buyer=await issue(u),index=history.current();
   const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
   assert.deepEqual(check,{cards:3,unique:3,repeat:2,editable:0,paymentChanges:0,customers:1,
-    buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
+    buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,links:2,buyerLinks:2,buyerStats:0,withNotes:1,withDeliveryNotes:1,named:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
   const users=new Map(index.users);
   users.set(u.id,{...u,role:null});
   const both=await require('../historyProbe').orderCards({...index,users},{store,catalog:()=>snapshot});
@@ -403,6 +421,13 @@ test('Одна карточка и одна сумма для покупател
       assert.doesNotMatch(content,/Архив 1С|Источник заказа|Изменить оплату|Изменить заказ/);
     }
     assert.doesNotMatch(own,/privileged|Менеджер 1С|Связать или разделить|data-tbank-copy/);
+    if(e.origin==='archive')for(const [source,session] of [[staff,admin],[own,buyer]]){
+      const links=Array.from(source.matchAll(/<a class="oc-product" href="([^"]+)">([\s\S]*?)<\/a>/g));
+      assert.equal(links.length,1);
+      assert.match(links[0][2],/<img [\s\S]*<strong>Сухой корм<\/strong>/);
+      const page=await visit(links[0][1].replaceAll('&amp;','&'),200,session);
+      assert.match(page.body,/dc-detail" data-product="25"/);
+    }
   }
 });
 test('Фото привязано к фасовке. Чужая упаковка с тем же артикулом и товар без снимка сохраняют исходную цену',async t=>{
@@ -418,6 +443,8 @@ test('Фото привязано к фасовке. Чужая упаковка
     assert.equal(result.photos+result.buyerPhotos+result.errors+result.mismatch,0);
     assert.equal(result.noImage,otherPack?0:2);
     assert.equal(result.unmatched,otherPack?2:0);
+    assert.equal(result.links,otherPack?0:2);
+    assert.equal(result.buyerLinks,otherPack?0:2);
     assert.equal(item.price,500);
   }
 });

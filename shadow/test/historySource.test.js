@@ -96,11 +96,12 @@ test('Одна согласованная проекция архива, про�
   const data=await readHistory(read);
   assert.equal(calls,1);
   const {orders,customers,contacts,managers,blockedRefs,blockedPhones,excludedCount}=data;
+  assert.deepEqual([...data.siteRefs],[ref(30)]);
   assert.doesNotMatch(JSON.stringify(data),/private/);
   assert.equal(excludedCount,1);
   for(const n of [3,4,5,6,7,9,11,12,15,17])assert.ok(blockedPhones.has(phone(n)),String(n));
   for(const n of [20,21,30,31,32,103,104,105,106,107,109,111,112,115])assert.ok(blockedRefs.has(ref(n)),String(n));
-  assert.deepEqual(managers.sort((a,b)=>a.id-b.id),[{id:9,name:'Имя 9',ref:ref(9)},{id:10,name:'Имя 10',ref:null}]);
+  assert.deepEqual(managers.sort((a,b)=>a.id-b.id),[{id:9,name:'Имя 9',ref:ref(9),revision:1},{id:10,name:'Имя 10',ref:null}]);
   assert.equal(data.owners.get('u1').id,10);
   assert.equal(data.owners.get('c1').id,9);
   assert.equal(data.owners.get('c8').id,10);

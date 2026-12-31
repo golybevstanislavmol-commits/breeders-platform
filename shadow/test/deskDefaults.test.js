@@ -201,7 +201,7 @@ test('Прямая ссылка на настройки возвращает м�
   assert.equal(page.status,200);
   assert.match(html,/name="resume" value="\/profile"/);
   assert.doesNotMatch(html,/name="orderWarehouse"|name="order_manager"/);
-  for(const [resume,to] of [['/profile','/profile'],['https://example.invalid','/team']]){
+  for(const [resume,to] of [['/profile','/profile'],['https://example.invalid','/']]){
     const auth=await fetch(origin+'/login',{method:'POST',redirect:'manual',headers:{origin},
       body:new URLSearchParams({...credentials,resume})});
     assert.equal(auth.status,303);

@@ -110,7 +110,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const purchaseRef=req.method==='GET'&&req.url.match(/^\/purchases\?order=([advt]?[1-9]\d{0,18})$/)?.[1];
     const historyFilter=req.method==='GET'&&req.url.match(/^\/purchases\?source=(site|all|archive)$/)?.[1];
     const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
-    const path=historyFilter||purchaseRef?'/purchases':sourceFilter?'/':req.url,host=String(req.headers.host||'').toLowerCase();
+    const teamOrders=req.method==='GET'&&req.url==='/?scope=all';
+    const path=historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -501,7 +502,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
             staffIndex=require('./history').compile({orders:[],customers:[],contacts:[],managers:[]},store);
             partial=true;
           }
-          return require('./staffList').handle({kind,index:staffIndex,session,post,b,send,phoneNonce,partial,
+          return require('./staffList').handle({kind,index:staffIndex,store,session,post,b,send,phoneNonce,partial,
+            teamOrders:teamOrders||!!sourceFilter?.[1],
             clientFor,orderCards:desk?.buyers?.orderCards,status:kind==='orders'?status():null,
             trials:kind==='orders'&&staffTrials(),
             current:()=>session===sessions.get(sid)&&session.expires>clock()&&history?.current()===base});
@@ -583,8 +585,6 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         }
         requestCatalog=catalog();
         customerData={purchases:require('./history').purchases(visible,uid,requestCatalog,!!session.customer)};
-        if(!partial&&(path==='/purchases'||path==='/account'))
-          customerData.statistics=require('./historyView').summary(visible.forUser(uid));
       }
       let notification;
       if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
@@ -688,6 +688,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const snapshot=catalog();
         return require('./dashboard').show({path,profile:customerProfile(),post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:staffIndex,partial,trials:orders&&staffTrials(),phoneNonce:orders&&scriptNonce(),
+          orderViewer:orders&&require('./staffAssignment').orderViewer(staffIndex,session,store),
           redirect:to=>{
             if(post&&path==='/profile')savePersonal(profile.personal);
             if(inline){

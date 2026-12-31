@@ -26,9 +26,9 @@ const definitions={
   facets:{role:'Тип клиента',city:'Город',owner:'Ответственный за клиента'}
  }
 };
-function read(body,kind){
+function read(body,kind,defaultScope='all'){
  const config=definitions[kind];
- const {sort='recent',tab='all',scope='all',q='',filters='{}'}=body||{},page=Number(body?.page??1);
+ const {sort='recent',tab='all',scope=defaultScope,q='',filters='{}'}=body||{},page=Number(body?.page??1);
  if(!Object.hasOwn(config.sorts,sort)||!Object.hasOwn(config.tabs,tab)||!['all','mine'].includes(scope)||
     typeof q!=='string'||q.length>120||q.includes('\0')||!Number.isSafeInteger(page)||page<1||page>1000000||filters.length>6500)return null;
  let f;
@@ -85,8 +85,8 @@ function queue(index,trials,role){
  }
  return {rows:drafts.length?index.visible.concat(drafts):index.visible,applications};
 }
-function select({kind,index,people,session,state,trials,now=Date.now()}){
- const clients=kind==='clients',config=definitions[kind],mine=assignment.current(index,session);
+function select({kind,index,people,session,state,trials,now=Date.now(),mine=assignment.current(index,session)}){
+ const clients=kind==='clients',config=definitions[kind];
  const {q,f,scope,sort,tab}=state;
  const today=dateKey(new Date(now)),tomorrow=dateKey(new Date(now+86400000));
  const cut=Date.parse(today)-30*86400000;
@@ -127,14 +127,16 @@ function select({kind,index,people,session,state,trials,now=Date.now()}){
 async function handle(opts){
  const {kind,index,session,post,b,send,current,clientFor,orderCards}=opts;
  if(!roles.staff(session.role))return send(403);
- const state=read(post?{...b,tab:b.pick??b.tab}:null,kind);
+ const mine=kind==='orders'?assignment.orderViewer(index,session,opts.store):assignment.current(index,session);
+ const personal=kind==='orders'&&roles.manager(session.role)&&!opts.teamOrders;
+ const state=read(post?{...b,tab:b.pick??b.tab}:null,kind,personal?'mine':'all');
  if(!state)return send(422);
  if(!index){
   const {html,frame}=require('./view').helpers;
   return send(503,frame('Клиенты',html`<h1>Клиенты</h1><p role="status">Обновляем данные. Попробуйте снова через минуту.</p>`,session.token,false,session.role));
  }
  const people=kind==='clients'&&require('./clients').directory(index);
- const model=select({kind,index,people,session,state,trials:opts.trials});
+ const model=select({kind,index,people,session,state,trials:opts.trials,mine});
  if(post&&b.preview==='count')return send(200,JSON.stringify({total:model.total}),'application/json');
  const buyers=new Map();
  if(people&&clientFor&&model.rows.length){

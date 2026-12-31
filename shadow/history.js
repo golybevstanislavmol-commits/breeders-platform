@@ -117,14 +117,20 @@ function compile(data,store,profiles=store.profiles){
   }
   for(const row of rows){
     const o=row.order,buyer=buyerOf(row),u=cards.get(buyer?.id);
-    const staff=managers.get(o.onec_manager_id);
-    const managerRef=managerKey(o.onec_manager_ref)||managerKey(staff?.ref);
+    // The current document may have been assigned in 1C after the site
+    // snapshot. Only its explicit order link proves this association.
+    const linked=managerKey(row.related?.ut?.ref);
+    const live=linked&&data.siteManagers?.get(linked);
+    const staff=managers.get(o.onec_manager_id??o.details?.onec_manager_id);
+    const managerRef=managerKey(live?.managerRef)||managerKey(o.onec_manager_ref)||
+      managerKey(o.details?.managerRef)||managerKey(staff?.ref);
     const assignee=managerRef&&managerRef!==managerKey(staff?.ref)?byManagerRef.get(managerRef):staff;
     const active=!!u&&buyer.phone===u.phone&&!!buyer.guest===!!u.guest;
     const e={origin:'site',ref:String(row.id),number:String(row.id),row,uid:active?u.id:null,date:o.created_at,
       lines:Array.isArray(o.items)?o.items.filter(Boolean):[],total:amounts(o)?.total??null,
       sale:['confirmed','delivered','shipped'].includes(o.status)&&Number(o.total)>0,
-      managerRef,manager:assignee?.name||''};
+      managerRef,manager:assignee?.name||live?.manager||'',
+      managerPending:!!linked&&!live&&!managerRef&&!staff};
     for(const ref of [row.related?.ut?.ref,row.ut?.ref])if(ref)byDoc.set(ref.toLowerCase(),e);
     const sign=signature(e);
     if(sign)possible.set(sign,[...possible.get(sign)||[],e]);
@@ -251,6 +257,9 @@ function customerOrder(e,match,display=require('./staffOrder').project(e)){
   const ownAddress=d&&!d.for_other&&!d.recipientOther&&!d.recipientPhone;
   const source=e.origin==='v2'?e.lines.filter(l=>l.id&&l.packKey):e.lines;
   const order=project(e);
+  const buyer=e.row?.related?.buyer;
+  if(e.row&&!buyer?.stopped&&!buyer?.unavailable)
+    Object.assign(order,require('./actingCustomer').customerNotes(e.row.order));
   // Only the public product ID can cross the customer boundary. An explicit
   // null also prevents a weaker SKU fallback if a historical pack changed.
   if(match?.product)order.items.forEach((item,i)=>{

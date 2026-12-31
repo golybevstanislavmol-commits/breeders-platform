@@ -26,17 +26,18 @@ const blocked=`SELECT lower(trim(job->>'ref')) AS ref FROM public.ut_orders
 const staff=`SELECT u.id,u.name,m.manager_ref AS ref FROM public.users u
   LEFT JOIN public.ut_managers m ON m.uid=u.id
   WHERE u.role IN ('manager','lead_manager') AND NOT u.is_admin AND NOT u.desk_guest`;
-const latest=`WITH latest AS (
-  SELECT DISTINCT ON(subject) subject,result FROM public.analytics_actions ORDER BY subject,id DESC
-)`;
 // Propagate a stop to the linked guest and verified numbers. A caller must
-// never reintroduce these numbers from a newer 1C document.
-const denied=mode=>`${latest}, restricted AS (
+// never reintroduce these numbers from a newer 1C document. Reuse that same
+// latest-action snapshot for assignments, including a NULL after unassignment.
+const policies=mode=>`WITH latest AS (
+    SELECT DISTINCT ON(subject) subject,result,${mode.owners?'manager':'NULL::integer AS manager'}
+    FROM public.analytics_actions ORDER BY subject,id DESC
+  ), restricted AS (
     SELECT u.id,u.phone,u.desk_contact_id FROM public.users u
     LEFT JOIN latest l ON l.subject='u'||u.id LEFT JOIN latest g ON g.subject='c'||u.desk_contact_id
     WHERE u.is_admin OR u.role<>'breeder' OR u.staff_login IS NOT NULL
       OR l.result='stop' OR g.result='stop' ${mode.closed?'OR u.home_closed_at IS NOT NULL':''}
-  )
+  ), denied(phone) AS (
   SELECT phone FROM restricted
   UNION ALL SELECT v.phone FROM public.verified_phones v JOIN restricted r ON r.id=v.uid
   UNION ALL SELECT c.phone FROM public.archive_contacts c LEFT JOIN latest l ON l.subject='c'||c.id
@@ -44,7 +45,13 @@ const denied=mode=>`${latest}, restricted AS (
       OR EXISTS(SELECT FROM restricted r WHERE r.desk_contact_id=c.id)
   ${mode.retired?'UNION ALL SELECT phone FROM public.iam_retired_phones':''}
   ${mode.cases?`UNION ALL SELECT phone FROM public.iam_identity_cases WHERE decision IS NULL
-    UNION ALL SELECT old_phone FROM public.iam_identity_cases WHERE decision IS NULL`:''}`;
+    UNION ALL SELECT old_phone FROM public.iam_identity_cases WHERE decision IS NULL`:''}
+  )
+  SELECT phone,NULL::text AS subject,NULL::integer AS manager,false AS admin FROM denied
+  UNION ALL SELECT NULL,l.subject,l.manager,u.is_admin FROM latest l
+    LEFT JOIN public.users u ON u.id=l.manager AND NOT u.desk_guest
+    WHERE l.manager IS NOT NULL AND l.result IS DISTINCT FROM 'stop'
+      AND l.subject ~ '^[uc][1-9][0-9]{0,9}$'`;
 const directory=`SELECT id,phone,display_name AS name,city,kennel,disposition,suspect
   FROM public.archive_contacts WHERE NOT suspect AND disposition IN ('customer','pending')`;
 // V1's role='breeder' includes owners. Order context is only a hint for a
@@ -162,6 +169,8 @@ async function readHistory(read){
       to_regclass('public.iam_memberships') IS NOT NULL AND to_regclass('public.iam_active') IS NOT NULL AS iam,
       to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
       to_regclass('public.iam_identity_cases') IS NOT NULL AS cases,
+      EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.analytics_actions')
+        AND attname='manager' AND NOT attisdropped AND has_column_privilege(attrelid,attnum,'SELECT')) AS owners,
       EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.users'::regclass
         AND attname='home_closed_at' AND NOT attisdropped) AS closed,
       (SELECT count(*)::int FROM public.archive_exclusions) AS excluded`);
@@ -169,7 +178,11 @@ async function readHistory(read){
     const orders=[],customers=[],managers=[],contacts=new Map(),blockedRefs=new Set(),blockedPhones=new Set();
     await scan(db,blocked,r=>{if(uuid.test(r.ref))blockedRefs.add(r.ref)});
     await scan(db,staff,r=>managers.push({id:r.id,name:clean(r.name),ref:r.ref}));
-    await scan(db,denied(mode),r=>{const n=normalize(r.phone);if(n)blockedPhones.add(n)});
+    const owners=mode.owners?new Map():null;
+    await scan(db,policies(mode),r=>{
+      if(r.subject){owners?.set(r.subject,{id:r.manager,admin:r.admin});return}
+      const n=normalize(r.phone);if(n)blockedPhones.add(n);
+    });
     await scan(db,directory,r=>{
       if(normalize(r.phone)!==r.phone||blockedPhones.has(r.phone))return;
       contacts.set(r.phone,{id:r.id,phone:r.phone,name:clean(r.name),kennel:clean(r.kennel),
@@ -213,7 +226,7 @@ async function readHistory(read){
         city,street,warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
         managerRef:null,managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
     });
-    return {orders,customers,contacts:[...contacts.values()],managers,blockedRefs,blockedPhones,excludedCount:mode.excluded};
+    return {orders,customers,contacts:[...contacts.values()],managers,owners,blockedRefs,blockedPhones,excludedCount:mode.excluded};
   });
 }
 module.exports={readHistory,recipientOnly};

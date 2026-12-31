@@ -1,0 +1,142 @@
+'use strict';
+const {html,frame,tokenField,rub,time,icon}=require('./view').helpers;
+const {number,path}=require('./staffOrder');
+const {parse}=require('./deskPhone');
+const {createHash}=require('node:crypto');
+const join=a=>a.filter(Boolean).join(' · ');
+const phone=p=>parse(String(p||''))?.display||p;
+const day=v=>v?String(v).slice(0,10).split('-').reverse().join('.'):'';
+const note=s=>s&&html`<small>${s}</small>`;
+function identity(r,href,main=false){
+ const name=r.name||r.kennel||'Без имени',kennel=r.kennel?.trim();
+ const hasKennel=kennel&&kennel.toLowerCase()!==name.trim().toLowerCase();
+ return html`<div class="sl-name">
+    ${href?html`<a class="${main?'sl-target':'sl-person'}" href="${href}">${name}</a>`:html`<b>${name}</b>`}
+    ${hasKennel&&html`<small class="sl-kennel">${kennel}</small>`}
+    ${note(main?(hasKennel?'':r.role):phone(r.phone))}
+ </div>`;
+}
+function order(r){
+ const receive=join([r.method,r.due?(r.requested?'На согласовании · ':'')+day(r.due):r.active||r.method?'Дата не указана':'']);
+ return html`<li class="sl-row sl-orders">
+   <div class="sl-id"><a class="sl-target" href="${r.path}">№ ${r.number}</a>${note(time(r.date))}</div>
+   ${identity(r,r.subject&&'/history/'+r.subject)}
+   <div class="sl-state"><span class="sl-status" data-tone="${r.tone}">${r.status}</span>
+    ${r.action&&html`<small class="sl-warning">${icon('triangle-alert',14)}${r.action}</small>`}</div>
+   <div class="sl-delivery">
+    ${receive&&html`<span>${icon('calendar-days',15)}${receive}</span>`}
+    ${r.address&&html`<small class="sl-address">${icon('map-pin',15)}${r.address}</small>`}
+    ${note(r.warehouse&&'Склад · '+r.warehouse)}
+    ${!receive&&!r.address&&!r.warehouse&&html`<small>Нет данных о получении</small>`}
+   </div>
+   <div class="sl-manager">${r.manager||'Не указан'}</div>
+   <div class="sl-pay"><span title="${r.payLabel}">${r.payMethod}</span><small class="${r.pay==='Оплачен'?'sl-paid':''}">${r.pay}</small></div>
+   <div class="sl-price">${rub(r.total)}${r.provisional&&note('Без доставки')}</div>
+   <span class="sl-chevron">${icon('chevron-right',16)}</span>
+ </li>`;
+}
+function client(u,buyer,showDate){
+ const last=u.orders[0],canOrder=require('./clients').available(u,buyer);
+ return html`<li class="sl-row sl-clients">
+   ${identity(u,'/history/'+u.subject,true)}
+   <div class="sl-phone">${phone(u.phone)}${note(u.city)}</div>
+   <div class="sl-last">${last?html`<a href="${path(last)}">№ ${number(last)}</a>
+     ${note(time(last.date).split(',')[0])}<small>Заказов · ${u.orders.length}</small>`:'Без заказов'}</div>
+   <div class="sl-sales">${u.sales.count?html`<strong>${rub(u.sales.total)}</strong><small>Покупок · ${u.sales.count}</small>
+     ${showDate&&note(time(u.sales.last).split(',')[0])}`:'Нет покупок'}</div>
+   <div class="sl-manager">${u.manager||'Без ответственного'}</div>
+   <div class="sl-add">${canOrder&&html`<a href="/manager/v2-orders/new?subject=${u.subject}" aria-label="${buyer.pending?'Создать заявку':'Создать заказ'} · ${u.name}">${icon('plus',17)}${buyer.pending?'Заявка':'Заказ'}</a>`}</div>
+ </li>`;
+}
+function select(name,caption,choices,value){
+ return html`<label class="sl-${name}">${name==='sort'&&icon('arrow-up-down',18)}
+   <select name="${name}" aria-label="${caption}">${Object.entries(choices).map(([key,label])=>
+    html`<option value="${key}" ${key===value&&'selected'}>${label}</option>`)}</select></label>`;
+}
+function drawer(m){
+ const {state:{f,scope},choices,config}=m;
+ const date=(key,label)=>html`<span class="sl-date"><input type="date" aria-label="${label}" data-date="${key}" value="${f[key]}"><span aria-hidden="true"></span></span>`;
+ const group=k=>{
+   if(scope==='mine'&&k==='owner'||!choices[k]?.size)return '';
+   const entries=[...choices[k]].sort((a,b)=>a[1].localeCompare(b[1],'ru'));
+   const large=entries.length>10;
+   return html`<fieldset><legend>${config.facets[k]}</legend>
+    ${large&&html`<input type="search" class="sl-find" placeholder="Найти" aria-label="Поиск · ${config.facets[k]}">`}
+    <div class="sl-options ${large&&'sl-scroll'}">${entries.map(([value,label])=>
+      html`<label><input type="checkbox" data-key="${k}" value="${value}" ${f[k]?.includes(value)&&'checked'}><span>${label}</span></label>`)}</div></fieldset>`;
+ };
+ return html`<dialog class="sl-dialog" aria-label="Фильтры">
+  <div class="sl-bar"><h2>Фильтры</h2><button type="button" data-close aria-label="Закрыть фильтры">×</button></div>
+  <div class="sl-inside">
+   ${m.clients?Object.keys(choices).map(group):html`${group('status')}
+    <fieldset><legend>Дата получения</legend><div class="sl-dates">
+      ${[[m.today,'Сегодня'],[m.tomorrow,'Завтра']].map(([v,l])=>html`<button type="button" data-day="${v}" aria-pressed="${String(f.due===v)}">${l}</button>`)}
+      ${date('due','Дата получения')}</div></fieldset>
+    ${['payMethod','pay','method','warehouse','owner'].map(group)}
+    <fieldset><legend>Создание заказа</legend><div class="sl-period"><label>С${date('from','Создан с')}</label><label>По${date('to','Создан по')}</label></div></fieldset>`}
+  </div>
+  <div class="sl-bar"><button type="button" data-clear>Сбросить</button>
+    <button type="button" data-apply aria-live="polite">Показать · ${m.total}</button></div>
+ </dialog>`;
+}
+function chips(m){
+ const items=Object.entries(m.state.f).flatMap(([k,v])=>Array.isArray(v)?
+   v.map((id,i)=>[k,i,m.choices[k].get(id)||'Недоступно']):[[k,0,({from:'С ',to:'По ',due:'Получение '})[k]+day(v)]]);
+ return html`${items.length>0&&html`<div class="sl-chips">${items.map(([k,i,label])=>
+   html`<button type="button" data-drop="${k}" data-index="${i}" aria-label="Снять фильтр ${label}">${label} ×</button>`)}
+   ${items.length>1&&html`<button type="button" data-reset>Снять фильтры</button>`}</div>`}`;
+}
+function pager({state:{page},pages,total,size}){
+ if(pages<=1)return '';
+ const link=(v,label)=>html`<button name="page" value="${v}" ${v===page&&html`aria-current="page"`}>${label}</button>`;
+ const start=Math.max(1,Math.min(page-1,pages-2));
+ return html`<nav class="sl-pages" aria-label="Страницы"><span>${(page-1)*size+1}–${Math.min(page*size,total)} из ${total}</span><div>
+  ${page>1&&link(page-1,'Назад')}${Array.from({length:Math.min(pages,3)},(_,i)=>link(start+i,start+i))}
+  ${page<pages&&link(page+1,'Далее')}</div></nav>`;
+}
+function list(m,{buyers,session,phoneNonce,status,trials,direct,partial}){
+ const {state:s,config,kind,clients,counts,rows}=m,{role,token}=session;
+ const title=clients?'Клиенты':'Заказы';
+ const headers=clients?['Клиент','Телефон и город','Последний заказ','Покупки','Ответственный','']:
+   ['Сайт — 1С','Клиент','Статус','Получение и склад','Менеджер','Оплата','Сумма',''];
+ const n=Object.values(s.f).reduce((a,x)=>a+(Array.isArray(x)?x.length:1),0);
+ const prompt=clients?'Имя, телефон, питомник, город или № заказа':'№ сайта или 1С, имя, телефон, питомник или адрес';
+ const key=createHash('sha256').update(token||'').digest('hex').slice(0,20);
+ return frame(title,html`<section class="sl" data-kind="${kind}" data-key="${key}">
+ <form method="post" action="${clients?'/clients':'/search'}" role="search" autocomplete="off" data-page="${s.page}">
+ ${tokenField(token)}<input type="hidden" name="filters" value="${JSON.stringify(s.f)}"><input type="hidden" name="tab" value="${s.tab}">
+ <div class="sl-heading"><h1>${title}</h1>
+ ${(m.mine||s.scope==='mine')&&select('scope','Область просмотра',{all:'Весь отдел',mine:clients?'Мои клиенты':'Мои заказы'},s.scope)}
+ ${!clients&&html`<a class="new-order" href="/manager/v2-orders">${icon('plus',19)}Создать заказ</a>`}</div>
+ ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
+ ${status?.source==='error'&&html`<p role="alert">Показаны данные последней успешной синхронизации.</p>`}
+ ${status?.failed>0&&html`<p role="alert">Не удалось обновить документы 1С · ${status.failed}. Сведения могут быть неполными.</p>`}
+ <div class="sl-panel">
+  <div class="sl-tabs">${Object.entries(config.tabs).map(([k,t])=>html`<button type="submit" name="pick" value="${k}" aria-pressed="${String(s.tab===k)}">
+    <span>${t}</span><b>${counts[k]}</b></button>`)}</div>
+  <div class="sl-tools">
+   <div class="sl-search">${icon('search',19)}
+    <input type="search" name="q" value="${s.q}" maxlength="120" placeholder="${prompt}" aria-label="${prompt}">
+    <button type="button" aria-label="Очистить поиск" data-empty ${!s.q&&'hidden'}>×</button></div>
+   <button type="button" class="sl-filters">${icon('sliders-horizontal',18)}Фильтры${n>0&&html`<b>${n}</b>`}</button>
+   ${select('sort','Сортировка',config.sorts,s.sort)}
+   <noscript><button>Найти</button></noscript>
+  </div>
+  ${chips(m)}
+  <div class="sl-count" role="status">Найдено · ${m.total}</div>
+  ${rows.length?html`<div class="sl-row sl-${kind} sl-labels">${headers.map((h,k)=>html`<span class="${k===4?'sl-manager':k===6?'sl-price':''}">${h}</span>`)}</div>
+    <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
+   html`<div class="sl-none"><h2>Совпадений нет</h2><p>Измените запрос или условия отбора.</p>
+     ${!n&&html`<button type="button" data-all>Показать все</button>`}</div>`}
+  ${pager(m)}
+ </div>
+ ${drawer(m)}
+ </form>
+ ${!clients&&html`${require('./historyView').controls({direct},role)}
+  ${trials?.length>0&&html`<details class="panel"><summary>Черновики заказов и заявок · последние ${trials.length}</summary>
+    ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(Math.round(100*r.total))} · ${time(r.created)}</a></p>`)}</details>`}
+  ${role==='admin'&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM</a></div>`}`}
+ </section>
+ ${phoneNonce&&html`<script src="/staffClient.js?v=1" nonce="${phoneNonce}" defer></script>`}`,token,false,role);
+}
+module.exports={list};

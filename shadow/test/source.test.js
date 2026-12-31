@@ -168,6 +168,7 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
           await db.query(`UPDATE orders SET status='shipped' WHERE id=205;
             INSERT INTO order_events(order_id,actor,status) VALUES (205,1,'shipped');
             UPDATE order_payment_links SET bank_state='refunded' WHERE order_id=205;
+            UPDATE ut_payment_snapshots SET next_check=now()-interval '16 minutes';
             DELETE FROM points WHERE ref_type='order' AND ref_id=205`);
         }
         captured.push(...page);
@@ -191,6 +192,8 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(related.ut.ref,ref);
       assert.equal(related.ut.invoice_ref,invoice);
       assert.equal(related.ut_payment.due,'45045');
+      assert.equal(related.ut_payment.stale,false);
+      assert.equal(related.ut_payment.checked_at,undefined);
       assert.equal(related.payments[0].bank_state,'paid');
       assert.equal(related.points.length,1);
       assert.equal(related.points[0].amount,300);
@@ -199,6 +202,7 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(next.at(-1).order.status,'shipped');
       assert.equal(next.at(-1).events.length,2);
       assert.equal(next.at(-1).related.payments[0].bank_state,'refunded');
+      assert.equal(next.at(-1).related.ut_payment.stale,true);
       assert.equal(next.at(-1).related.points.length,0);
       await db.query(`
         CREATE TABLE ord_events (id bigserial,order_id int,actor int,revision int,event text,snapshot jsonb,created_at timestamptz);

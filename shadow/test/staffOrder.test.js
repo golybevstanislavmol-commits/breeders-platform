@@ -1,0 +1,136 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {compile}=require('../history');
+const {project,number,path,byNumber,matches}=require('../staffOrder');
+
+const buyer={id:8,phone:'+79000000008',name:'Ольга Ясная',kennel:'Жёлтые звёзды',role:'breeder',
+  verified:['+79000000009'],city:'Химки'};
+const date='2026-04-24T06:30:00.000Z',ref='11111111-3333-4111-8111-111111111111';
+function site(extra={}){
+  return {id:'100',order:{id:100,user_id:8,total:'400.55',status:'confirmed',created_at:date,
+    edit_revision:2,items:[],onec_manager_id:12,
+    details:{method:'courier',addr:{city:'Москва',street:'ул. Мира, 4',intercom:'9176'},
+      date:'2026-04-29',delivery_price:30,orderWarehouse:'Варшавка',payment:'online',...extra}},
+    related:{buyer:{...buyer},ut:{number:'00УТ-000123',ref,version:'2'}},
+    ut:{ref,shippingDate:'2026-04-25'}};
+}
+function archive(extra={}){
+  return {id:91,ref,num:'00УТ-000091',date,primary:buyer.phone,phones:[buyer.phone],name:'Ольга',
+    posted:true,status:'Закрыт',total:105,currency:'руб.',lines:[],...extra};
+}
+function snapshot(rows=[],orders=[],customers=[buyer],contacts=[]){
+  return compile({customers,orders,contacts,managers:[{id:12,name:'Сотрудник'}]},
+    {profiles:new Map(),currentOrders:()=>rows});
+}
+
+test('Двойной номер, оба пространства идентификаторов и исходные ссылки',()=>{
+  const e=snapshot([site()]).visible[0];
+  assert.equal(number(e),'100 — 123');
+  assert.equal(path(e),'/orders/100');
+  for(const query of ['№ 100','123','00УТ-000123','000123','УТ-123','100 — 123',
+      'Заказ № 100 — 00УТ-000123','100 - 123','100—№123','100–123'])assert.ok(byNumber(e,query),query);
+  for(const query of ['','10','№ 12','Заказ','100 — 124','УТ-100','КМ-123','123 — 100'])assert.ok(!byNumber(e,query),query);
+  delete e.row.related.ut;
+  assert.equal(number(e),'100');
+  const a=snapshot([],[archive()]).visible[0];
+  assert.equal(number(a),'91');
+  assert.equal(path(a),'/history/a91');
+  assert.ok(byNumber(a,'№ УТ-91'));
+  assert.ok(!byNumber(a,'КМ-91'));
+  const v={origin:'v2',path:'/v2/orders/key',number:'KM-000101',row:{ut:{number:'00УТ-000345'}}};
+  assert.equal(number(v),'101 — 345');
+  assert.equal(path(v),v.path);
+  assert.ok(byNumber(v,'KM-000101'));
+  assert.ok(byNumber(v,'101 — 345'));
+});
+
+test('Подтверждённый покупатель, питомник, телефоны и адрес только до дома',()=>{
+  const idx=snapshot([site()]);
+  const p=project(idx.visible[0],idx);
+  assert.equal(p.subject,'u8');
+  assert.equal(p.name,buyer.name);
+  assert.equal(p.kennel,buyer.kennel);
+  assert.equal(p.phone,buyer.phone);
+  assert.equal(p.warehouse,'Москва');
+  assert.equal(p.address,'Москва, ул. Мира, 4');
+  assert.equal(p.due,'2026-04-29');
+  assert.equal(p.active,true);
+  assert.equal(p.status,'Подтверждён');
+  assert.equal(p.manager,'Сотрудник');
+  assert.equal(p.total,43055);
+  assert.equal(p.payMethod,'По ссылке');
+  assert.equal(p.payLabel,'Оплата по ссылке');
+  assert.equal(p.pay,'Нет данных');
+  for(const q of ['ЖЕЛТЫЕ звезды','8 (900) 000-00-08','+79000000009','Мира 4','Москва Ольга'])assert.ok(matches(p,q),q);
+  assert.ok(!matches(p,'9176'));
+  const other=site({addr:null,address:'ул. Цветочная, 5, кв. 9, домофон 01',date:'2026-02-30'});
+  const n=project(snapshot([other]).visible[0]);
+  assert.equal(n.address,'ул. Цветочная, 5');
+  assert.equal(n.due,'');
+  assert.equal(n.action,'Назначить дату');
+});
+
+test('Самовывоз показывает пункт и адрес. Неподтверждённая дата отмечается отдельно',()=>{
+  const r=site({method:'pickup',point:'Центральный',pickup_location:{city:'Тула',address:'Садовая, 2',note:'внутреннее'}});
+  const p=project(snapshot([r]).visible[0]);
+  assert.equal(p.method,'Самовывоз');
+  assert.equal(p.address,'Центральный · Тула, Садовая, 2');
+  const v=site({method:'delivery',requestedDate:true,payment:'custom_r_aaaaaaaaaaaaaaaa',paymentLabel:'Касса'});
+  const item=project({...snapshot([v]).visible[0],origin:'v2',paymentReason:'bank_pending'});
+  assert.equal(item.action,'Согласовать дату');
+  assert.equal(item.payMethod,'Касса');
+  assert.equal(item.pay,'Ожидается');
+});
+
+test('История не подставляет город профиля вместо заказа и не додумывает статус оплаты',()=>{
+  const idx=snapshot([],[archive()]);
+  const p=project(idx.visible[0],idx);
+  assert.equal(p.name,buyer.name);
+  assert.equal(p.kennel,buyer.kennel);
+  assert.equal(p.address,'');
+  assert.equal(p.due,'');
+  assert.equal(p.active,false);
+  assert.equal(p.status,'Закрыт');
+  assert.equal(p.payMethod,'Не указан');
+  assert.equal(p.pay,'Нет данных');
+  const contact={id:40,phone:buyer.phone,disposition:'customer',kennel:'Счастье'};
+  const b=archive({city:'Тула',street:'Мира, 10',payment:{state:'partial'}});
+  const standalone=snapshot([],[b],[],[contact]);
+  const c=project(standalone.visible[0],standalone);
+  assert.equal(c.subject,'c40');
+  assert.equal(c.kennel,contact.kennel);
+  assert.equal(c.address,'Тула, Мира, 10');
+  assert.equal(c.pay,'Частично оплачен');
+  const shared=snapshot([],[{...b,shared:true}],[],[contact]);
+  assert.equal(project(shared.visible[0],shared).subject,'');
+});
+
+test('Недоступный контакт нельзя найти через адрес, телефон или питомник',()=>{
+  const r=site();
+  r.related.buyer.stopped=true;
+  const idx=snapshot([r]);
+  const p=project(idx.visible[0],idx);
+  for(const key of ['address','kennel','phone','subject'])assert.equal(p[key],'');
+  for(const q of ['Мира',buyer.kennel,buyer.phone,buyer.name])assert.equal(matches(p,q),false);
+});
+
+test('Сверка учитывает ревизию, устаревание, оплату банком и расхождение суммы',()=>{
+  const r=site();
+  const pay=r.related.ut_payment={ref,stale:false,state:'paid',total:'43055',paid:'43055',due:'0',source_version:'s:100:confirmed:2:2'};
+  const result=()=>project(snapshot([r]).visible[0]);
+  assert.equal(result().pay,'Оплачен');
+  pay.stale=true;
+  assert.equal(result().action,'Сверить оплату');
+  pay.stale=false;
+  pay.source_version='s:100:confirmed:1:1';
+  assert.equal(result().pay,'На проверке');
+  pay.source_version='s:100:confirmed:2:2';
+  pay.total=pay.paid='40055';
+  assert.equal(result().pay,'На проверке');
+  delete r.related.ut_payment;
+  r.related.payment={state:'paid',edit_revision:2,amount_kopecks:43055};
+  assert.equal(result().pay,'Оплачен');
+  r.related.payment.edit_revision=1;
+  assert.equal(result().pay,'На проверке');
+});

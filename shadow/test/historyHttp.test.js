@@ -71,7 +71,8 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match((await visit('/history/review?filter=linked&page=1',200,admin)).body,/Связан по телефону/);
   await visit('/history/a1/compare',200,admin,{q:u.phone});
   const before=(await visit('/history/u15',200,manager)).body;
-  assert.match(before,/Заказы · 3[\s\S]*№ 100[\s\S]*УТ-2[\s\S]*УТ-1/);
+  assert.match(before,/Заказы · 3[\s\S]*№ 100[\s\S]*№ 2 ·[\s\S]*№ 1 ·/);
+  assert.doesNotMatch(before,/УТ-[12]/);
   assert.doesNotMatch((await visit('/history/u15',200,admin)).body,/Проверить совпадения/);
   const lookup=(await visit('/clients',200,manager,{q:'№ УТ-1'})).body;
   assert.match(lookup,/href="\/history\/u15"[\s\S]*Заказов · 3/);
@@ -93,7 +94,7 @@ test('Общая лента и личные кабинеты. Админ под�
   await visit('/history/confirm',303,admin,b);
   await visit('/history/confirm',409,admin,b);
   const profile=(await visit('/history/u15',200,manager)).body;
-  assert.match(profile,/№ 100[\s\S]*УТ-1/);
+  assert.match(profile,/№ 100[\s\S]*№ 1 ·/);
   assert.doesNotMatch(profile,/Архив 1С|Сайт ·/);
   for(const alias of ['archive','site','all']){
     const page=(await visit('/purchases?source='+alias,200,customer)).body;
@@ -346,9 +347,9 @@ test('Самостоятельный контакт доступен сотру�
   assert.match(listing,/href="\/history\/c31"/);
   assert.doesNotMatch(listing,/history\/u15/);
   const page=(await visit('/history/c31',200,admin)).body;
-  assert.match(page,/УТ-51/);
+  assert.match(page,/№ 51 ·/);
   assert.match(page,/new\?subject=c31/);
-  assert.doesNotMatch(page,/УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
+  assert.doesNotMatch(page,/№ 52 ·|УТ-52|name="uid"|Посмотреть кабинет|Выдать пароль/);
   await visit('/history/c32',404,admin);
   await visit('/history/c33',404,admin);
   await visit('/history/c31',403,customer);

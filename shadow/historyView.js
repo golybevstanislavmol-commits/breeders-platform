@@ -3,7 +3,7 @@ const {html,frame,tokenField,time,rub}=require('./view').helpers;
 const {stats,project,phoneSet}=require('./history');
 const roles=require('./roles');
 const field=(k,v)=>html`<input type="hidden" name="${k}" value="${v}">`;
-const path=e=>e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
+const {path,number}=require('./staffOrder');
 const label=e=>e.automatic?'Связан по телефону':e.uid?'Связан с профилем':e.decided?'Отдельно':
   e.choice?'Данные изменились':e.needsReview?'Ждёт проверки':'Без профиля';
 const total=e=>e.total==null&&e.order?.currency?e.order.total+' '+e.order.currency:rub(e.total);
@@ -14,7 +14,7 @@ function summary(list){
   const s=stats(list);
   if(!list.length)return '';
   return html`<section class="panel ll-h-summary"><h2>Покупки</h2>
-    <div>${[['Заказов',s.count],['На сумму',rub(s.total)],['Средний чек',rub(s.average)],
+    <div>${[['Покупок',s.count],['На сумму',rub(s.total)],['Средний чек',rub(s.average)],
       ['Последняя покупка',date(s.last)],['Обычно раз в',s.gap?s.gap+' дн.':'—'],
       ['Следующая покупка',date(s.next)]].map(([k,v])=>html`<div><small>${k}</small><b>${v}</b></div>`)}</div>
     ${s.favorites.length>0&&html`<h3>Любимые товары</h3>${s.favorites.map(x=>html`<p>${x.name} · ${x.qty} шт.</p>`)}`}
@@ -75,10 +75,10 @@ function lines(e){
     <small>${join([l.sku&&'Арт. '+l.sku,l.pack,l.qty!=null&&l.qty+' шт.',l.unit!=null&&rub(l.unit)+' за шт.',l.cancelled&&'Отменено'])}</small></span>
     <b>${rub(l.sum)}</b></li>`)}</ul>`;
 }
-function timeline(list,compare=false){
+function timeline(list,compare=false,staff=false){
   return html`<div class="ll-h-list">${list.map(e=>html`<a href="${path(e)+(compare?'/compare':'')}">
-    <span>№ ${e.number} · ${date(e.date)}
-      <small>${project(e).statusLabel}${compare&&' · '+label(e)}${compare&&e.override?' · Отдельное решение':''}</small>
+    <span>№ ${staff?number(e):e.number} · ${date(e.date)}
+      <small>${e.origin==='v2'?e.statusLabel:project(e).statusLabel}${compare&&' · '+label(e)}${compare&&e.override?' · Отдельное решение':''}</small>
       <small>${join([e.order?.city,e.order?.street,e.lines[0]?.name])}</small></span><b>${total(e)}</b>
     </a>`)}</div>`;
 }
@@ -124,13 +124,16 @@ function compare(e,index,token,q){
       </section></div>`;
 }
 function archive(e,index,session,q){
-  const o=e.order,u=index.cards.get(e.uid),p=project(e);
+  const o=e.order,u=index.cards.get(e.uid);
   const repeat=id=>html`<a class="new-order" href="/manager/v2-orders/new?repeat=${e.ref}&amp;subject=u${id}">Повторить заказ</a>`;
   const group=index.groups.get(e.group);
-  return html`<a href="/">← Все заказы</a><div class="heading"><h1>Заказ № ${e.number}</h1></div>
-    <p>${join([time(e.date),e.statusLabel,p.payment])}</p>
+  const receipt=require('./staffList').project(e,index);
+  return html`<a class="back" href="/">← Все заказы</a><div class="heading"><h1>Заказ № ${number(e)}</h1></div>
+    <p>${join([time(e.date),e.statusLabel])}</p>
     ${e.duplicate&&html`<p>Учтён в истории один раз · <a href="/orders/${e.duplicate}">Заказ № ${e.duplicate}</a></p>`}
     <div class="ll-h-pair"><section class="panel"><h2>${total(e)}</h2>
+      <p>Способ оплаты · ${receipt.payLabel}</p><p>Статус оплаты · ${receipt.pay}</p>
+      ${receipt.due&&html`<p>Дата получения · ${date(receipt.due)}</p>`}
       <p>${join([o.warehouse,e.manager&&'Менеджер 1С · '+e.manager])}</p>
       ${e.lines.length?lines(e):html`<p>Состав не сохранён</p>`}
       ${o.payment?.state==='partial'&&html`<p>Внесено · ${rub(Math.round(o.payment.paid*100))} · Остаток · ${rub(Math.round(o.payment.due*100))}</p>`}
@@ -218,13 +221,13 @@ function customer(u,index,session,members,canOrder){
         ${u.guest?html`<p>Пароль гостю выдать нельзя. После регистрации сравните карточки и перенесите заказы в подтверждённый профиль.</p>`:members.panel(u,session)}
         ${hints.length>0&&html`<details class="panel"><summary>Проверить совпадения · ${hints.length}</summary>${timeline(hints,true)}</details>`}`}
     ${summary(list)}<h2>Заказы · ${list.length}</h2>
-    ${list.length?timeline(list):html`<p>Заказов пока нет.</p>`}`;
+    ${list.length?timeline(list,false,true):html`<p>Заказов пока нет.</p>`}`;
 }
-function handle({history,session,path:route,post,b,send,redirect,members,phoneNonce,clientFor,current}){
+function handle({history,staffIndex,partial,session,path:route,post,b,send,redirect,members,phoneNonce,clientFor,current}){
   if(!roles.staff(session.role))return send(403);
   if(route==='/history/report'&&!roles.allowed(session.role,route,post))return send(403);
   const admin=!session.admin&&session.role==='admin'&&session.identity.role==='admin';
-  const index=history.current(),token=session.token;
+  const base=history.current(),index=staffIndex||base,token=session.token;
   const page=(title,body,code=200,tab='orders')=>send(code,frame(title,html`<div class="ll-history">${body}
     ${phoneNonce&&html`<script nonce="${phoneNonce}" src="/deskPhone.js" defer></script>`}</div>`,token,false,session.role,0,tab));
   if(!index)return page('История заказов',html`<p>Обновляем историю. Попробуйте снова через минуту.</p><a href="/">К заказам</a>`,503);
@@ -253,12 +256,12 @@ function handle({history,session,path:route,post,b,send,redirect,members,phoneNo
       try{buyer=await clientFor(key)}catch{/* History remains readable if the lookup fails. */}
       if(current&&!current())return send(403);
     }
-    const latest=history.current();
+    const fresh=history.current(),latest=fresh===base?index:fresh;
     if(!latest)return send(503);
     const u=index===latest?initial:find(latest);
     if(!u)return send(404);
     const canOrder=require('./clients').available(u,buyer);
-    return page('История клиента',customer(u,latest,session,members,canOrder),200,'clients');
+    return page('История клиента',html`${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}${customer(u,latest,session,members,canOrder)}`,200,'clients');
   }
   if(person&&!post)return profile(person[1]);
   const detail=route.match(/^\/history\/([ad][1-9]\d{0,15})(\/compare)?$/);

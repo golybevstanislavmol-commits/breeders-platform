@@ -37,10 +37,13 @@ const ownerSQL=who=>who.staff?
   "o.user_id=$1 AND o.kind=$2";
 const params=who=>who.staff?[who.id]:[who.id,who.role];
 const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
-const projection=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
+const orderFields=`o.id,o.number,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
   q.state AS exchange_state,
-  (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason,
+  (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason`;
+const projection=`${orderFields},
   (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
+const docJoin=`LEFT JOIN v2.onec_documents doc ON doc.order_id=o.id AND doc.external=o.number
+  AND doc.request_hash=o.request_hash AND doc.ref IS NOT NULL`;
 function summary(o){
   return {id:o.id,number:o.number,path:path(o.checkout_key),status:o.status,
     label:o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
@@ -58,6 +61,31 @@ async function recent(db,scope,env=process.env){
       WHERE ${ownerSQL(who)} ORDER BY o.id DESC LIMIT 20`,params(who));
     return rows.map(summary);
   });
+}
+
+// Only the data required by the staff list and the client's purchase summary.
+// In particular, no payment links, apartment details or technical comments.
+const staffFields=['orderWarehouse','warehouseRef','managerName','managerRef','onec_manager_id',
+  'kind','buyerName','buyer_phone','method','city','street','point','date','requestedDate','route',
+  'interval','kennel','recipientName','recipientPhone','recipientOther','payment','paymentLabel']
+  .map(k=>`'${k}',o.details->'${k}'`).join(',');
+async function staffHistory(db,scope,index,env=process.env){
+  if(!index||!roles.staff(scope?.role))return index;
+  const rows=await transaction(db,async()=>{
+    const who=await viewer(db,scope,env);
+    if(!who?.staff)return [];
+    return (await db.query(`SELECT ${orderFields},o.user_id,o.kind,q.reason AS exchange_reason,
+        doc.ref AS doc_ref,doc.number AS doc_number,
+        jsonb_build_object('version',2,'feeCents',o.fee_cents,${staffFields},
+          'pickup_location',jsonb_build_object('city',o.details#>'{pickup_location,city}',
+            'address',o.details#>'{pickup_location,address}')) AS details,
+        (SELECT jsonb_agg(jsonb_build_object('name',l->'name','sku',l->'sku',
+            'qty',l->'qty','pack',l->'pack','unit',l->'unit') ORDER BY pos)
+          FROM jsonb_array_elements(o.items) WITH ORDINALITY x(l,pos)) AS lines
+      ${ordersWithExchange} ${docJoin}
+      WHERE ${ownerSQL(who)}`,params(who))).rows;
+  });
+  return require('./staffHistory').merge(index,rows,summary);
 }
 
 function recentBlock(list){
@@ -129,6 +157,8 @@ function paymentPanel(offer,staff,nonce){
 }
 function render(row,who,token,offer,nonce){
   const o=summary(row),d=row.details;
+  const title='Заказ '+(who.staff?'№ '+require('./staffOrder').number({
+    origin:'v2',number:o.number,row:{ut:{number:row.doc_number}}}):o.number);
   const pickup=d.method==='pickup',point=d.pickup_location;
   const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:
     [d.city,d.street,d.flat&&'кв. '+d.flat,d.entrance&&'подъезд '+d.entrance,
@@ -138,7 +168,7 @@ function render(row,who,token,offer,nonce){
   const stage={queued:'В очереди',held:'Ожидает согласования',processing:'Передаём заказ',
     review:'Нужна сверка',done:'Обмен завершён',cancelled:'Обмен отменён'};
   const body=html`<a class="back" href="${who.staff?'/':'/purchases'}">← Мои заказы</a>
-    <div class="heading"><div><h1>Заказ ${o.number}</h1><p>Создан · ${time(o.created_at)}</p></div>
+    <div class="heading"><div><h1 title="${o.number}">${title}</h1><p>Создан · ${time(o.created_at)}</p></div>
       <span class="tag ${o.status==='cancelled'?'warn':'syncing'}">${o.label}</span></div>
     <div class="columns"><div>
       <section class="panel"><div class="heading"><h2>Товары</h2><strong>${o.count} шт.</strong></div>
@@ -165,7 +195,7 @@ function render(row,who,token,offer,nonce){
         <strong>${rub(o.total_cents)}</strong></div>
       ${offer&&paymentPanel(offer,who.staff,nonce)}
     </section></aside></div>`;
-  return frame('Заказ '+o.number,body,token,false,who.role,0,who.staff?'orders':'purchases');
+  return frame(title,body,token,false,who.role,0,who.staff?'orders':'purchases');
 }
 
 async function receipt(db,scope,key,env=process.env,token,bank,nonce){
@@ -174,8 +204,11 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce){
     const who=await viewer(db,scope,env);
     if(!who)return null;
     const bind=[...params(who),key];
+    // The ledger may predate installation of the independent 1C worker.
+    const documents=who.staff&&(await db.query("SELECT to_regclass('v2.onec_documents') IS NOT NULL AS ok")).rows[0].ok;
     const {rows:[row]}=await db.query(`SELECT ${projection},o.goods_cents,o.items,o.details,q.reason AS exchange_reason
-      ${ordersWithExchange}
+      ${documents?',doc.number AS doc_number':''}
+      ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
     const offer=await payment(db,row,bank);
@@ -184,4 +217,4 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce){
     return {order:summary(row),rendered:render(row,who,token,offer,nonce)};
   });
 }
-module.exports={receipt,recent,recentBlock,products,balance,ownerSQL};
+module.exports={receipt,recent,staffHistory,recentBlock,products,balance,ownerSQL};

@@ -11,6 +11,7 @@ const v2=require('./v2Checkout');
 const {css,purchasesHash}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
+  ['/staffClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/staffClient.js')}],
   ['/paymentClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/../public/tbank-copy.js')}],
   ['/brand/ligalap.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/brand/ligalap.svg')}],
   ['/favicon.ico',{type:'image/x-icon',body:fs.readFileSync(__dirname+'/brand/favicon.ico')}],
@@ -469,13 +470,36 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }
       if(adminFilters)return catalogPreferences.handle({session,snapshot:catalog(),profiles:store.profiles,post,b,nonce:scriptNonce(),send,redirect});
       const clientFor=desk&&checkout?key=>require('./deskLookup').client(store,key,desk.buyers):null;
-      if(path==='/clients'){
-        const index=history?.current();
-        return require('./clients').handle({clientFor,orderCards:desk?.buyers?.orderCards,index,session,post,b,send,phoneNonce:scriptNonce(),
-          current:()=>session===sessions.get(sid)&&session.expires>clock()&&history?.current()===index});
+      const staffList=roles.staff(role)&&!manager&&(path==='/clients'||history&&(!post&&path==='/'||post&&path==='/search'));
+      const customerHistory=roles.staff(role)&&!post&&history&&/^\/history\/[uc][1-9]\d{0,9}$/.test(path);
+      let staffIndex=null,partial=false;
+      if(staffList||customerHistory){
+        const base=history?.current();
+        staffIndex=base;
+        if(base&&orders?.staffHistory&&liveAccess){
+          const scope=require('./liveAccess').orderScope(session);
+          if(scope){
+            try{staffIndex=await orders.staffHistory(scope,base)}catch{partial=true}
+            if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
+            if(history.current()!==base)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
+          }
+        }
+        if(staffList){
+          const kind=path==='/clients'?'clients':'orders';
+          const phoneNonce=scriptNonce();
+          res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+          if(!staffIndex&&kind==='orders'){
+            staffIndex=require('./history').compile({orders:[],customers:[],contacts:[],managers:[]},store);
+            partial=true;
+          }
+          return require('./staffList').handle({kind,index:staffIndex,session,post,b,send,phoneNonce,partial,
+            clientFor,orderCards:desk?.buyers?.orderCards,status:kind==='orders'?status():null,
+            trials:kind==='orders'&&checkout&&store.trials?.().filter(r=>roles.visible(r,role)),
+            current:()=>session===sessions.get(sid)&&session.expires>clock()&&history?.current()===base});
+        }
       }
       if(history&&path.startsWith('/history/'))return require('./historyView').handle({
-        history,members,session,path,post,b,send,redirect,phoneNonce:scriptNonce(),
+        history,members,session,path,post,b,send,redirect,staffIndex,partial,phoneNonce:scriptNonce(),
         clientFor,
         current:()=>session===sessions.get(sid)&&session.expires>clock()});
       if(path==='/roles')return accounts.manage({session,post,b,send,redirect});
@@ -788,7 +812,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const id=target[1],row=store.get(id);
     if(!row)return send(404);
     row.training=training;
-    const card=error=>views.detail({row,uid:history?.current()?.byId.get(id)?.uid,diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
+    const card=error=>views.detail({row,uid:entry?.uid,staffEntry:entry&&require('./staffList').project(entry,currentIndex),diagnostic:role==='admin'&&inspection(row),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

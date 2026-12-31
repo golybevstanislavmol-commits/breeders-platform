@@ -34,6 +34,10 @@ async function seed(db){
     INSERT INTO ut_managers(uid,manager_ref,label) VALUES(9,'${ref(9)}','private');
     INSERT INTO analytics_actions(subject,result,note) VALUES ('c1','stop','private'),('c1','done','private'),
       ('c6','stop','private'),('u7','stop','private');
+    INSERT INTO analytics_actions(subject,result,note,manager) VALUES
+      ('c1','assigned','private',9),('u1','assigned','private',9),('u1','done','private',10),
+      ('c8','assigned','private',10),('u8','assigned','private',9),('u2','assigned','private',9),
+      ('u2','assigned','private',NULL),('c2','assigned','private',12),('c6','stop','private',9);
     INSERT INTO verified_phones(uid,phone,main) VALUES(1,'${phone(1)}',true),(1,'${phone(22)}',false),
       (1,'${phone(3)}',false),(7,'${phone(17)}',false);
     INSERT INTO iam_memberships(user_id,kind,status,basis) VALUES
@@ -97,6 +101,11 @@ test('Одна согласованная проекция архива, про�
   for(const n of [3,4,5,6,7,9,11,12,15,17])assert.ok(blockedPhones.has(phone(n)),String(n));
   for(const n of [20,21,30,31,32,103,104,105,106,107,109,111,112,115])assert.ok(blockedRefs.has(ref(n)),String(n));
   assert.deepEqual(managers.sort((a,b)=>a.id-b.id),[{id:9,name:'Имя 9',ref:ref(9)},{id:10,name:'Имя 10',ref:null}]);
+  assert.equal(data.owners.get('u1').id,10);
+  assert.equal(data.owners.get('c1').id,9);
+  assert.equal(data.owners.get('c8').id,10);
+  assert.equal(data.owners.get('c2').admin,true);
+  assert.ok(!data.owners.has('c6')&&!data.owners.has('u2'));
   assert.deepEqual(contacts.map(x=>x.id).sort(),[1,2,8]);
   const byUser=id=>customers.find(u=>u.id===id);
   assert.deepEqual(customers.map(x=>x.id).sort((a,b)=>a-b),[1,2,8,13,14,16]);
@@ -156,13 +165,29 @@ test('Одна согласованная проекция архива, про�
   assert.equal(next.orders.some(x=>x.phones.includes(phone(1))),false);
   assert.ok(next.blockedRefs.has(ref(1)));
 
+  // An isolated role can check contact restrictions but cannot read owners.
+  await db.exec(`CREATE ROLE limited_staff;
+    GRANT USAGE ON SCHEMA public TO limited_staff;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO limited_staff;
+    REVOKE SELECT ON public.analytics_actions FROM limited_staff;
+    GRANT SELECT (id,subject,result) ON public.analytics_actions TO limited_staff;
+    SET ROLE limited_staff`);
+  const limited=await readHistory(read);
+  assert.equal(limited.owners,null);
+  assert.ok(limited.blockedPhones.has(phone(1)));
+  assert.equal(limited.orders.length,next.orders.length);
+  await db.exec('RESET ROLE');
+
   // Simulate V1 before IAM migrations in this isolated PGlite database.
   await db.exec(`ALTER TABLE iam_memberships RENAME TO test_memberships;
     ALTER TABLE iam_active RENAME TO test_active;
     ALTER TABLE iam_identity_cases RENAME TO test_identity_cases;
     ALTER TABLE iam_retired_phones RENAME TO test_retired_phones;
-    ALTER TABLE users RENAME COLUMN home_closed_at TO test_closed_at`);
+    ALTER TABLE users RENAME COLUMN home_closed_at TO test_closed_at;
+    ALTER TABLE analytics_actions RENAME COLUMN manager TO test_manager`);
   const legacy=await readHistory(read);
+  assert.equal(legacy.owners,null);
+  assert.ok(legacy.blockedPhones.has(phone(1)));
   const member=legacy.customers.find(u=>u.id===2);
   assert.equal(member.role,null);
   assert.equal(member.membership,null);

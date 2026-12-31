@@ -88,8 +88,9 @@ async function create(env,{connect=work=>database.connect(env,work),
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
   const recent=scope=>connect(async db=>receipts.recentBlock(await receipts.recent(db,scope,env)));
+  const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
   const receipt=(scope,key,token,nonce)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled?bank:null,nonce));
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
-  return {start,health:()=>({...last,inspection}),submit,recent,receipt,payment};
+  return {start,health:()=>({...last,inspection}),submit,recent,staffHistory,receipt,payment};
 }
 module.exports={create};

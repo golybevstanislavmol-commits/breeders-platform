@@ -1,0 +1,41 @@
+'use strict';
+const {createHash}=require('node:crypto');
+const {ref}=require('../src/onec/identity');
+const roles=require('./roles');
+
+// Selection keys only. They never grant access to a client or order.
+const staff=user=>user?{key:'u'+user.id,name:user.name||'Сотрудник № '+user.id}:null;
+function current(index,session){
+  const identity=session?.identity;
+  if(!identity?.live||session.admin||identity.role!==session.role||!roles.manager(session.role))return null;
+  return staff(index?.managers?.get(Number(identity.id)));
+}
+
+function client(index,u){
+  if(index?.owners===null)return {key:'unknown',name:'Нет данных'};
+  // A guest linked by desk_contact_id shares the archive contact's assignment.
+  // A coincident telephone, account name or order manager is never a link.
+  const subject=u.contactId?'c'+u.contactId:u.subject||'u'+u.id;
+  const owner=index?.owners?.get(subject);
+  if(!owner)return null;
+  if(owner.admin)return {key:'admin',name:'Администратор'};
+  return staff(index.managers?.get(owner.id))||{key:'inactive',name:'Сотрудник недоступен'};
+}
+
+function order(index,e){
+  const row=e.row?.order,doc=e.order,d=row?.details;
+  const manager=ref(e.managerRef)||ref(row?.onec_manager_ref)||ref(d?.managerRef)||ref(doc?.managerRef);
+  if(manager){
+    // A saved 1C reference takes precedence over a possibly reassigned
+    // local id. Keep unmapped identities distinct without exposing GUIDs.
+    const linked=index?.byManagerRef?.get(manager);
+    if(linked)return staff(linked);
+    return {key:'r'+createHash('sha256').update(manager).digest('hex').slice(0,20),
+      name:e.manager||'Менеджер 1С'};
+  }
+  const id=row?.onec_manager_id??d?.onec_manager_id??doc?.managerId;
+  if(!Number.isSafeInteger(id)||id<1)return null;
+  return staff(index?.managers?.get(id))||{key:'u'+id,name:e.manager||'Сотрудник недоступен'};
+}
+
+module.exports={client,current,order};

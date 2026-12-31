@@ -95,7 +95,7 @@ function compile(data,store,profiles=store.profiles){
   }
   // Guests are distinct staff records, even if someone registers with
   // the same telephone. They cannot be used for a personal login.
-  const rows=[...store.currentOrders()],orderedGuests=new Map();
+  const rows=[...store.currentOrders(true)],orderedGuests=new Map();
   for(const row of rows){
     const buyer=buyerOf(row);
     if(buyer?.guest)orderedGuests.set(buyer.id,buyer.phone);
@@ -237,7 +237,8 @@ function compile(data,store,profiles=store.profiles){
     return {total:found.length,rows:found.slice((page-1)*30,page*30).map(e=>e.row?store.get(e.ref):e),unified:{
       total:visible.length,source,archive:visible.filter(e=>e.origin==='archive').length,at:data.at,direct:data.direct}};
   }
-  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,revision:state.revision};
+  return {byId,groups,contacts,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,
+    direct:data.direct,managers,byManagerRef,owners:data.owners,revision:state.revision};
 }
 function purchases(index,uid,snapshot,preview=false){
   if(!index.users.has(uid)&&!preview)return [];

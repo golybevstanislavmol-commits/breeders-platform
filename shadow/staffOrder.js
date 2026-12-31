@@ -1,0 +1,168 @@
+'use strict';
+
+// A presentation of a visible history entry. Never use the shortened pair
+// as an identifier for a route, ownership decision or exchange operation.
+const {normalize}=require('./deskPhone');
+const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
+const {paymentLabel}=require('../src/paymentMethods');
+const {currentBalance,invoiceReason}=require('./replay/evidence');
+const {amounts}=require('./amount');
+const {validDay}=require('../src/delivery/runs');
+const {toHouse}=require('../src/delivery/geo');
+const warehouseLabel=require('../src/warehouseLabel');
+const {stores}=require('../src/cities');
+const {guid}=require('../src/onec/identity');
+const from=(map,key)=>Object.hasOwn(map,key)?map[key]:undefined;
+const trim=v=>typeof v==='string'?v.trim():'';
+const norm=v=>String(v??'').toLowerCase().replaceAll('ё','е').replace(/\s+/g,' ').trim();
+const zeroes=s=>s.replace(/^0+(?=\d)/,'');
+const siteNo=s=>zeroes(String(s??'').trim().replace(/^(?:KM|КМ)-(?=\d+$)/iu,''));
+const docNo=s=>zeroes(String(s??'').trim().replace(/^(?:00)?УТ-(?=\d+$)/iu,''));
+const site=e=>e.origin==='archive'?'':siteNo(e.number??e.row?.id);
+const documentNo=e=>docNo(e.origin==='archive'?e.number||e.order?.num:e.row?.ut?.number||e.row?.related?.ut?.number);
+const number=e=>[site(e),documentNo(e)].filter(Boolean).join(' — ');
+const path=e=>e.origin==='v2'?e.path:e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
+
+function byNumber(e,q){
+  const key=norm(q).replace(/^(?:заказ\s*)?[№#]?\s*/u,'');
+  if(!key)return false;
+  const left=site(e),right=documentNo(e);
+  if(left&&right){
+    const pair=/^((?:[кk][мm]-)?\d+)\s*[-–—]\s*(?:№\s*)?((?:(?:00)?ут-)?\d+)$/u.exec(key);
+    if(pair)return siteNo(pair[1])===left&&docNo(pair[2])===right;
+  }
+  // Explicit namespaces should not match a coincident number on the other side.
+  return !!(left&&norm(left)===siteNo(key)||right&&norm(right)===docNo(key));
+}
+
+// Resolve standalone contact subjects only through the staff directory. It
+// excludes reassigned numbers, duplicate profiles and ambiguous archive data.
+const contactIndex=new WeakMap();
+function contactFor(index,e){
+  if(!index?.contacts?.size||!e.order?.primary||e.needsReview||e.decided)return;
+  if(!contactIndex.has(index)){
+    const contacts=new Map();
+    for(const u of require('./clients').directory(index)){
+      if(u.subject.startsWith('c'))for(const order of u.orders)contacts.set(order.ref,u);
+    }
+    contactIndex.set(index,contacts);
+  }
+  return contactIndex.get(index).get(e.ref);
+}
+
+function person(e,index){
+  const r=e.row,legacy=e.order,b=r?.related?.buyer;
+  if(b?.stopped||b?.unavailable||r?.removed)return {name:'Контакт недоступен',hidden:true};
+  const u=index?.cards?.get(e.uid)||(e.origin==='archive'&&contactFor(index,e));
+  const subject=u?(u.subject||'u'+u.id):'';
+  const buyer=r?.order&&require('./view').helpers.buyerOf(r);
+  return {subject,name:u?.name||legacy?.name||buyer?.name||r?.order?.details?.buyerName||'',
+    kennel:u?.kennel||legacy?.kennel||b?.kennel||r?.order?.details?.kennel||'',
+    phone:u?.phone||legacy?.primary||buyer?.phone||'',
+    phones:[...u?.verified||[],...legacy?.phones||[],b?.phone,buyer?.phone],
+    names:[u?.city,legacy?.name,legacy?.kennel,b?.name,b?.kennel,b?.city,buyer?.name]};
+}
+
+// Only show the recorded destination. A profile address or a shipping date
+// is not evidence of where or when the customer was to receive this order.
+function receiving(e,hidden){
+  const o=e.row?.order||e.order||{},d=o.details||{},ut=e.row?.ut;
+  const pickup=d.method==='pickup',point=d.pickup_location||{};
+  const method=pickup?'Самовывоз':['courier','delivery'].includes(d.method)?'Курьер':'';
+  const raw=[d.orderWarehouse,d.warehouse,d.delivery?.warehouse,point.warehouse,e.order?.warehouse,
+    pickup&&stores.includes(d.point)&&d.point].map(trim).find(v=>v&&!guid(v));
+  const warehouse=warehouseLabel(raw||'');
+  const due=[d.date,o.deliveryDate,ut?.deliveryDate].find(validDay)||'';
+  const requested=!!due&&d.requestedDate===true;
+  const addr=d.addr||d;
+  const join=(city,line)=>[toHouse(city),toHouse(line)].filter(Boolean).join(', ');
+  let address='';
+  if(pickup){
+    const place=toHouse(point.label||point.point||d.point);
+    const where=join(point.city,point.address);
+    address=[place&&!norm(where).includes(norm(place))?place:'',where].filter(Boolean).join(' · ');
+  }else if(!hidden){
+    address=e.origin==='archive'?join(o.city,o.street):
+      (addr.street&&join(addr.city,addr.street))||toHouse(o.address)||toHouse(d.address)||toHouse(ut?.deliveryAddress);
+  }
+  return {method,warehouse,due,requested,address};
+}
+
+const paidStates={paid:'Оплачен',unpaid:'Не оплачен',partial:'Частично оплачен',extra:'Переплата',review:'На проверке'};
+const bankStates={bank_paid:'Оплачен',settled_in_onec:'Оплачен',bank_pending:'Ожидается',
+  bank_expired:'Срок оплаты истёк',bank_review:'На проверке',bank_checking:'Проверяем платёж',
+  bank_check:'Проверяем платёж',awaiting_reconciliation:'До согласования'};
+const methods={online:'По ссылке',qr_cash:'QR или наличные',card:'Картой',cash:'Наличными',qr:'QR',invoice:'По счёту'};
+function settlement(e,provisional){
+  if(e.origin==='archive')return from(paidStates,e.order?.payment?.state);
+  if(e.origin==='v2')return from(bankStates,e.paymentReason);
+  const r=e.row,related=r?.related||{},o=r?.order||{},p=related.ut_payment,bank=related.payment;
+  if(o.details?.payment_review)return paidStates.review;
+  // A link, a posted invoice and a delivered order alone never prove payment.
+  if(p){
+    const total=Number(p.total),paid=Number(p.paid),due=Number(p.due);
+    const state=paid===0?'unpaid':due===0?'paid':due<0?'extra':'partial';
+    if(provisional||!currentBalance(r)||total!==e.total||total<=0||paid<0||total-paid!==due||p.state!==state||
+       due>0&&(bank?.state==='paid'||related.payments?.some(a=>a.bank_state==='paid')))return paidStates.review;
+    return paidStates[state];
+  }
+  if(!bank)return;
+  if(provisional||o.details?.payment!=='online'||bank.edit_revision==null||bank.edit_revision!==o.edit_revision||
+    bank.amount_kopecks==null||Number(bank.amount_kopecks)!==e.total)return paidStates.review;
+  return from({paid:'Оплачен',pending:'Ожидается',expired:'Срок оплаты истёк',reversed:'Платёж отменён',
+    refunded:'Оплата возвращена',partial:'Частичный возврат'},bank.state)||paidStates.review;
+}
+function stage(e){
+  const archive=e.origin==='archive',o=e.row?.order||e.order||{};
+  const key=archive?o.status:orderStatus(o);
+  const label=e.statusLabel||from(ORDER_STATUS,key)||'Нет данных';
+  const tone=archive?label==='Отменён'?'cancelled':
+    from({Закрыт:'delivered',КВыполнению:'confirmed',НаСогласовании:'new',КОбеспечению:'confirmed',
+      КОтгрузке:'confirmed',Отгружен:'shipped',Доставлен:'delivered'},key)||'unknown':
+    from({warehouse:'confirmed',to_ship:'confirmed',prepared:'confirmed',partial:'shipped'},key)||
+      (Object.hasOwn(ORDER_STATUS,key)?key:'unknown');
+  return {status:label,tone,active:['new','confirmed','shipped'].includes(tone)};
+}
+function attention(e,p){
+  const order=e.row?.order,ut=e.row?.related?.ut;
+  if(order?.cancel_request_id)return 'Проверить отмену';
+  if(p.pay===paidStates.review||p.pay==='Переплата')return 'Сверить оплату';
+  if(e.row?.failed||e.exchangeState==='review'||ut?.state==='error')return 'Проверить обмен с 1С';
+  if(e.row?.different||ut?.shipment?.warning||e.row&&invoiceReason(e.row)==='amount')return 'Сверить сумму';
+  if(!p.active)return '';
+  if(ut?.shipment?.uncertain)return 'Сверить отгрузку';
+  if(order?.series_alert&&['new','confirmed'].includes(order.status)&&(!ut?.state||ut.state==='synced'))return 'Проверить серию';
+  if(order?.delivery_status==='failed')return 'Проверить доставку';
+  if(p.method==='Курьер'&&!p.due)return 'Назначить дату';
+  if(p.requested)return 'Согласовать дату';
+  if(p.provisional)return 'Уточнить доставку';
+  if(e.exchangeState==='held')return 'Проверить заказ';
+  if(e.origin!=='archive'&&!p.manager&&!p.managerRef&&!p.managerId)return 'Назначить менеджера';
+  return '';
+}
+
+const searchInfo=new WeakMap();
+function project(e,index){
+  const who=person(e,index),o=e.row?.order,d=o?.details||{};
+  const provisional=e.origin==='v2'?d.feeCents===null:!!o&&!!amounts(o)?.provisional;
+  const payLabel=trim(d.paymentLabel)||trim(paymentLabel(d))||'Не указан';
+  const p={entry:e,number:number(e),path:path(e),subject:who.subject||'',name:who.name,
+    phone:who.phone||'',kennel:who.kennel||'',...stage(e),...receiving(e,who.hidden),
+    manager:e.manager||'',managerRef:e.managerRef||'',managerId:o?.onec_manager_id||d.onec_manager_id||e.order?.managerId||null,
+    payMethod:from(methods,d.payment)||payLabel,payLabel,pay:settlement(e,provisional)||'Нет данных',
+    date:e.date,total:e.total??null,provisional};
+  p.action=attention(e,p);
+  searchInfo.set(e,who);
+  return p;
+}
+
+function matches(p,q){
+  const query=norm(q);
+  if(!query)return true;
+  const who=searchInfo.get(p.entry),phone=normalize(query);
+  const phones=[p.phone,...who?.phones||[]].filter(Boolean);
+  if(phone)return phones.some(n=>normalize(n)===phone);
+  const haystack=norm([p.name,p.kennel,p.address,p.status,...who?.names||[],...phones].join(' '));
+  return query.split(' ').every(word=>haystack.includes(word));
+}
+module.exports={project,number,path,byNumber,matches};

@@ -207,4 +207,45 @@ async function check({history,store,snapshot,desk}){
       'separated','unchanged'].every(k=>out[k]===true);
   return out;
 }
-module.exports={check};
+
+// Once per Shadow start, exercise the same list projections on the loaded
+// snapshot. No extra database or 1C queries and no customer values in logs.
+function staffLists(index){
+  const {select,read,project}=require('./staffList');
+  const {directory}=require('./clients');
+  const {list}=require('./staffView');
+  const session={role:'manager',token:randomUUID()},people=directory(index);
+  const run=(kind,args={})=>select({kind,index,people,session,state:read(args,kind)});
+  const screen=model=>list(model,{buyers:new Map(),session});
+  const orders=run('orders'),clients=run('clients');
+  const rows=index.visible.map(e=>project(e,index));
+  const count=fn=>rows.reduce((n,r)=>n+Number(!!fn(r)),0);
+  const pair=rows.find(r=>r.number.includes(' — ')&&r.subject);
+  const sample=rows.find(r=>r.due&&r.payMethod!=='Не указан'&&r.address);
+  const found=pair&&run('orders',{q:'№ '+pair.number});
+  const filtered=sample&&run('orders',{sort:'due',filters:JSON.stringify({due:sample.due,payMethod:[sample.payMethod]})});
+  return {
+    orders:orders.total,clients:clients.total,paired:count(r=>r.number.includes(' — ')),
+    address:count(r=>r.address),dated:count(r=>r.due),kennel:count(r=>r.kennel),
+    method:count(r=>r.payMethod!=='Не указан'),manager:count(r=>r.manager),
+    orderSearch:!!found?.rows.some(r=>r.path===pair.path),
+    clientSearch:!!pair&&run('clients',{q:pair.number}).rows.some(u=>u.subject===pair.subject),
+    filter:!!filtered?.total&&filtered.rows.every(r=>r.due===sample.due&&r.payMethod===sample.payMethod),
+    render:orders.total===rows.length&&clients.total===people.length&&
+      screen(orders).includes('sl-delivery')&&screen(clients).includes('sl-last')
+  };
+}
+function onReady(history,status){
+  let attempts=0;
+  const timer=setInterval(()=>{
+    try{
+      const s=status(),index=s.readOnly&&s.matched&&history.current();
+      if(!index&&++attempts<60)return;
+      clearInterval(timer);
+      console.log('Shadow staff lists '+JSON.stringify(index?staffLists(index):{ready:false}));
+    }catch{clearInterval(timer);console.log('Shadow staff lists check failed')}
+  },4000);
+  timer.unref();
+  return ()=>clearInterval(timer);
+}
+module.exports={check,staffLists,onReady};

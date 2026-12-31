@@ -55,7 +55,7 @@ const shapes = {
   }),
   details: fields(`method name phone payment contact for_other address addr_note addr_label date slot point
     paymentLabel payment_review onecPaymentForm orderWarehouse delivery_price version buyer_phone kind feeCents
-    recipientName recipientPhone recipientOther recipientScope interval desiredDate pointGeneration city street flat
+    recipientName recipientPhone recipientOther recipientScope interval desiredDate requestedDate pointGeneration city street flat
     entrance floor intercom warehouse route zoneId kennelId comment wish needsApproval contactRequired paymentForm
     collectMoney revision gross discount earned redeliveryCents allowBeforePayment`, {
     applied: [true],
@@ -114,7 +114,10 @@ async function columnsFor(db, names) {
       JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
       JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
     WHERE n.nspname='public' AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped
-      AND c.relname=ANY($1::text[])`, [names]);
+      AND c.relname=ANY($1::text[])
+      AND (c.relname<>'ut_payment_sync' AND
+        (c.relname<>'ut_payment_snapshots' OR a.attname NOT IN ('next_check','checked_at'))
+        OR has_column_privilege(c.oid,a.attnum,'SELECT'))`, [names]);
   const schema = new Map();
   for (const { relname, attname } of rows) {
     if (!schema.has(relname)) schema.set(relname, new Set());
@@ -124,7 +127,7 @@ async function columnsFor(db, names) {
 }
 
 async function layout(db) {
-  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock',...require('./replay/scenarios').names,...require('./replay/history').names])]);
+  const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock','ut_payment_sync',...require('./replay/scenarios').names,...require('./replay/history').names])]);
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
     ['users', 'id name phone'],
@@ -133,9 +136,14 @@ async function layout(db) {
     if (required.split(' ').some(key => !schema.get(table)?.has(key))) throw Error('source_schema');
   }
   // Database metadata can only enable columns predeclared in this file.
+  // Use the same freshness boundary as the archive without mirroring poll
+  // timestamps. Older schemas and limited readers keep the stored flag.
+  const snap=schema.get('ut_payment_snapshots'),sync=schema.get('ut_payment_sync');
+  const freshness=snap?.has('next_check')&&snap.has('checked_at')&&sync?.has('last_scan')&&sync.has('singleton')
+    &&require('../src/utPaymentView').staleSql('ut_payment').replace('FROM ut_payment_sync','FROM public.ut_payment_sync');
   const columns = (table, alias, prefix = '') => tables[table].split(/\s+/)
     .filter(k => schema.get(table)?.has(k))
-    .map(k => `${alias}.${k} AS ${prefix}${k}`);
+    .map(k => alias==='ut_payment'&&k==='stale'&&freshness?freshness+' AS ut_payment__stale':`${alias}.${k} AS ${prefix}${k}`);
   const attrs = columns('orders', 'o');
   const joins = [];
   function join(table, alias, on) {

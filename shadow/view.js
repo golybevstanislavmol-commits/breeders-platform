@@ -399,7 +399,8 @@ function invoicePanel(row,history,diagnostic){
     <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения не запрашивайте оплату повторно.</p>
   </section>`;
 }
-function detail({row,history=[],diagnostic,token,error,role,uid}) {
+function detail({row,history=[],diagnostic,token,error,role,uid,staffEntry}) {
+  const info=staffEntry||require('./staffOrder').project({row,origin:'site',number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const restricted=role==='lead'||role==='manager';
   const o = row.order;
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
@@ -407,7 +408,7 @@ function detail({row,history=[],diagnostic,token,error,role,uid}) {
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
-      <div><h1>Заказ № ${row.id}</h1>${modeBadge(row.training)}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
+      <div><h1>Заказ № ${info.number}</h1>${modeBadge(row.training)}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
       ${uid&&html`<a href="/history/u${uid}">История клиента</a>`}
       ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
@@ -420,8 +421,8 @@ function detail({row,history=[],diagnostic,token,error,role,uid}) {
       html`<p role="alert">Сумма счёта отличается от суммы заказа. До приёма оплаты сверьте счёт и сумму для курьера.</p>`}
     ${documentState(row)&&html`<p role="alert">${documentState(row)} Проверьте документ перед обработкой.</p>`}
     <div class="columns"><div>${products(o)}${restricted?html`<section class="panel"><h2>Покупатель и доставка</h2>
-      ${hidden?'Связь с клиентом запрещена.':fields([['Покупатель',buyerOf(row).name],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
-        ['Адрес',o.address||o.details?.address],['Дата',o.details?.date],['Способ оплаты',label(payments,o.details?.payment)]])}
+      ${hidden?'Связь с клиентом запрещена.':fields([['Покупатель',info.name],['Питомник',info.kennel&&info.kennel!==info.name?info.kennel:null],['Телефон',buyerOf(row).phone],['Получение',label(methods,o.details?.method)],
+        ['Адрес',o.address||o.details?.address||info.address],[info.requested?'Желаемая дата':'Дата получения',info.due],['Способ оплаты',info.payLabel],['Статус оплаты',info.pay]])}
     </section>`:html`${hidden?html`<p>Связь с клиентом запрещена.</p>`:contacts(row)}${settlement(row)}${!hidden&&log(row,history)}`}</div>
     <aside>${restricted?html`<section class="panel"><h2>Сумма заказа</h2><strong>${rub(netCents(o))}</strong></section>`:
       html`${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}`}</aside></div>`,token,row.training===false,role);

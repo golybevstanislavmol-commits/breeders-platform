@@ -149,9 +149,9 @@ function openStore(file,secret){
     });
   }
   const getRow=id=>decode(byId.get(id));
-  function* currentOrders(){
-    for(const row of sql('SELECT id,version,data FROM current WHERE gone=0 ORDER BY id DESC').iterate()){
-      yield open(revisionLabel(row),row.data);
+  function* currentOrders(withState=false){
+    for(const row of sql('SELECT id,version,data,linked,due,differs,failed,changed,gone FROM current WHERE gone=0 ORDER BY id DESC').iterate()){
+      yield withState?decode(row):open(revisionLabel(row),row.data);
     }
   }
   // A new comparison formula should not create a fake order change, invalidate

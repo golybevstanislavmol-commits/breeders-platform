@@ -106,8 +106,7 @@ const savedLink='.ll-nav a[data-section=favorites][href="/favorites"]';
 async function checkShopHeader(page,saved=0){
   const width=page.viewportSize().width,mobile=width<1024;
   const path=new URL(page.url()).pathname;
-  const catalog=path==='/catalog'||path==='/favorites';
-  const header=page.locator(catalog?'#ll-catalog .ll-head':'.ll-head');
+  const header=page.locator('.ll-head');
   assert.equal(await page.locator('header').count(),1);
   assert.equal(await page.locator('.ll-brand').count(),1);
   const logo=header.locator('.ll-brand img');
@@ -123,7 +122,7 @@ async function checkShopHeader(page,saved=0){
   assert.equal(await page.locator(savedLink+'[aria-current=page]').count(),Number(path==='/favorites'));
   assert.equal(await page.locator('.dc-cart-total,.dc-links a[href="/favorites"]').count(),0);
   const nav=header.locator('.ll-nav a:visible');
-  if(mobile||catalog)assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
+  assert.deepEqual(await nav.evaluateAll(links=>links.map(a=>a.dataset.section)),
     mobile?['catalog','favorites','account','purchases','cart']:['favorites','account','purchases','cart']);
   // Flex items can fit while a long text node overhangs its actual tap target.
   // Measure the rendered letters too, after the final font and logo have loaded.
@@ -159,8 +158,12 @@ async function checkShopHeader(page,saved=0){
     return errors;
   });
   assert.deepEqual(issues,[],path+' · '+width+'px · '+issues.join(', '));
-  if(!catalog)return;
-  assert.equal(await page.locator('.dc-search').count(),1);
+  for(const selector of ['.dc-search','.shop-city']){
+    assert.equal(await page.locator(selector).count(),1,path+' · '+selector);
+    assert.ok(await header.locator(selector).isVisible(),path+' · '+selector);
+  }
+  assert.ok(await header.getByRole('combobox',{name:'Город заказа'}).isVisible());
+  assert.ok(await header.getByRole('combobox',{name:'Поиск по каталогу'}).isVisible());
   if(mobile)return;
   const items=header.locator('.ll-brand,.shop-city,.dc-search,.ll-nav a:visible');
   const boxes=await items.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
@@ -277,6 +280,48 @@ async function completeCheckout({page,origin,mobile,press}){
   if(mobile)assert.equal(sent.has('point'),false);
   else for(const name of [...Object.keys(parts),'date','slot'])assert.equal(sent.has(name),false);
 }
+
+test('Единая шапка магазина · кабинет, профиль, поиск, заказы и корзина',async t=>{
+  const {origin,login}=await shop(t);
+  for(const role of ['owner','breeder'])for(const mobile of [true,false]){
+    await t.test(role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      const {page,press,errors}=await login(t,role,mobile);
+      const header=page.locator('.ll-head');
+      const navigate=async path=>{
+        await press(header.locator('.ll-nav a[href="'+path+'"]'));
+        await page.waitForURL(origin+path);
+        await checkShopHeader(page);
+      };
+      await checkShopHeader(page);
+      await navigate('/account');
+      const profile=page.locator('a[href="/profile"]:visible');
+      assert.equal(await profile.count(),1);
+      assert.equal(await page.locator('form[action="/logout"]').count(),1);
+      const logout=page.getByRole('button',{name:'Выйти',exact:true});
+      assert.equal(await logout.count(),1);
+      assert.equal(await logout.evaluate(el=>el.form.getAttribute('action')),'/logout');
+      await press(profile);
+      await page.waitForURL(origin+'/profile');
+      await checkShopHeader(page);
+      await navigate('/account');
+      const q='Шампунь';
+      const search=header.getByRole('combobox',{name:'Поиск по каталогу'});
+      await search.fill(q);
+      await header.getByRole('listbox',{name:'Подсказки'}).waitFor({timeout:5000});
+      await press(header.getByRole('button',{name:'Очистить поиск'}));
+      assert.equal(await search.inputValue(),'');
+      await search.fill(q);
+      await press(header.getByRole('button',{name:'Найти',exact:true}));
+      await page.waitForURL(url=>url.pathname==='/catalog'&&url.searchParams.get('q')===q);
+      await page.locator('.dc-grid [data-item="4"]').waitFor();
+      assert.equal(await page.locator('.dc-grid .dc-card').count(),1);
+      await checkShopHeader(page);
+      await navigate('/purchases');
+      await navigate('/cart');
+      assert.deepEqual(errors,[]);
+    });
+  }
+});
 
 test('Войти как · поиск, перезапуск с корзиной, сохранение черновика и повтор при медленной загрузке',async t=>{
   const {origin,login,restart}=await shop(t);

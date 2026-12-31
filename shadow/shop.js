@@ -375,7 +375,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   let currentCart;
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
     <div class="heading"><h1>${title}</h1></div>
-    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,counts(session,snapshot,currentCart))):send(403);
+    ${error&&html`<p role="alert">${error}</p>`}${content}</div>`,session.token,false,role,
+      navigation(session,snapshot,title==='Корзина'?'/cart':'/checkout',cityNonce,currentCart))):send(403);
   if(!post&&path==='/purchases'){
     let body;
     if(purchaseRef!=null){
@@ -384,7 +385,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       if(order.origin==='v2')return redirect(order.path);
       body=history.card(session,order,kind,snapshot);
     }else body=history.view(session,kind,snapshot,partial);
-    return send(200,frame('Мои заказы',body,session.token,false,role,counts(session,snapshot)));
+    return send(200,frame('Мои заказы',body,session.token,false,role,
+      navigation(session,snapshot,purchaseRef?'/purchases?order='+purchaseRef:'/purchases',cityNonce)));
   }
   const repeatDocument=post&&path==='/cart'&&b.action==='repeatPurchase';
   const repeating=repeatDocument||post&&path==='/cart'&&b.action==='repeat';
@@ -405,7 +407,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       ${error&&html`<p role="alert">${error}</p>`}
       ${cartView({cart:currentCart,kind,hidden,undo:state.undo})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
-    return page('Корзина',html`${picker(session,'/cart',cityNonce)}${view}
+    return page('Корзина',html`${view}
       ${cityNonce&&html`<script src="/cartClient.js?v=4" nonce="${cityNonce}" defer></script>`}`,error?status:200);
   };
   if(!post&&path==='/cart'){
@@ -495,7 +497,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   const initial=addresses.find(a=>a.city&&a.street);
   const email=post&&b.email!==undefined?b.email:notification?.get()||'';
   const defaults={addr:initial?.id||'new',city:session.personal?.city||addressCity,street:session.personal?.street||''};
-  const showCheckout=(quote,error,status=422,values=post?b:defaults)=>page('Оформление заказа',html`${picker(session,'/checkout',cityNonce)}
+  const showCheckout=(quote,error,status=422,values=post?b:defaults)=>page('Оформление заказа',html`
     ${checkoutView({cart,kind,hidden,quote,working,nonce:cityNonce,addresses,addressCity,email,values})}`,error?status:200,error);
   const reviewed=quote=>state.quote===quote&&quote.orderWarehouse===session.orderWarehouse&&(!storage||storage.current());
   const expired=()=>showCart('Форма устарела. Проверьте корзину и откройте оформление заново.');
@@ -632,4 +634,14 @@ function counts(session,snapshot,priced){
   }
   return {cart,total,favorites:session?.favorites?.length||0};
 }
-module.exports={handle,size,last,counts,stockText,previewRepeat};
+// The same counts, city picker and catalogue search on each buyer page.
+function navigation(profile,snapshot,returnTo,nonce,priced){
+  const badges=counts(profile,snapshot,priced);
+  if(!Object.hasOwn(kinds,profile.role))return badges;
+  const tools=require('./storefront').searchTools({kind:profile.role,warehouseId:profile.orderWarehouse,
+    city:picker(profile,returnTo)});
+  const scripts=nonce&&html`${require('./shopCity').client(nonce)}
+    <script defer src="/catalogClient.js" nonce="${nonce}"></script>`;
+  return {...badges,tools,scripts};
+}
+module.exports={handle,size,last,counts,navigation,stockText,previewRepeat};

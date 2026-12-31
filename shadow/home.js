@@ -84,7 +84,7 @@ function ownOrders(profile,snapshot,partial){
       at:o.date,status:history.status(o),amount:rub(o.total),
       action:history.actions(profile,o,snapshot,'home')}))}</ul>`;
 }
-function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials,orderViewer}){
+function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer}){
   const {role,personal:data,defaultsSaved}=profile,staff=roles.staff(role),owner=role==='owner',admin=role==='admin';
   const saved=(staff||role==='applicant')&&applicationBox?.get();
   let shortcut,main,primary;
@@ -136,9 +136,10 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,
     <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
-    ${roles.shopper(role)&&require('./shopCity').picker(profile,'/account',cityNonce)}
     <div class="ll-home-columns"><section>${main}</section>
-    <aside><h2>Быстрый доступ</h2>${links(shortcut)}</aside></div>
+    <aside><h2>Быстрый доступ</h2>${links(shortcut)}
+      ${roles.shopper(role)&&html`<div class="ll-account-exit">
+        <button class="quiet" form="ll-logout">${icon('log-out',18)} Выйти</button></div>`}</aside></div>
   </div>`;
 }
 module.exports={home};

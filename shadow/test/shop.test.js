@@ -53,7 +53,7 @@ test('В корзине и при оформлении видны только �
     for(const path of ['/cart','/checkout']){
       const {body}=await go(path);
       assert.ok(body.includes('name="returnTo" value="'+path+'"'));
-      assert.match(body,/<script src="\/shopCityClient\.js\?v=3" nonce="city-test" defer>/);
+      assert.match(body,/<script src="\/shopCityClient\.js\?v=4" nonce="city-test" defer>/);
       const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
       assert.doesNotMatch(form,/<button|Применить/);
       assert.match(form,/<option value="СПБ" selected>Санкт-Петербург/);
@@ -71,7 +71,8 @@ test('В корзине и при оформлении видны только �
     }
     const first=(await go('/purchases',null,'t1')).body;
     assert.match(first,/Санкт-Петербург · 1 шт/);
-    assert.doesNotMatch(first,/Краснодар/);
+    assert.match(first,/<option value="Краснодар" selected>/);
+    assert.doesNotMatch(first.slice(first.indexOf('<main')),/Краснодар/);
     assert.equal(session.shop.history[0].orderWarehouse,'СПБ');
     session.orderWarehouse='Варшавка';
     for(const path of ['/cart','/checkout']){

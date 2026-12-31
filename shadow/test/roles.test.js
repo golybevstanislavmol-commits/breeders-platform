@@ -106,7 +106,7 @@ test('Шесть изолированных логинов. Доступы вы�
     if(!roles.shopper(role))await check('/shop-city',403,change);
     else{
       assert.match(account,/<option value="Варшавка" selected>Москва/);
-      assert.match(account,/src="\/shopCityClient\.js\?v=3"/);
+      assert.match(account,/src="\/shopCityClient\.js\?v=4"/);
       await check('/shop-city',403,{...change,token:'wrong'});
       await check('/shop-city',422,{...change,orderWarehouse:'Москва'});
       await check('/shop-city',422,{...change,returnTo:'//example.org'});
@@ -117,11 +117,11 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.equal(changed.to,'/catalog?kind='+role+'&q=XYZ&sort=cheap');
       const qty=role==='owner'?0:3;
       const result=(await check(changed.to,200)).body;
-      assert.match(result,/src="\/shopCityClient\.js\?v=3"/);
+      assert.match(result,/src="\/shopCityClient\.js\?v=4"/);
       assert.ok(result.includes('>'+qty+' шт.</dd>')&&!result.includes('>5 шт.</dd>'));
       await check('/cart/add',303,{kind:role,id:'5',token});
       const cart=(await check('/cart',200)).body;
-      assert.match(cart,/src="\/shopCityClient\.js\?v=3"/);
+      assert.match(cart,/src="\/shopCityClient\.js\?v=4"/);
       assert.ok(cart.includes(' · '+qty+' шт.'));
       for(const [body,active] of [[account,'account'],[result,'catalog'],[cart,'cart'],[(await check('/purchases',200)).body,'purchases']]){
         const nav=body.match(/<nav class="ll-nav"[^>]*>(.*?)<\/nav>/s)[1];
@@ -217,8 +217,8 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.match((await visit(into.to,200,null,into.cookie)).body,/class="dc-grid"/);
     assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
-    assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=3" nonce="[\w-]+" defer>/);
-    const client=(await visit('/shopCityClient.js?v=3',200,null,into.cookie)).body;
+    assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=4" nonce="[\w-]+" defer>/);
+    const client=(await visit('/shopCityClient.js?v=4',200,null,into.cookie)).body;
     assert.match(client,/addEventListener\(['"]change['"]/);
     assert.match(client,/\.requestSubmit\(\)/);
     assert.match(client,/new FormData\(picker\)/);

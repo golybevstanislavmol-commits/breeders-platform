@@ -193,11 +193,9 @@ function filters(result,params,kind,stocks,buyer,draft){
     </form>
   </dialog>`;
 }
-// Keep the account navigation, search and city inside the same refreshable
-// header. All other pages use the frame's regular header.
-const hasShopHeader=({snapshot,role,profile})=>!!snapshot&&shopper(role)&&profile?.role===role;
-function searchBox(ctx,q){
-  const {kind,city,profile,warehouseId,token,snapshot}=ctx;
+// Catalogue fragments replace the same buyer header used by full pages.
+const hasShopHeader=({role,profile})=>shopper(role)&&profile?.role===role;
+function searchTools({kind,city,warehouseId},q='',repeat=''){
   const search=html`<div class="dc-top">
     <form class="dc-search" role="search" action="/catalog" method="get" autocomplete="off">
       ${input('kind',kind)}
@@ -210,9 +208,14 @@ function searchBox(ctx,q){
       </div>
     </form>
   </div>`;
-  if(!hasShopHeader(ctx))return search;
+  if(city===undefined)return search;
+  return html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}${repeat}</div>`;
+}
+function searchBox(ctx,q){
+  const {kind,profile,token,snapshot}=ctx;
+  if(!hasShopHeader(ctx))return searchTools({kind},q);
   const counts=shop.counts(profile,snapshot);
-  const tools=html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}${repeatOrder(ctx)}</div>`;
+  const tools=searchTools(ctx,q,repeatOrder(ctx));
   return require('./view').helpers.header(kind,token,ctx.favoritesPage?'favorites':'catalog',counts,tools);
 }
 function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId}){
@@ -555,7 +558,8 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   returnParams.delete('page');
   const returnTo=favoritesPage?'/favorites':url(returnParams);
   const city=buyer&&profile&&mode==='list'&&require('./shopCity').picker(profile,returnTo);
-  if(!snapshot)return html`${city}<section class="panel"><h2>Загружаем каталог</h2>
+  if(!snapshot)return html`${buyer&&profile&&searchBox({role,kind,profile,token,city,warehouseId,favoritesPage},query.get('q')||'')}
+    <section class="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href="${returnTo}">обновите страницу</a>.</p></section>`;
   const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
   const priceOf=priceFor(kind,snapshot);
@@ -581,4 +585,4 @@ function handle(options){
   if(shopper(role)&&query.get('kind')&&query.get('kind')!==role)return send(403);
   return send(200,html`<div data-dc-fragment="${mode}" data-warehouse="${shopper(role)&&profile.orderWarehouse}">${render(options)}</div>`.content,'text/html');
 }
-module.exports={render,handle,stock,action,hasShopHeader,pageTitle};
+module.exports={render,handle,stock,action,hasShopHeader,searchTools,pageTitle};

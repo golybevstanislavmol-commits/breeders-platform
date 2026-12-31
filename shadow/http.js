@@ -659,6 +659,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         res.setHeader('Referrer-Policy','no-referrer');
         const index=history?.current(),sessionView=roles.shopper(role)?profile:null;
         productPhotos=true;
+        if(sessionView)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
           index,session:sessionView,snapshot:catalog()});
         if(!current())return send(403);
@@ -678,9 +679,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
       }
       let cityNonce;
-      if(roles.shopper(role)&&['/account','/cart','/cart/add','/profile','/checkout'].includes(path)){
-        if(path!=='/account')
-          res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
+      if(roles.shopper(role)&&(['/account','/profile'].includes(path)||roles.shopPaths.has(path))){
+        res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         cityNonce=scriptNonce();
       }
       if(['/account','/profile','/club'].includes(path)){

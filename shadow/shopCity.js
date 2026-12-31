@@ -46,7 +46,9 @@ function change({profile,b,save,send,redirect}){
     query.delete('page');
     next='/catalog?'+query.toString();
     if(next.length>3500)return send(422);
-  }else if(!['/catalog','/favorites','/cart','/checkout','/profile','/account'].includes(next))return send(422);
+  }else if(!['/catalog','/favorites','/cart','/checkout','/profile','/account','/purchases'].includes(next)&&
+    !/^\/purchases\?order=[advt]?[1-9]\d{0,18}$/.test(next)&&
+    !/^\/v2\/orders\/[a-f0-9-]{36}$/.test(next))return send(422);
   if(profile.shop?.busy)return send(409,'Дождитесь завершения оформления заказа.','text/plain');
   const personal={...profile.personal,orderWarehouse};
   save(personal);
@@ -57,7 +59,7 @@ function change({profile,b,save,send,redirect}){
 
 function client(nonce){
   const {html}=require('./view').helpers;
-  return nonce&&html`<script src="/shopCityClient.js?v=3" nonce="${nonce}" defer></script>`;
+  return nonce&&html`<script src="/shopCityClient.js?v=4" nonce="${nonce}" defer></script>`;
 }
 
 function picker(profile,returnTo,nonce){

@@ -1,26 +1,12 @@
 'use strict';
 // Enhance the existing catalogue. Layout changes are CSS-only.
 (()=>{
-  const root=document.getElementById('ll-catalog');
+  const catalog=document.getElementById('ll-catalog');
+  const root=catalog||document.querySelector('.ll-shop-head');
   if(!root)return;
   const select=(css,el=root)=>el.querySelector(css);
   const all=(css,el=root)=>[...el.querySelectorAll(css)];
-  // Serve a public feed image if the local derivative could not be decoded.
-  function fallback(img){
-    if(!img.matches('img[data-original]')||img.dataset.failed||img.src===img.dataset.original)return;
-    img.dataset.failed='1';
-    img.removeAttribute('srcset');
-    img.src=img.dataset.original;
-  }
-  root.addEventListener('error',event=>fallback(event.target),true);
-  for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
-  let listing,asking,timer,observer,asList=false,keyboard=-1;
-  try{asList=localStorage.getItem('ll:catalog:view')==='list'}catch{}
-  const pending=[];
-  let writes=Promise.resolve(),revision=0;
-  async function settled(){
-    while(pending.length)await writes;
-  }
+  let asking,timer,keyboard=-1;
   const status=document.createElement('p');
   status.className='dc-status';
   status.setAttribute('role','status');
@@ -60,6 +46,68 @@
     q?.setAttribute('aria-expanded','false');
     q?.removeAttribute('aria-activedescendant');
     keyboard=-1;
+  }
+  function suggest(input){
+    close();
+    const q=input.value.trim();
+    select('.dc-clear').hidden=!q;
+    if(q.length<2)return;
+    const ctrl=asking=new AbortController();
+    timer=setTimeout(async()=>{
+      try{
+        const query=new URLSearchParams({q,kind:input.form.elements.kind.value});
+        const doc=await read('/catalog?'+query,'suggest',ctrl.signal);
+        if(ctrl.signal.aborted||document.activeElement!==input||input.value.trim()!==q)return;
+        const panel=select('#dc-suggestions');
+        panel.replaceChildren(...doc.children);
+        panel.hidden=false;input.setAttribute('aria-expanded','true');
+      }catch{} // The search form still works without autocomplete.
+    },150);
+  }
+  root.addEventListener('focusin',event=>{if(event.target.matches('.dc-search [name=q]'))suggest(event.target)});
+  root.addEventListener('focusout',event=>{if(event.target.closest('.dc-search')&&!event.relatedTarget?.closest('.dc-search'))close()});
+  root.addEventListener('mousedown',event=>{if(event.target.closest('#dc-suggestions'))event.preventDefault()});
+  document.addEventListener('pointerdown',event=>{if(!event.target.closest('.dc-search'))close()});
+  root.addEventListener('input',event=>{
+    if(event.target.matches('.dc-search [name=q]'))suggest(event.target);
+  });
+  root.addEventListener('keydown',event=>{
+    const el=event.target;
+    if(!el.matches('.dc-search [name=q]')||select('#dc-suggestions').hidden)return;
+    if(event.key==='Escape'){event.preventDefault();close();return}
+    const opts=all('#dc-suggestions [role=option]');
+    if(event.key==='Enter'&&opts[keyboard]){event.preventDefault();opts[keyboard].click();return}
+    if(!opts.length||!['ArrowUp','ArrowDown'].includes(event.key))return;
+    event.preventDefault();
+    keyboard=event.key==='ArrowDown'?(keyboard+1)%opts.length:(keyboard<1?opts.length:keyboard)-1;
+    opts.forEach((option,i)=>option.setAttribute('aria-selected',String(i===keyboard)));
+    el.setAttribute('aria-activedescendant',opts[keyboard].id);
+    opts[keyboard].scrollIntoView({block:'nearest'});
+  });
+  root.addEventListener('click',event=>{
+    if(event.target.closest('.dc-clear')){
+      const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
+    }
+  });
+  // Outside the catalogue, submit and follow links normally. Never replace
+  // a dashboard, order or checkout with a partial catalogue fragment.
+  if(!catalog){root.classList.add('dc-ready');return}
+
+  // Serve a public feed image if the local derivative could not be decoded.
+  function fallback(img){
+    if(!img.matches('img[data-original]')||img.dataset.failed||img.src===img.dataset.original)return;
+    img.dataset.failed='1';
+    img.removeAttribute('srcset');
+    img.src=img.dataset.original;
+  }
+  root.addEventListener('error',event=>fallback(event.target),true);
+  for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
+  let listing,observer,asList=false;
+  try{asList=localStorage.getItem('ll:catalog:view')==='list'}catch{}
+  const pending=[];
+  let writes=Promise.resolve(),revision=0;
+  async function settled(){
+    while(pending.length)await writes;
   }
   function counts(fragment){
     for(const [key,selector] of [['cartCount','.ll-cart-count'],['favoritesCount','.ll-favorites-count'],['cartTotal','.ll-cart-total']]){
@@ -160,23 +208,6 @@
     const params=new URLSearchParams();
     for(const [key,value] of new FormData(form))if(value.trim())params.append(key,value.trim());
     return '/catalog?'+params;
-  }
-  function suggest(input){
-    close();
-    const q=input.value.trim();
-    select('.dc-clear').hidden=!q;
-    if(q.length<2)return;
-    const ctrl=asking=new AbortController();
-    timer=setTimeout(async()=>{
-      try{
-        const query=new URLSearchParams({q,kind:input.form.elements.kind.value});
-        const doc=await read('/catalog?'+query,'suggest',ctrl.signal);
-        if(ctrl.signal.aborted||document.activeElement!==input||input.value.trim()!==q)return;
-        const panel=select('#dc-suggestions');
-        panel.replaceChildren(...doc.children);
-        panel.hidden=false;input.setAttribute('aria-expanded','true');
-      }catch{} // The search form still works without autocomplete.
-    },150);
   }
   const normalize=s=>s.toLowerCase().replaceAll('ё','е').trim();
   function findValues(input){
@@ -662,7 +693,6 @@
   });
   root.addEventListener('input',event=>{
     const el=event.target;
-    if(el.matches('.dc-search [name=q]'))suggest(el);
     if(el.matches('.dc-facet [type=search]')){
       const group=el.closest('[data-part],[data-brand]');
       if(group){
@@ -675,10 +705,6 @@
     if(el.matches('.dc-sheet [type=number]'))previewFilters(el.form);
     if(el.matches('.dc-range input')){stopPreview();draw(el.closest('.dc-weight'),el)}
   });
-  root.addEventListener('focusin',event=>{if(event.target.matches('.dc-search [name=q]'))suggest(event.target)});
-  root.addEventListener('focusout',event=>{if(event.target.closest('.dc-search')&&!event.relatedTarget?.closest('.dc-search'))close()});
-  root.addEventListener('mousedown',event=>{if(event.target.closest('#dc-suggestions'))event.preventDefault()});
-  document.addEventListener('pointerdown',event=>{if(!event.target.closest('.dc-search'))close()});
   root.addEventListener('keydown',event=>{
     const el=event.target;
     const gallery=el.closest('.dc-gallery');
@@ -689,16 +715,6 @@
       return;
     }
     if(event.key==='Enter'&&el.matches('#dc-filters [type=search]')){event.preventDefault();return}
-    if(!el.matches('.dc-search [name=q]')||select('#dc-suggestions').hidden)return;
-    if(event.key==='Escape'){event.preventDefault();close();return}
-    const opts=all('#dc-suggestions [role=option]');
-    if(event.key==='Enter'&&opts[keyboard]){event.preventDefault();opts[keyboard].click();return}
-    if(!opts.length||!['ArrowUp','ArrowDown'].includes(event.key))return;
-    event.preventDefault();
-    keyboard=event.key==='ArrowDown'?(keyboard+1)%opts.length:(keyboard<1?opts.length:keyboard)-1;
-    opts.forEach((option,i)=>option.setAttribute('aria-selected',String(i===keyboard)));
-    el.setAttribute('aria-activedescendant',opts[keyboard].id);
-    opts[keyboard].scrollIntoView({block:'nearest'});
   });
   root.addEventListener('click',event=>{
     if(event.target.matches('.dc-lightbox')){event.target.close();return}
@@ -742,9 +758,6 @@
       asList=button.dataset.view==='list';
       try{localStorage.setItem('ll:catalog:view',button.dataset.view)}catch{}
       display();
-    }
-    if(button.matches('.dc-clear')){
-      const q=select('.dc-search [name=q]');q.value='';q.focus();suggest(q);
     }
     if(button.dataset.unit)chooseUnit(button.closest('.dc-actions'),button.dataset.unit);
     if(button.dataset.pack)choose(button.closest('.dc-card'),button.dataset.pack);

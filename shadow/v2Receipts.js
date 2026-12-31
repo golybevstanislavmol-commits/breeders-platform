@@ -177,7 +177,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
       awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason],
     payment:!hidden&&offer&&paymentPanel(offer,who.staff,nonce)
   });
-  return frame(title,body,token,false,who.role,session?require('./shop').counts(session,snapshot):0,who.staff?'orders':'purchases');
+  return frame(title,body,token,false,who.role,session?require('./shop').navigation(session,snapshot,o.path,nonce):0,who.staff?'orders':'purchases');
 }
 
 async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=false,ctx){

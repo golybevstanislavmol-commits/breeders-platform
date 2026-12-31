@@ -15,8 +15,8 @@
   if(!picker||!profile&&!document.querySelector(checkout))return;
   const status=document.createElement('div');
   status.setAttribute('role','status');
-  status.className='shop-city-status';
-  picker.after(status);
+  status.className='shop-city-status wrap';
+  (picker.closest('.ll-head')||picker).after(status);
   picker.addEventListener('submit',async event=>{
     event.preventDefault();
     if(picker.inert)return;
@@ -40,6 +40,8 @@
         old.replaceWith(next);
         window.shopCheckout(next,old);
       }
+      const row=picker.closest('.dc-buyer-row');
+      if(row)row.dataset.warehouse=selected.value;
       picker.querySelector('select').replaceWith(selected.parentElement);
       status.textContent=selected.textContent+(profile?' · Город изменён':' · Остатки обновлены');
     }catch{

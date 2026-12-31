@@ -40,7 +40,6 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
   return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
     ${profile.actingCustomer&&html`<p class="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>`}
     ${error&&html`<p role="alert">${error}</p>`}
-    ${require('./shopCity').picker(profile,'/profile',cityNonce)}
     <form class="panel" method="post" action="/profile">${token}
       ${field(owner?'Кличка':'Название питомника','name',data.name)}
       ${field('Порода','breed',data.breed,true)}
@@ -69,7 +68,7 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
         ${owner&&html`<label>Дата<input name="day" type="date" required></label>`}
         <button name="action" value="add">${owner?'Добавить событие':'Сохранить приглашение'}</button>
       </form></section>
-  </div>`,profile.token,false,profile.role,shop.counts(profile,snapshot));
+  </div>`,profile.token,false,profile.role,shop.navigation(profile,snapshot,'/profile',cityNonce));
 }
 const text=v=>typeof v==='string'&&v.trim().length<=80&&!/[<>\x00-\x1f]/.test(v)?v.trim():'';
 function update({profile,data,snapshot,b}){
@@ -149,7 +148,7 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     }
     return send(200,render());
   }
-  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,cityNonce,partial,trials,orderViewer});
-  return send(200,frame('Мой кабинет',content,token,false,role,shop.counts(profile,snapshot)));
+  const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer});
+  return send(200,frame('Мой кабинет',content,token,false,role,shop.navigation(profile,snapshot,'/account',cityNonce)));
 }
 module.exports={show};

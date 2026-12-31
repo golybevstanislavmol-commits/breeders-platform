@@ -46,14 +46,16 @@ function icon(key,size=20){
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
 function header(role,token,active,counts,tools){
-  return html`<header class="ll-head"><div class="ll-bar">
-    <a class="ll-brand" href="${role?'/account':'/'}" aria-label="ЛигаЛап">
+  const outside=counts?.tools&&!tools;
+  const bar=html`<header class="ll-head"><div class="ll-bar">
+    <a class="ll-brand" href="${roles.shopper(role)?'/catalog':role?'/account':'/'}" aria-label="ЛигаЛап">
       <img src="/brand/ligalap.svg?v=2" width="626" height="117" alt="ЛигаЛап"></a>
-    ${tools}
+    ${tools||counts?.tools}
     ${nav(role,active,counts)}
     ${role&&html`<a class="ll-who" href="/account"><span>${icon('user-round',17)}</span>${roles.title(role)}</a>`}
-    ${token&&html`<form method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
+    ${token&&html`<form id="ll-logout" method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
     </div></header>`;
+  return outside?html`<div class="ll-shop-head">${bar}</div>${counts.scripts}`:bar;
 }
 const links={
   account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
@@ -574,7 +576,7 @@ function cjm({report:r,status,token,role}){
 }
 function currentSection(title,active,role){
   if(title==='Заявки на вступление')return 'applications';
-  if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return 'profile';
+  if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return roles.shopper(role)?'account':'profile';
   if(title==='Заказы отдела'&&role==='admin')return 'team';
   return active;
 }
@@ -587,8 +589,7 @@ function catalog(options){
   const storefront=require('./storefront');
   const content=storefront.render(options);
   const embedded=storefront.hasShopHeader(options);
-  const counts=!embedded&&roles.shopper(role)&&role===options.profile?.role?require('./shop').counts(options.profile,options.snapshot):undefined;
-  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,counts,options.favoritesPage?'favorites':'catalog',
+  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}

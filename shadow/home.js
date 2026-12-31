@@ -33,13 +33,24 @@ function entry({title,sub,url,amount,status,at,action,photos}){
   </li>`;
 }
 function staffOrders(profile,recent,nonce){
-  const {listKey,listScript}=require('./staffView');
+  // Install the handler before the first interactive field. A deferred
+  // script may arrive after Enter and leave a POST in the back stack.
+  const {listKey}=require('./staffView');
   return html`<div class="ll-order-head"><h2>Последние заказы</h2>
     <form class="ll-find-order" data-key="${listKey(profile.token)}" action="/search" method="post" role="search" autocomplete="off">
+      ${profile.hasArchive&&nonce&&html`<script nonce="${nonce}">
+        document.currentScript.parentElement.addEventListener('submit',function(event){
+          if(event.defaultPrevented)return;
+          try{
+            sessionStorage.setItem('ll-list-orders',JSON.stringify({k:this.dataset.key,at:Date.now(),lookup:this.elements.q.value}));
+          }catch{return}
+          event.preventDefault();
+          location.assign('/');
+        });
+      </script>`}
       ${tokenField(profile.token)}<button aria-label="Найти заказ">${icon('search')}</button>
       <input type="search" name="q" data-phone="search" aria-label="Поиск заказов" maxlength="120" placeholder="Телефон, имя или № заказа">
     </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
-    ${profile.hasArchive&&listScript(nonce)}
   </div>
   ${!recent.length&&html`<p>Здесь появятся новые заказы после обновления данных.</p>`}
   <ul>${recent.map(r=>{

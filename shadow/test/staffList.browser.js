@@ -49,8 +49,20 @@ test('Заказы коллеги из кабинета, списка отдел
     assert.equal(res.status(),303);
     const list=page.locator('li.sl-orders'),scope=page.locator('select[name=scope]');
     const target=page.locator('li a[href="/orders/44"]');
-    await page.goto(origin+'/account');
-    await page.fill('.ll-find-order [name=q]','№ 44');await page.press('.ll-find-order [name=q]','Enter');
+    // A visible input can be used before the deferred mask has loaded.
+    // Block that request until the browser starts navigating away.
+    let release;
+    const hold=new Promise(resolve=>{release=resolve});
+    t.after(release);
+    await page.route('**/deskPhone.js',async route=>{await hold;await route.continue()},{times:1});
+    await page.goto(origin+'/account',{waitUntil:'commit'});
+    await page.fill('.ll-find-order [name=q]','№ 44');
+    const navigation=page.waitForRequest(req=>req.isNavigationRequest());
+    const enter=page.press('.ll-find-order [name=q]','Enter');
+    const next=await navigation;
+    release();
+    await enter;
+    assert.equal(next.method()+' '+next.url(),'GET '+origin+'/');
     await page.waitForURL(origin+'/');await page.waitForSelector('.sl-none');
     assert.equal(await scope.inputValue(),'mine');
     await scope.selectOption('all');await target.click();

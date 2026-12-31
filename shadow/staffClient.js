@@ -2,20 +2,6 @@
 // The server authorises the scope and filters the entire visible history.
 // Keep the query in this tab, never in a URL or a shared browser preference.
 (()=>{
- const lookup=document.querySelector('form.ll-find-order[data-key]');
- if(lookup){
-   // Keep a GET in navigation history. Carry only the query across this
-   // navigation, scoped to this tab and session. Native POST is the fallback.
-   lookup.addEventListener('submit',e=>{
-     if(e.defaultPrevented)return;
-     try{
-       sessionStorage.setItem('ll-list-orders',JSON.stringify({k:lookup.dataset.key,at:Date.now(),lookup:lookup.elements.q.value}));
-     }catch{return}
-     e.preventDefault();
-     location.assign('/');
-   });
-   return;
- }
  const root=document.querySelector('section.sl');
  if(!root)return;
  const find=s=>root.querySelector(s),all=s=>Array.from(root.querySelectorAll(s));

@@ -3,7 +3,6 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {build}=require('../catalog');
-const {whole}=require('../discountPrice');
 const {checkout}=require('../v2Checkout');
 const {handle,size,last}=require('../shop');
 
@@ -117,7 +116,7 @@ test('Старое подтверждение, подмена склада и с
 
 test('Корзина принимает только действующие фасовки и цены профиля',async()=>{
   const {go,session,p,ctx,add,snapshot}=fixture();
-  p.owner=whole(125099);
+  p.owner=125099;
   for(const fields of [{price:'1'},{manual_11:'1'},{buyer:'2147483646'},{qty:'3'}])
     assert.equal((await add(fields)).status,400);
   for(const fields of [{token:'bad'},{kind:'breeder'}])assert.equal((await add(fields)).status,403);
@@ -139,8 +138,8 @@ test('Корзина принимает только действующие фа
   const {body}=await go('/cart');
   assert.match(body,/Корм &lt;test&gt;/);
   assert.match(body,/3 кг · Арт. P-11/);
-  assert.match(body,/1\s251 ₽/);
-  assert.match(body,/2\s502 ₽/);
+  assert.match(body,/1\s250,99 ₽/);
+  assert.match(body,/2\s501,98 ₽/);
   assert.doesNotMatch(body,/<test>|<script|https?:\/\//);
   assert.equal((await go('/cart',{action:'save',id:'11',qty:'1000'})).status,422);
   await go('/cart',{action:'save',id:'11',qty:'3'});
@@ -152,7 +151,7 @@ test('Корзина принимает только действующие фа
   const breeder=fixture('breeder');
   assert.match((await breeder.go('/cart')).body,/Корзина пуста/);
   await breeder.add();
-  assert.match((await breeder.go('/cart')).body,/1\s035 ₽/);
+  assert.match((await breeder.go('/cart')).body,/1\s034,25 ₽/);
   await breeder.go('/cart',{action:'remove',id:'11'});
   assert.equal(size(breeder.session),0);
   assert.equal(size(session),3);
@@ -258,7 +257,7 @@ test('Недоступные данные, смена профиля в ходе
   ctx.desk.options=options;
   ctx.checkout.place=async()=>({problem:'Недоступно'});
   assert.equal((await go('/checkout',f)).status,409);
-  ctx.checkout.place=async()=>({order:{total:1035,items:[]}});
+  ctx.checkout.place=async()=>({order:{total:1034.25,items:[]}});
   assert.equal((await go('/checkout',f)).status,409);
   ctx.checkout.place=async()=>{throw Error('hidden')};
   const failed=await go('/checkout',f);
@@ -287,7 +286,7 @@ test('Настоящий изолированный V2 рассчитывает 
     assert.equal(size(session,kind),0);
     const history=(await go('/purchases')).body;
     assert.match(history,delivery?/Курьером · Москва/:/Самовывоз · Тестовый пункт/);
-    assert.match(history,kind==='owner'?/1\s035 ₽/:/2\s070 ₽/);
+    assert.match(history,kind==='owner'?/1\s034,25 ₽/:/2\s068,5 ₽/);
   }
   for(const {go} of Object.values(cases))assert.match((await go('/purchases')).body,/Черновик заказа № 2/);
 });
@@ -312,20 +311,20 @@ test('Нулевой остаток разрешает оформление по
   assert.equal((await go('/checkout',await review())).location,'/purchases');
   const repeat=await repeatForm(go);
   ctx.availability.stocks.set(11,{Варшавка:3,СПБ:4,Краснодар:5});
-  p.owner=whole(62025);
+  p.owner=62025;
   const history=(await go('/purchases',null,'t1')).body;
   assert.match(history,backorder);
   assert.doesNotMatch(history,/onec_|identity|name="redeem"|name="offer"|Списать баллы/);
   assert.equal((await go('/cart',repeat)).location,'/cart');
   const cart=(await go('/cart')).body;
   assert.match(cart,/Цены изменились/);
-  assert.match(cart,/621 ₽/);
-  assert.doesNotMatch(cart,/Под обеспечение|1\s034,25 ₽|1\s035 ₽/);
+  assert.match(cart,/620,25 ₽/);
+  assert.doesNotMatch(cart,/Под обеспечение|1\s034,25 ₽/);
   assert.equal((await go('/cart',repeat)).status,409);
   assert.equal(size(session,'owner'),2);
   assert.equal(purchases.length,1);
   assert.equal((await go('/checkout',await review())).location,'/purchases');
-  assert.equal(purchases[1].expectedCents,124200);
+  assert.equal(purchases[1].expectedCents,124050);
 });
 
 test('При исчезновении цены повтор берёт ту же упаковку без прошлой суммы у обеих ролей',async()=>{
@@ -341,7 +340,7 @@ test('При исчезновении цены повтор берёт ту же
     const cart=(await go('/cart')).body;
     assert.equal(session.shop.lines.get(11).unit,null);
     assert.match(cart,/Цену уточнит менеджер/);
-    assert.doesNotMatch(cart,/1\s034,25 ₽|1\s035 ₽|href="\/checkout"/);
+    assert.doesNotMatch(cart,/1\s034,25 ₽|href="\/checkout"/);
   }
 });
 

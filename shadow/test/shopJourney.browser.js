@@ -973,9 +973,13 @@ test('Скидки в каталоге, карточке и корзине. Пр
       await page.goto(origin+'/cart');
       await totals(page,1,249);
       assert.equal(await money(page.locator('del')),'300₽');
+      assert.equal(await money(page.locator('.shop-lines .dc-saving')),'−17%');
       await press(page.locator('.shop-buy'));
       await page.locator('form.df[data-shop]').waitFor();
       await totals(page,1,249);
+      await press(page.locator('.shop-composition summary'));
+      assert.equal(await money(page.locator('.shop-summary del')),'300₽');
+      assert.equal(await money(page.locator('.shop-summary .dc-saving')),'−17%');
       store.profiles.set('catalog/discounts/v1',{revision:2,campaigns:[{...campaign,stoppedAt:Date.now()}]});
       await page.goto(origin+'/cart');
       assert.equal(await money(page.locator('.shop-bar strong')),'300₽');

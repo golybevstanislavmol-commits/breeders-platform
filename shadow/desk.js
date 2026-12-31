@@ -133,7 +133,7 @@ function compose(snapshot,b,draft,discounts,kind){
     }
     let cents=quote.cents;
     if(manual){
-      const amount=price(l.customPrice,true);
+      const amount=price(l.customPrice);
       if(!amount)return {error:'Назначьте цену за упаковку · '+p.sku};
       cents=Math.round(amount*100);
       if(p.manualPrice)fields['manual_'+id]=String(amount);

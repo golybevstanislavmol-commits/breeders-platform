@@ -714,7 +714,8 @@
   function search(input, results, isClient, render) {
     let timer, controller;
     const picker = !isClient && window.deskFilters({
-      el, node, button, request, orderWarehouse, stores, priceKind: () => priceKind, change: () => update(true)
+      el, node, button, request, orderWarehouse, stores,
+      priceKind: () => canDiscount() ? priceKind || 'common' : '', change: () => update(true)
     });
     if (picker) {
       productFilters = picker;
@@ -1037,11 +1038,24 @@
     selectClient({ subject: 'new', name: 'Новый клиент' });
   });
 
-  const discountPercent = p => priceKind && !p.manualPrice ? p.discountRates?.[priceKind] || 0 : 0;
-  function automaticPrice(p) {
-    const percent = discountPercent(p);
-    return percent ? window.deskPrice.reduce(Math.round(+p.price * 100), percent) / 100 : +p.price;
+  function canDiscount() {
+    return shadow && !trialEdit && !edit && !pendingBuyer();
   }
+  // A shared price can be quoted before buyer selection. Never infer a buyer
+  // role for checkout or treat a role-specific promotion as a common price.
+  function deskQuote(p) {
+    const base = +p.price;
+    const rates = canDiscount() && !p.manualPrice && p.discountRates;
+    if (!rates) return {price:base};
+    const amount = percent => percent ? window.deskPrice.reduce(Math.round(base * 100), percent) / 100 : base;
+    if (priceKind || rates.owner === rates.breeder) {
+      const percent = rates[priceKind || 'breeder'];
+      return {price:amount(percent),percent};
+    }
+    const breeder = amount(rates.breeder), owner = amount(rates.owner);
+    return {price:breeder === owner ? owner : base, rates, breeder, owner};
+  }
+  const automaticPrice = p => deskQuote(p).price;
   function product(p, inCart = false) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
@@ -1054,12 +1068,15 @@
       title.rel = 'noopener';
       title.title = 'Открыть товар в новой вкладке';
     }
+    const quote = deskQuote(p);
     info.append(title, node('small', '',
-      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(automaticPrice(p)))].filter(Boolean).join(' · ')));
-    const percent = discountPercent(p);
-    if (percent) {
-      const badge = node('small', 'df-discount', 'Скидка ' + percent + '% · ');
-      badge.append(node('s', '', money(+p.price)));
+      [p.pack, p.sku && 'Арт. ' + p.sku, !inCart && !pendingBuyer() && (p.manualPrice?'Без цены':money(quote.price))].filter(Boolean).join(' · ')));
+    if (quote.percent || quote.rates) {
+      const condition = role => quote.rates[role] ? '−' + quote.rates[role] + '%' +
+        (quote.breeder === quote.owner ? '' : ' (' + money(quote[role]) + ')') : 'без скидки';
+      const badge = node('small', 'df-discount', quote.percent ? 'Скидка ' + quote.percent + '%' :
+        'Заводчик ' + condition('breeder') + ' · Владелец ' + condition('owner'));
+      if (quote.price < +p.price) badge.append(' · ',node('s', '', money(+p.price)));
       info.append(badge);
     }
     offers?.attach(info,p,inCart);
@@ -1135,7 +1152,7 @@
 
   function unitPrice(line){
     if(pendingBuyer())return 0;
-    const amount=line.customPrice===undefined?automaticPrice(line.p):window.deskPrice(line.customPrice,shadow);
+    const amount=line.customPrice===undefined?automaticPrice(line.p):window.deskPrice(line.customPrice);
     return shadow&&!(amount>0)?null:amount;
   }
   function renderCart(focusId) {
@@ -1218,7 +1235,7 @@
       label.append(price);
       function setPrice(value) {
         if (value === original) delete line.customPrice;
-        else line.customPrice = shadow ? String(window.deskPrice(value,true) ?? value) : value;
+        else line.customPrice = value;
         price.value = value;
         update();
         totals();
@@ -1226,9 +1243,6 @@
       const reset = button('Вернуть ' + money(automatic), () => setPrice(original));
       const warning = node('small', 'df-warning', shadow?'Укажите цену за упаковку больше нуля.':'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
-      if(shadow)price.addEventListener('change', () => {
-        if (line.customPrice != null) price.value = line.customPrice;
-      });
       pricing.append(label, reset, warning);
       row.append(pricing);
       const qty = node('input');
@@ -1414,9 +1428,11 @@
     if (quote?.offer) body.set('expected_offer', offerStamp(quote));
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
-    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) =>
-      ({ id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice),
-        ...(customPrice == null && discountPercent(p) && {discountPercent:discountPercent(p)}) }))));
+    body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) => {
+      const discountPercent = customPrice == null && priceKind && deskQuote(p).percent;
+      return { id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice),
+        ...(discountPercent && {discountPercent}) };
+    })));
     return body;
   }
   function reviewProduct({ id, price, discountRates }) {

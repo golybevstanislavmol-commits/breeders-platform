@@ -9,7 +9,7 @@ const form=require('../desk');
 const {checkout}=require('../v2Checkout');
 
 const item={id:1,sku:'34200059',pack:'17 кг'};
-const priced={...item,price:102,qty:3},manual={id:2,sku:'34100028',price:0,qty:1,customPrice:'8017'};
+const priced={...item,price:101.05,qty:3},manual={id:2,sku:'34100028',price:0,qty:1,customPrice:'8017,77'};
 const discounts=[['owner',10],['breeder',20]].map(([kind,percent])=>({
   name:'закрытое описание',id:randomUUID(),start:Date.now()-60000,end:Date.now()+3600000,
   items:[item],percent,roles:[kind],channels:['desk']
@@ -41,11 +41,15 @@ test('Подбор и повтор возвращают ставки по рол
   assert.doesNotMatch(JSON.stringify(products),/закрытое описание/);
   assert.equal(lookup.catalog(snapshot).find(p=>p.id===1).discountRates,undefined);
   assert.equal((await lookup.productPage(snapshot,params,desk)).items.find(p=>p.id===1).discountRates,undefined);
-  const range=kind=>lookup.productPage(snapshot,new URLSearchParams({
+  const range=(kind,active=discounts)=>lookup.productPage(snapshot,new URLSearchParams({
     browse:'1',priceKind:kind,pmin:'80',pmax:'90'
-  }),desk,discounts);
-  assert.deepEqual((await range('breeder')).items.map(p=>[p.id,p.price]),[[1,102]]);
+  }),desk,active);
+  assert.deepEqual((await range('breeder')).items.map(p=>[p.id,p.price]),[[1,101.05]]);
   assert.equal((await range('owner')).total,0);
+  assert.equal((await range('common')).total,0);
+  const shared=[{...discounts[1],roles:['owner','breeder']}];
+  assert.deepEqual((await range('common',shared)).items.map(p=>[p.id,p.price]),[[1,101.05]]);
+  assert.equal((await range('common',[{...shared[0],channels:['shop']}])).total,0);
   const p=lookup.catalog(snapshot).find(p=>p.id===1);
   const repeat={id:'101',label:'Повтор',details:{},lines:[{p,qty:1}]};
   const buyer={subject:'u27',kind:'owner',name:'Покупатель',phone:'+79000000027'};
@@ -55,7 +59,7 @@ test('Подбор и повтор возвращают ставки по рол
   assert.equal(p.discountRates,undefined);
 });
 
-test('Заказ менеджера. Скидка по роли из профиля и округление вверх до умножения и расчёта доставки',async t=>{
+test('Заказ менеджера. Скидка по роли из профиля, копейки до умножения и расчёта доставки',async t=>{
   const {snapshot,options,desk}=setup();
   const session={role:'manager',token:randomUUID(),identity:{id:'7',role:'manager'}};
   const worker=checkout();
@@ -78,7 +82,7 @@ test('Заказ менеджера. Скидка по роли из профи�
       }}});
     return order||result;
   }
-  for(const [subject,percent,unit] of [['u27',10,9200],['u28',20,8200]]){
+  for(const [subject,percent,unit] of [['u27',10,9095],['u28',20,8084]]){
     const o=await run(subject,[{...priced,discountPercent:percent},manual]);
     assert.ok(o.items,o.error);
     const [line,noPrice]=o.items;
@@ -86,12 +90,12 @@ test('Заказ менеджера. Скидка по роли из профи�
     assert.equal(line.discountPercent,percent);
     assert.equal(line.base_price,priced.price);
     assert.ok(!line.manual&&!line.manualPrice);
-    assert.equal(noPrice.unit,801700);
+    assert.equal(noPrice.unit,801777);
     assert.equal(noPrice.discountPercent,undefined);
-    assert.equal(o.total,(unit*3+801700)/100);
+    assert.equal(o.total,(unit*3+801777)/100);
     assert.equal(delivery.at(-1),o.total);
   }
-  for(const [amount,unit] of [['90,01',9100],['101,05',10200]]){
+  for(const [amount,unit] of [['90,01',9001],['101.05',10105]]){
     const o=await run('u27',[{...priced,customPrice:amount}]);
     assert.ok(o.items,o.error);
     assert.equal(o.items[0].unit,unit);
@@ -106,6 +110,6 @@ test('Заказ менеджера. Скидка по роли из профи�
   const expired=await run('u27',[{...priced,discountPercent:10}],[]);
   assert.deepEqual(expired.productChange,{id:1,price:priced.price});
   const noDiscount=await run('u27',[priced],[]);
-  assert.equal(noDiscount.items[0].unit,10200);
+  assert.equal(noDiscount.items[0].unit,10105);
   assert.equal(noDiscount.items[0].discountPercent,undefined);
 });

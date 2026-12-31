@@ -85,7 +85,7 @@ function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
     changed||=ok&&unit!==row.unit;
     const stock=ok||unpriced?balanceFor(stocks,p,orderWarehouse):null;
     rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced,
-      ...(ok&&p.discount&&{beforeDiscount:p.discount.before})});
+      ...(ok&&p.discount&&{beforeDiscount:p.discount.before,discountPercent:p.discount.percent})});
     if(ok)total+=row.qty*unit;
   }
   const error=!rows.length?'Корзина пуста.':!ready(snapshot)?'Не удалось обновить каталог. Попробуйте позже.':
@@ -122,7 +122,8 @@ function stockText({stock,qty,orderWarehouse},point,details=false){
 function summary(rows,total,kind,point,label='Итого'){
   return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(html,p)}
     <div><a href="${productUrl(kind,p.id)}">${p.name}</a>
-      <small>${p.pack} · Арт. ${p.sku} · ${p.qty} × ${rub(p.unit)}</small>${stockText(p,point)}</div>
+      <small>${p.pack} · Арт. ${p.sku} · ${p.qty} × ${rub(p.unit)}</small>
+      ${p.beforeDiscount&&html`<small><del>${rub(p.beforeDiscount)}</del> <b class="dc-saving">−${p.discountPercent}%</b></small>`}${stockText(p,point)}</div>
     <strong>${rub(p.qty*p.unit)}</strong></li>`)}</ul>
     <div class="shop-total"><strong>${label}</strong><strong>${rub(total)}</strong></div>`;
 }
@@ -182,7 +183,7 @@ function cartView({cart,kind,hidden,undo}){
       <form method="post" action="/cart">${hidden}${field('id',p.id)}${field('expected',p.qty)}
         ${p.current?html`<div>
           <small>${p.unit!=null&&p.current!==p.unit?html`<del>${rub(p.unit)}</del> `:
-            p.beforeDiscount&&html`<del>${rub(p.beforeDiscount)}</del> `}${rub(p.current)} × ${p.qty}</small>
+            p.beforeDiscount&&html`<del>${rub(p.beforeDiscount)}</del> `}${rub(p.current)} × ${p.qty}${p.beforeDiscount&&html` <b class="dc-saving">−${p.discountPercent}%</b>`}</small>
           <strong>${rub(p.current*p.qty)}</strong></div>`:p.unpriced?html`<div class="shop-pending">Без цены<small>Цену уточнит менеджер</small></div>`:
           html`<p class="alert">Недоступно для заказа</p>`}
         <button class="shop-save" name="action" value="save">Обновить</button>

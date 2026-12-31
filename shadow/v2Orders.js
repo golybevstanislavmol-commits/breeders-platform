@@ -166,10 +166,10 @@ async function catalog(db,items,packages,{activeDiscounts,kind,channel}={}){
     check(l.id===p.id&&pack&&l.sku===(p.sku||'')&&l.pack===(p.pack||'')&&
       ref(p.onec_ref)&&ref(p.onec_pack)&&variant(p.onec_variant)&&positive(p.onec_units)&&p.onec_units<=1000000&&
       l.packKey===key&&[pack.item,pack.variant,pack.unit,pack.factor].join('/')===key&&
-      (pack.rawCents??pack.cents)===Number(p.cents)&&pack.cents===prices.whole(Number(p.cents))&&
+      pack.cents===Number(p.cents)&&
       (l.base>0?p.active:l.manual&&p.sku?.trim()&&![p.sku,p.name].some(v=>/архив|^\s*del[-\s]/i.test(v))),wrongItems);
     const quoted=prices.quote(discounts,pack,kind,channel);
-    check(l.manual?l.base===pack.cents&&l.unit%100===0:l.unit===quoted.cents,wrongItems);
+    check(l.manual?l.base===pack.cents:l.unit===quoted.cents,wrongItems);
     if(!l.manual&&quoted.percent)Object.assign(l,{base_price:pack.cents/100,discountPercent:quoted.percent});
     Object.assign(l,{name:p.name,brand:p.brand,price:l.unit/100});
     if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});

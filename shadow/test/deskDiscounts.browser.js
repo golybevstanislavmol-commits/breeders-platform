@@ -10,7 +10,7 @@ test('Заказ менеджера на ПК и телефоне. Смена р
   const warehouse='Варшавка',origin='https://shadow.invalid';
   const breeder={subject:'u27',name:'Заводчик',city:'Москва',phone:'+79000000027',kind:'breeder'};
   const owner={subject:'u28',name:'Владелец',city:'Москва',phone:'+79000000028',kind:'owner'};
-  const p={id:1,sku:'34200059',name:'Корм',pack:'17 кг',price:102,discountRates:{owner:10,breeder:20},
+  const p={id:1,sku:'34200059',name:'Корм',pack:'17 кг',price:101.05,discountRates:{owner:10,breeder:20},
     store_stock:{[warehouse]:9},partial:true};
   const options={working:true,settings:{courier_price:0},warehouses:[{name:'Москва',id:warehouse}],
     managers:[{name:'Менеджер',id:7,revision:1,value:'7:1'}],pickup:[{point:warehouse,city:'Москва',address:'Первая, 1'},{point:'СПБ',city:'СПб',address:'Вторая, 2'}]};
@@ -24,14 +24,14 @@ test('Заказ менеджера на ПК и телефоне. Смена р
   page.setDefaultTimeout(9000);
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
-  let submitted;
+  let submitted,initialBuyer=null;
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin!==origin)return route.abort();
     const asset=assets.get(path);
     if(asset)return route.fulfill({contentType:asset.type+'; charset=utf-8',body:asset.body});
     if(path==='/shadow-shell.css')return route.fulfill({contentType:'text/css',body:readFileSync(__dirname+'/../shell.css')});
-    if(path===base)return route.fulfill({contentType:'text/html; charset=utf-8',body:String(deskPage(options,session,breeder))});
+    if(path===base)return route.fulfill({contentType:'text/html; charset=utf-8',body:String(deskPage(options,session,initialBuyer))});
     if(path===base+'/addresses')return route.fulfill({json:{items:[]}});
     if(path===base+'/products')return route.fulfill({json:{items:[p],total:1}});
     if(path===base+'/product-series')return route.fulfill({json:{items:[{...p,stockOnly:true,stock:9,limit:9,units:1}]}});
@@ -43,24 +43,65 @@ test('Заказ менеджера на ПК и телефоне. Смена р
     if(path==='/saved')return route.fulfill({body:'OK'});
     return route.fulfill({status:204});
   });
-  await page.goto(origin+base);
   const by=s=>page.locator(s);
   const amount=async s=>(await by(s).innerText()).replace(/\s/g,'');
-  await by('[name=order_manager]').selectOption('7:1');
-  await by('[name=orderWarehouse]').selectOption(warehouse);
-  await by('#df-picker-open').click();
   const badge='#df-products .df-discount';
-  await by(badge).waitFor();
-  assert.match(await by(badge).innerText(),/20%/);
-  assert.equal(await amount('.dd-product-price b'),'82₽');
+  const open=async()=>{
+    await page.goto(origin+base);
+    await by('[name=order_manager]').selectOption('7:1');
+    await by('[name=orderWarehouse]').selectOption(warehouse);
+    await by('#df-picker-open').click();
+    await by(badge).waitFor();
+  };
+  for(const [role,width] of [['manager',1440],['lead',390],['admin',1440]]){
+    session.role=session.identity.role=role;
+    p.discountRates={owner:20,breeder:20};
+    await page.setViewportSize({width,height:850});
+    await open();
+    assert.equal(await amount('.dd-product-price b'),'80,84₽');
+    assert.equal(await amount(badge+' s'),'101,05₽');
+    assert.match(await by(badge).innerText(),/Скидка 20%/);
+    await by('#df-products .df-add').click();
+    await by('#df-picker-done').click();
+    assert.equal(await amount('#df-cost'),'80,84₽');
+    assert.equal(await amount('#df-cart .df-discount s'),'101,05₽');
+  }
+  session.role=session.identity.role='manager';
+  p.price=0.10;
+  p.discountRates={owner:21,breeder:20};
+  await open();
+  assert.equal(await amount('.dd-product-price b'),'0,08₽');
+  assert.equal(await amount(badge+' s'),'0,10₽');
+  assert.match(await amount(badge),/Заводчик−20%.*Владелец−21%/);
+  p.price=101.05;
+  p.discountRates={owner:0,breeder:20};
+  await open();
+  assert.equal(await amount('.dd-product-price b'),'101,05₽');
+  assert.equal(await by(badge+' s').count(),0);
+  assert.match(await amount(badge),/Заводчик−20%\(80,84₽\).*Владелецбезскидки/);
+  p.discountRates={owner:10,breeder:20};
+  await open();
+  assert.match(await amount(badge),/Заводчик−20%\(80,84₽\).*Владелец−10%\(90,95₽\)/);
+  assert.equal(await by(badge+' s').count(),0);
   await by('#df-products .df-add').click();
   await by('#df-picker-done').click();
-  assert.equal(await amount('#df-cost'),'82₽');
+  assert.equal(await amount('#df-cost'),'101,05₽');
+  await by('#df-client').fill('Владелец');
+  await by('#df-clients .df-match').click();
+  assert.equal(await amount('#df-cost'),'90,95₽');
+  assert.match(await by('#df-cart .df-discount').innerText(),/Скидка 10%/);
+  initialBuyer=breeder;
+  await open();
+  assert.match(await by(badge).innerText(),/20%/);
+  assert.equal(await amount('.dd-product-price b'),'80,84₽');
+  await by('#df-products .df-add').click();
+  await by('#df-picker-done').click();
+  assert.equal(await amount('#df-cost'),'80,84₽');
   await page.setViewportSize({width:390,height:820});
   await by('#df-change').click();
   await by('#df-client').fill('Владелец');
   await by('#df-clients .df-match').click();
-  assert.equal(await amount('#df-cost'),'92₽');
+  assert.equal(await amount('#df-cost'),'90,95₽');
   assert.match(await by('#df-cart .df-discount').innerText(),/10%/);
   await by('[name=orderWarehouse]').selectOption(warehouse);
   await by('[name=order_manager]').selectOption('7:1');
@@ -72,12 +113,12 @@ test('Заказ менеджера на ПК и телефоне. Смена р
   await by('#df-products .dd-input').press('Enter');
   await by(badge).waitFor({state:'hidden'});
   await by('#df-picker-done').click();
-  assert.equal(await amount('#df-cost'),'100₽');
-  assert.equal(await by('#df-cart .df-pricing input').inputValue(),'100');
+  assert.equal(await amount('#df-cost'),'99,01₽');
+  assert.equal(await by('#df-cart .df-pricing input').inputValue(),'99,01');
   assert.ok(await by('#df-cart .df-discount').isHidden());
   await by('#df-cart .dd-pencil').click();
   await by('#df-cart .df-pricing .df-link').click();
-  assert.equal(await amount('#df-cost'),'92₽');
+  assert.equal(await amount('#df-cost'),'90,95₽');
   await by('#df-cart .df-discount').waitFor();
   await by('[name=method][value=pickup] + span').click();
   await by('.desk-places summary').click();
@@ -86,7 +127,7 @@ test('Заказ менеджера на ПК и телефоне. Смена р
   await page.waitForURL(origin+'/saved');
   assert.deepEqual(errors,[]);
   const [line]=JSON.parse(submitted.get('lines'));
-  assert.equal(line.price,102);
+  assert.equal(line.price,101.05);
   assert.equal(line.discountPercent,10);
   assert.equal(line.customPrice,undefined);
 });

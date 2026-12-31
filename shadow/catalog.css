@@ -479,4 +479,5 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 .dc-promotion{margin-top:12px;background:#eaf8f3;border-radius:12px;padding:12px 14px;display:grid;gap:4px;line-height:1.45;letter-spacing:normal;text-transform:none}
 .dc-promotion b{font-size:15px;color:#075c49}
 .dc-promotion span{font-size:13px;color:#345951}
+.dc-cost .dc-conditions{flex-basis:100%;line-height:1.35;overflow-wrap:anywhere}
 @media(max-width:460px){#ll-catalog .dc-cost del,.dc-saving{font-size:12px}}

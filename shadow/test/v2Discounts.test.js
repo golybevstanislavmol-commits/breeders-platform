@@ -86,30 +86,29 @@ test('Скидка покупателя проходит через расчёт
   await ledger.heartbeat(db,'bank',true);
   await ledger.activate(db,{confirmedStopped:true,finalNumber:'KM-000100'});
 
-  // 107.05 → 108 → 97.20 → 98 per item, then multiply by three.
+  // 107.05 × 90% = 96.345 → 96.35 per item, then multiply by three.
   await add();await add();await add();
   now=campaign.start;
-  await accept(/<del>108 ₽<\/del> 98 ₽ × 3/);
+  await accept(/<del>107,05 ₽<\/del> 96,35 ₽ × 3/);
   const success=await submit();
   assert.equal(success.location,'/v2/orders/'+success.key,success.body?.match(/role="alert">([^<]+)/)?.[1]);
-  assert.equal(attempts[0].pack.rawCents,10705);
-  assert.equal(attempts[0].pack.cents,10800);
-  assert.equal(attempts[0].line.unit,9800);
+  assert.equal(attempts[0].pack.cents,10705);
+  assert.equal(attempts[0].line.unit,9635);
   const first=await one('SELECT items,total_cents FROM v2.orders WHERE id=101');
-  assert.equal(Number(first.total_cents),29400);
-  assert.equal(first.items[0].unit,9800);
-  assert.equal(first.items[0].base_price,108);
+  assert.equal(Number(first.total_cents),28905);
+  assert.equal(first.items[0].unit,9635);
+  assert.equal(first.items[0].base_price,107.05);
   assert.equal(first.items[0].discountPercent,10);
   assert.equal(first.items[0].manual,false);
   assert.equal(shop.size(session),0);
   const receipt=await require('../v2Receipts').receipt(db,orderAccess,success.key,env,session.token);
-  assert.match(receipt.rendered,/294 ₽/);
+  assert.match(receipt.rendered,/289,05 ₽/);
 
   // The price changes after the worker returned, but before the ledger check.
   await add();
   expireAtCommit=true;
   const failed=await submit();
-  assert.equal(attempts[1].line.unit,9800);
+  assert.equal(attempts[1].line.unit,9635);
   assert.equal(now,campaign.end);
   assert.equal(failed.status,409);
   assert.match(failed.body,/Изменилась фасовка, цена или количество/);
@@ -119,11 +118,11 @@ test('Скидка покупателя проходит через расчёт
 
   // Same worker, same catalogue. The temporary discounted price must be gone.
   expireAtCommit=false;
-  await accept(/<del>98 ₽<\/del> 108 ₽ × 1/);
+  await accept(/<del>96,35 ₽<\/del> 107,05 ₽ × 1/);
   const retry=await submit();
   assert.equal(retry.location,'/v2/orders/'+retry.key);
   const second=await one('SELECT items,total_cents FROM v2.orders WHERE id=102');
-  assert.equal(Number(second.total_cents),10800);
-  assert.equal(second.items[0].unit,10800);
+  assert.equal(Number(second.total_cents),10705);
+  assert.equal(second.items[0].unit,10705);
   assert.equal(second.items[0].discountPercent,undefined);
 });

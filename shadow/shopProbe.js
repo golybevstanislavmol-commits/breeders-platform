@@ -18,7 +18,9 @@ async function check({desk,status,catalog}){
     const state=status(),snapshot=catalog();
     ensure(!state.training&&state.owner&&state.matched&&state.readOnly&&snapshot?.readOnly&&!snapshot.stale);
     step='catalog';
-    ensure(snapshot.products.every(p=>p.owner%100===0&&p.breeder%100===0));
+    const packs=new Map(require('./catalog').forCheckout(snapshot).map(p=>[p.id,p.cents]));
+    ensure(snapshot.products.every(p=>!packs.has(p.id)||p.owner===packs.get(p.id)&&p.breeder===packs.get(p.id)));
+    const fractional=snapshot.products.filter(p=>p.owner%100!==0).length;
     const pack=snapshot.products.find(p=>String(p.sku)===sku&&p.linked&&p.owner>0&&p.breeder>0);
     ensure(pack?.pack);
     const id=String(pack.id);
@@ -147,7 +149,7 @@ async function check({desk,status,catalog}){
           roles:[kind],channels:['shop'],items:[{id:pack.id,pack:pack.pack,sku}],percent:17};
         store.profiles.set('catalog/discounts/v1',{revision:1,campaigns:[campaign]});
         const detail=await visit('discount',url+'&id='+id);
-        const price=Math.ceil(unit*83/10000)*100;
+        const price=Math.round(unit*83/100);
         ensure(detail.includes('<strong>'+rub(price)+'</strong>')&&detail.includes('Скидка 17% · Проверка цены')&&
           detail.includes('<del data-before="'+unit+'">'+rub(unit)+'</del>'));
         unit=price;
@@ -256,7 +258,7 @@ async function check({desk,status,catalog}){
       if(!preview)store.profiles.set('catalog/discounts/v1',{revision:2,campaigns:[]});
       await visit('logout','/logout',{token},'/');
       return {sku,city,quantity,...(group&&!preview&&{group:group.boxSize,pieces:group.boxSize*2+1}),method:shipping.method,authenticated:true,resumed:true,renewed:true,search:true,stock:true,added:true,updated:true,
-        wholePrices:true,discount:!preview,totals:true,checkout:true,addressBook:true,notificationEmail:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
+        fractional,discount:!preview,totals:true,checkout:true,addressBook:true,notificationEmail:true,receipt:true,empty:true,repeat:true,noticeCleared:true,logout:true};
     }
     async function both(kind){
       // First exercise "Войти как" without an issued account. Once issued,

@@ -28,7 +28,7 @@ async function fits(page){
   assert.deepEqual(overflow,[]);
 }
 
-test('Скидки в браузере. Целые цены, точные фасовки и история',async t=>{
+test('Скидки в браузере. Цены с копейками, точные фасовки и история',async t=>{
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']
@@ -70,10 +70,10 @@ test('Скидки в браузере. Целые цены, точные фас
       const [res]=await Promise.all([page.waitForNavigation(),click('[name=action][value='+action+']')]);
       assert.equal(res.status(),200);
     };
-    const price=async area=>{
+    const price=async(area,after='90,39 ₽')=>{
       const line=by(area+' .da-product').filter({hasText:'SKU101'});
-      assert.equal(await line.locator('.da-price s').innerText(),'113 ₽');
-      assert.equal(await line.locator('.da-price b').innerText(),'91 ₽');
+      assert.equal(await line.locator('.da-price s').innerText(),'112,99 ₽');
+      assert.equal(await line.locator('.da-price b').innerText(),after);
     };
     assert.equal((await page.goto(path)).status(),200);
     await submit('new');
@@ -112,7 +112,9 @@ test('Скидки в браузере. Целые цены, точные фас
     await submit('edit');
     await price('#da-items');
     await by('[name=percent]').fill('12');
-    assert.equal(await by('#da-items .da-price b').first().innerText(),'100 ₽');
+    await price('#da-items','99,43 ₽');
+    const other=by('#da-items .da-product').filter({hasText:'SKU100'});
+    assert.equal(await other.locator('.da-price b').innerText(),'98,57 ₽');
     await submit('save');
     await click('.da-card details summary');
     const history=by('.da-card details[open]');

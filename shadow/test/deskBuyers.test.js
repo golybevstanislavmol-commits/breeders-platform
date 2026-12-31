@@ -154,7 +154,7 @@ test('Поиск, проверка профиля, книга адресов и 
   for(const flag of ['guest','linked','validPhone','eligible','archive','site','ut','name','number','phone','identity','history',
     'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','methodChanged','courier','addressRestored','addressRepeat','addressIsolated','unchanged'])
     assert.equal(verified[flag],true,flag+' '+JSON.stringify(verified));
-  assert.equal(verified.total,11899);
+  assert.equal(verified.total,11896);
   assert.equal(verified.shortage,6);
   assert.equal(trials.length,1);
   assert.doesNotMatch(JSON.stringify(verified),/Гость|7900|c11|u31/);
@@ -381,21 +381,21 @@ test('Менеджер оформляет повтор с ценами по пр
   const ctx={store:copy,desk,session,sid:randomUUID(),snapshot,archiveService,checkout,valid:()=>true};
   const preset=await repeat.load({...ctx,id:'a45388',key:subject});
   assert.equal(preset.client.subject,subject);
-  assert.equal(preset.repeat.lines[0].p.price,418);
+  assert.equal(preset.repeat.lines[0].p.price,417.98);
   assert.equal(preset.repeat.lines[0].qty,3);
   assert.deepEqual((await repeat.history(copy,desk,subject,archiveService)).map(e=>e.ref),['a45388']);
   const form=require('../desk');
   function open(){
     form.page({pickup:[point],warehouses:[{id:point.point,name:point.city}],managers:[]},session,preset.client,preset.repeat);
     return {key:[...session.forms.keys()].at(-1),subject,repeat_id:'a45388',method:'pickup',point:'0',
-      payment:'qr_cash',orderWarehouse:point.point,lines:JSON.stringify([{id:1,sku,qty:3,price:418}])};
+      payment:'qr_cash',orderWarehouse:point.point,lines:JSON.stringify([{id:1,sku,qty:3,price:417.98}])};
   }
   const result=await form.submit({...ctx,b:open()});
   assert.equal(result.error,undefined);
   assert.equal(trials.length,1);
   const record=trials[0];
   assert.ok(!record.draft);
-  assert.equal(record.total,1254);
+  assert.equal(record.total,1253.94);
   assert.equal(record.buyerSubject,subject);
   assert.equal(record.details.buyer_phone,phone);
   assert.equal(record.repeatedFrom,'a45388');
@@ -403,7 +403,7 @@ test('Менеджер оформляет повтор с ценами по пр
   assert.equal((await db.query('SELECT id FROM users')).rows.length,0);
   const merge=()=>require('../staffHistory').merge(index,[{id:101,channel:'desk',user_id:null,number:'KM-101',
     details:{...record.details,buyerSubject:subject},kind:'breeder',lines:record.items,created_at:new Date(),
-    fee_cents:0,status:'confirmed'}],()=>({total_cents:125400,path:'/v2/orders/'+randomUUID(),label:'Заказ'}));
+    fee_cents:0,status:'confirmed'}],()=>({total_cents:125394,path:'/v2/orders/'+randomUUID(),label:'Заказ'}));
   assert.ok(require('../clients').contact(merge(),subject,phone).orders.some(e=>e.ref==='v101'));
   const stale=open();
   for(const diff of [{status:'Отменён'},{posted:false},{total:0},{shared:true,phones:[phone,'+79000000013']}]){

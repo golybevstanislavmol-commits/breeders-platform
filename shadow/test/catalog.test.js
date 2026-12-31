@@ -15,7 +15,7 @@ test('Полный срез V1 · обе роли получают одну це
   assert.equal(snap.breederLabel,'Оптовый прайс');
   assert.equal(snap.ownerLabel,snap.breederLabel);
   for(const p of snap.products)assert.equal(p.breeder,p.owner);
-  assert.equal(snap.products[0].owner,123500);
+  assert.equal(snap.products[0].owner,123499);
   assert.equal(snap.products[1].owner,9900);
   assert.deepEqual(mediaSample(snap),[product.image,src]);
   assert.doesNotMatch(JSON.stringify(snap),/internal|secret|not for output/);
@@ -40,7 +40,7 @@ test('Независимое обновление · ошибка каталог
   assert.equal(sync.status().matched,true);
   assert.equal(sync.status().readOnly,true);
   assert.equal(sync.catalog().stale,true);
-  assert.equal(sync.catalog().products[0].breeder,123500);
+  assert.equal(sync.catalog().products[0].breeder,123499);
   current=make({...product,cents:'900'});
   await sync.site();
   assert.equal(sync.catalog().stale,false);
@@ -85,8 +85,7 @@ test('Только проверенный администратор откры�
     assert.equal(body.split('class="dc-grid"').length,2);
     assert.equal(body.split('class="dc-search"').length,2);
     assert.equal((body.match(/data-product=/g)||[]).length,1);
-    assert.match(body,/1 235 ₽/);
-    assert.doesNotMatch(body,/1 234,99 ₽/);
+    assert.match(body,/1 234,99 ₽/);
     assert.doesNotMatch(body,/Оптовый прайс|Вид цены|Время московское|Каталог на/);
     assert.ok(body.includes('name="kind" value="'+kind+'"'));
     assert.match(body,/data-product="11"/);
@@ -118,7 +117,7 @@ test('Только проверенный администратор откры�
   const [status,body]=await check(host);
   assert.equal(status,200);
   assert.equal(JSON.parse(body).equal,2);
-  assert.doesNotMatch(body,/Курица|123499|123500|C-24|kotmatros|token|phone|password/);
+  assert.doesNotMatch(body,/Курица|123499|C-24|kotmatros|token|phone|password/);
   const codes={'x-catalog-skus':'c-24,Z'};
   assert.equal((await check('localhost',codes))[0],403);
   assert.equal((await check(host,{...codes,'x-forwarded-host':'other'}))[0],403);

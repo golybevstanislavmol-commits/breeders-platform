@@ -1136,7 +1136,10 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(training&&catalogMode!==undefined)return send(403);
       const options={query,favoritesPage,profile:customerProfile(),token:t,canCreate:!!checkout&&roles.staff(role),role:training?null:role,
         readOnly:!!profile?.readOnly};
-      const snapshot=requestCatalog===undefined?pricedCatalog():requestCatalog;
+      // A staff catalogue compares customer prices, but never feeds a desk
+      // order. The desk resolves its actual customer and channel separately.
+      const snapshot=roles.staff(role)&&!training?
+        discountPrice.project(catalog(),discounts(),role):requestCatalog??pricedCatalog();
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)
         return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});

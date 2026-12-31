@@ -187,9 +187,10 @@ function products(snapshot,query,stocks,{allow,allMatches=false,discounts}={}){
   // The preview role controls ordering and range counts only. Checkout
   // always resolves the selected buyer again before applying a discount.
   const kind=params.get('priceKind');
-  if(discounts?.length&&['owner','breeder'].includes(kind)&&(f.pmin||f.pmax||['cheap','expensive'].includes(f.sort))){
+  if(discounts?.length&&['owner','breeder','common'].includes(kind)&&(f.pmin||f.pmax||['cheap','expensive'].includes(f.sort))){
     list=list.map(p=>{
-      const rate=priceFor(p,discounts,kind);
+      const rate=priceFor(p,discounts,kind==='common'?'breeder':kind);
+      if(kind==='common'&&rate.percent&&rate.cents!==priceFor(p,discounts,'owner').cents)return p;
       return rate.percent?{...p,sold:p.sold,price:rate.cents/100,basePrice:p.price}:p;
     });
   }

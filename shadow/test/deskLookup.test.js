@@ -96,7 +96,7 @@ test('Одна фасовка на строку, точный SKU и штрих�
   assert.equal(response.total,3);
   assert.doesNotMatch(JSON.stringify(response),/private|onec_|unsafe|internal|barcode|variant/);
   const regular=response.items.find(p=>p.id===1);
-  assert.equal(regular.price,1201);
+  assert.equal(regular.price,1200.45);
   assert.equal(regular.image,image);
   assert.deepEqual(regular.store_stock,{});
   const unknown=response.items.find(p=>p.id===2);

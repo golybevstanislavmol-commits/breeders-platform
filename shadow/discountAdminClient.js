@@ -7,7 +7,7 @@ function discountAdmin(reduce){
   const dialog=el('picker'),input=el('product'),results=el('products');
   const list=document.getElementById('da-items'),error=document.getElementById('da-error');
   const items=field('items'),selected=new Map(JSON.parse(items.dataset.choices).map(p=>[p.id,p]));
-  const currency=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:0,roundingMode:'ceil'});
+  const currency=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
   const rub=cents=>currency.format(cents/100)+' ₽';
   function node(tag,cls,text){
     const n=document.createElement(tag);

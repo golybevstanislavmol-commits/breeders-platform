@@ -106,7 +106,7 @@ function editor(token,revision,c,index){
     <div class="da-dates">${scope('Кому',roles,c.roles)}${scope('Где',channels,c.channels)}</div>
     <div class="da-selection">
       <div class="heading"><h2 id="da-count" aria-live="polite">Товары</h2><div class="df">${picker}</div></div>
-      <p>Выберите нужные фасовки. Цена по прайсу и цена после скидки округляются вверх до целого рубля.</p>
+      <p>Выберите нужные фасовки. Цену со скидкой округляем до копейки за единицу товара.</p>
       <div id="da-items"></div>
     </div>
     <label class="da-check"><input name="enabled" type="checkbox" value="1" ${c.enabled&&'checked'}>Включить в указанный период</label>

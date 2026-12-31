@@ -158,7 +158,7 @@ test('Один переход в корзину и избранное, стои�
     const page=catalog({snapshot,role,profile,token:'local'}).replaceAll('\u00a0',' ');
     assert.equal((page.match(/href="\/cart"/g)||[]).length,1);
     assert.equal((page.match(/href="\/favorites"/g)||[]).length,1);
-    assert.match(page,/307 ₽\/кг/);
+    assert.match(page,/306,67 ₽\/кг/);
     assert.doesNotMatch(page.split('data-item="3"')[1].split('</article>')[0],/₽\/кг/);
   }
 });

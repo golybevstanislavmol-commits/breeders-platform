@@ -303,7 +303,7 @@
       const rate=current.querySelector('.df-pricing input');
       cost.hidden=rate.disabled;
       if(rate.disabled)return;
-      const n=window.deskPrice(rate.value,true);
+      const n=window.deskPrice(rate.value);
       unit.textContent=n?money(n):'—';
       if(document.activeElement!==value)value.value=rate.value;
       value.setAttribute('aria-invalid',String(!n));
@@ -408,8 +408,8 @@
     manual.hidden=!custom.length;
     if(custom.length){
       const box=custom[0],input=box.closest('.df-item').querySelector('.df-pricing input');
-      const unit=window.deskPrice(input.value,true);
-      manual.textContent='Цена вручную · '+(box.dataset.sku||'товар')+(unit>0?' · '+unit.toLocaleString('ru-RU')+' ₽':'')+
+      const unit=window.deskPrice(input.value);
+      manual.textContent='Цена вручную · '+(box.dataset.sku||'товар')+(unit>0?' · '+money(unit):'')+
         (custom.length>1?' и ещё '+(custom.length-1):'');
       manual.onclick=()=>{
         const target=price||input;

@@ -16,9 +16,15 @@ const pageSize=36;
 const units=new Intl.NumberFormat('ru-RU');
 const promoDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',
   year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function promotion({percent,name,start,end}){
+function coverage({shop,desk}){
+  const who=kinds=>kinds.length===2?'Заводчик и владелец':kinds[0]==='owner'?'Владелец':'Заводчик';
+  if(shop.join()===desk.join())return who(shop)+' · самостоятельно и через менеджера';
+  return [shop.length?who(shop)+' · самостоятельно':'',desk.length?who(desk)+' · через менеджера':''].filter(Boolean).join(' / ');
+}
+function promotion({percent,name,start,end,shop,desk,cents}){
   return html`<div class="dc-promotion">
     <b>Скидка ${percent}% · ${name}</b>
+    ${shop&&html`<span>${rub(cents)} · ${coverage({shop,desk})}</span>`}
     <span>С ${promoDate.format(start)} до ${promoDate.format(end)} МСК</span>
   </div>`;
 }
@@ -252,7 +258,7 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
         const {count}=balanceFor(stocks,v,warehouse.id);
         return html`<small>${label(v)} · ${count==null?'Наличие уточняется':count>0?units.format(count)+' шт.':'Под обеспечение'}</small>`;
       }):html`<small>${packs.map(label).join(' / ')}</small>`}</span>
-      <b>${prices.length?(packs.length>1?'от ':'')+rub(Math.min(...prices)):'Уточнить цену'}</b>`,'dc-option-product');
+      <b>${prices.length?(packs.length>1||p.discount?.conditional?'от ':'')+rub(Math.min(...prices)):'Уточнить цену'}</b>`,'dc-option-product');
   })}
   ${option(all,html`Все результаты →`,'dc-all')}`;
 }
@@ -332,9 +338,10 @@ function productActions(ctx){
         <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
         <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
       </div>`}
-      <div class="dc-cost"><strong>${price?rub(price):'Уточнить цену'}</strong>
+      <div class="dc-cost"><strong>${p.discount?.conditional&&'от '}${price?rub(price):'Уточнить цену'}</strong>
         ${p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
-        ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.ceil(price*10/grams)*100)}/кг</small>`}</div>
+        ${!ctx.detail&&p.discount?.conditional&&html`<small class="dc-conditions">${coverage(p.discount)}</small>`}
+        ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
       ${allow&&html`
         <form class="dc-favorite" method="post" action="/profile">
           ${tokenField(token)}${input('id',p.id)}${input('favoriteState',has?'0':'1')}
@@ -387,7 +394,7 @@ function products(ctx,preferSaved=false){
           ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
             <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
           <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}
-            ${detail&&item.discount&&promotion(item.discount)}</div>
+            ${detail&&item.discount&&(item.discount.rates||[item.discount]).map(promotion)}</div>
           ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
           ${actions(item)}
           ${detail&&html`<div class="dc-description">
@@ -402,7 +409,7 @@ function products(ctx,preferSaved=false){
         ${packs.map(v=>{
           const attrs=html`data-pack="${v.id}" aria-pressed="${String(selected.id===v.id)}"`;
           return detail?html`<a role="button" href="${detailLink(v)}" ${attrs}>${label(v)}
-            ${priceOf(v)&&html`<small>${rub(priceOf(v))}</small>`}</a>`:
+            ${priceOf(v)&&html`<small>${v.discount?.conditional&&'от '}${rub(priceOf(v))}</small>`}</a>`:
             html`<button type="button" ${attrs}>${label(v)}</button>`;
         })}
       </div>`:!detail&&p.pack&&html`<div class="dc-packs"><span>${p.pack}</span></div>`}

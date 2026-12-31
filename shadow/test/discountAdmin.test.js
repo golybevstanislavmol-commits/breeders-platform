@@ -49,7 +49,7 @@ test('Подбор скидки использует фасовки и филь�
   const filtered=list({brand:'Fint',all:'1'});
   assert.equal(filtered.total,2);
   assert.equal(filtered.items.find(p=>p.id===2).pack,'10 кг');
-  assert.deepEqual(filtered.items.map(p=>p.price),[113,113]);
+  assert.deepEqual(Object.fromEntries(filtered.items.map(p=>[p.sku,p.price])),{SKU100:112.01,SKU101:112.99});
   assert.doesNotMatch(JSON.stringify(first),/private|onec_ref|onec_pack/);
   assert.equal(list({q:'manual'}).items.length,0);
   assert.ok(list({facets:'1'}).groups.some(g=>g.key==='brand'&&g.values.some(v=>v.label==='Fint'&&v.count===2)));
@@ -71,8 +71,8 @@ test('Версии, история с автором, область дейст�
   assert.equal(post({...ref,action:'enable'},lead).status,303);
   assert.equal(post({...ref,action:'stop'}).status,409);
   assert.equal(read().campaigns[0].stoppedAt,null);
-  const active=prices.active(ctx.store,now),product={...c.items[0],cents:11300};
-  assert.equal(prices.quote(active,product,'owner','desk').cents,10000);
+  const active=prices.active(ctx.store,now),product={...c.items[0],cents:11299};
+  assert.equal(prices.quote(active,product,'owner','desk').cents,9943);
   assert.equal(prices.quote(active,product,'breeder','desk').percent,0);
   assert.equal(prices.quote(active,product,'owner','shop').percent,0);
   assert.equal(prices.quote(active,{...product,pack:'1 кг'},'owner','desk').percent,0);

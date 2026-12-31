@@ -51,7 +51,7 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
   assert.equal((await go('/purchases',null,'v111')).location,url);
   assert.equal((await go('/purchases',null,'v112')).status,404);
   assert.match(all,/1\s818 ₽/);
-  assert.doesNotMatch(all,/1\s270,5 ₽|1\s271 ₽|<архив>|УТ-|KM-|name="ref" value="d4398046511104001"|Черновики заказов ·/);
+  assert.doesNotMatch(all,/1\s270,5 ₽|<архив>|УТ-|KM-|name="ref" value="d4398046511104001"|Черновики заказов ·/);
   for(const ref of ['a3','100',direct.ref,'t1']){
     assert.ok(all.includes('href="/purchases?order='+ref+'"'));
     const {body,status}=await go('/purchases',null,ref);
@@ -63,7 +63,7 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
     assert.ok(links[0].includes('href="/catalog?kind='+kind+'&amp;id=11"'));
     assert.match(links[0],/shop-thumb[\s\S]*Корм &lt;архив&gt;/);
     assert.match(body,/1\s818 ₽/);
-    assert.doesNotMatch(body,/1\s270,5 ₽|1\s271 ₽|<архив>|УТ-|KM-|Менеджер 1С|Изменить заказ/);
+    assert.doesNotMatch(body,/1\s270,5 ₽|<архив>|УТ-|KM-|Менеджер 1С|Изменить заказ/);
     assert.ok(!body.includes(row.onec_ref));
     if(ref===direct.ref){
       assert.match(body,/Отменён[\s\S]*Отменено/);
@@ -199,7 +199,7 @@ test('CJM 27. Смешанный повтор показывает итог до
   assert.match(list.body,/name="ref" value="a3"/);
   const preview=(await open('/purchases',null,doc.ref)).body;
   assert.match(preview,/Доступно для повтора · 3 из 3/);
-  assert.match(preview,/Сумма позиций с ценой \(2\) · 5\s542 ₽/);
+  assert.match(preview,/Сумма позиций с ценой \(2\) · 5\s541 ₽/);
   assert.match(preview,/Добавим без цены · 1[\s\S]*34100028[\s\S]*Цену уточнит менеджер/);
   assert.doesNotMatch(preview,/Не перенесём в корзину/);
   assert.equal(preview.split('упак (шт)').length-1,1);
@@ -208,7 +208,7 @@ test('CJM 27. Смешанный повтор показывает итог до
   const after=structuredClone(session.shop.lines);
   assert.deepEqual([...after.values()].map(p=>[p.pack,p.qty]),[['3 кг',2],['10 кг',1],['упак (шт)',1]]);
   const page=(await open('/cart')).body;
-  assert.match(page,/5\s542 ₽/);
+  assert.match(page,/5\s541 ₽/);
   assert.match(page,/Цену уточнит менеджер/);
   assert.doesNotMatch(page,/href="\/checkout"|Недоступно для заказа|id=13"|\b0 ₽/);
   assert.equal((await open('/checkout')).status,409);

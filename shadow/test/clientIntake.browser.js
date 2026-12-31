@@ -235,7 +235,7 @@ test('Покупатели V2 в браузере',async t=>{
     await by('#df-picker-done').click();
     await by('.df-submit:enabled').waitFor();
     assert.doesNotMatch(await by('form.df').innerText(),/заявк|одобрени/iu);
-    assert.equal((await by('#df-amount').innerText()).replace(/\s/g,''),'551₽');
+    assert.equal((await by('#df-amount').innerText()).replace(/\s/g,''),'550,15₽');
     const wait=manager.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===base+'/new');
     await by('.df-submit').click();
     const saved=await wait;
@@ -244,7 +244,7 @@ test('Покупатели V2 в браузере',async t=>{
     const record=store.trial(new URL(manager.url()).pathname.split('/').at(-1));
     assert.equal(record.phone,customer);
     assert.equal(record.buyer,name);
-    assert.equal(+record.total,551);
+    assert.equal(+record.total,550.15);
     const card=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[customer]);
     assert.equal(card.manager,2);
     assert.equal(record.buyerSubject,'u'+card.id);

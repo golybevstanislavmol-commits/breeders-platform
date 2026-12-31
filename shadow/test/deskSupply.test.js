@@ -14,7 +14,7 @@ const row=(id,params={})=>({
   id,sku:String(id),price_cents:'43751',onec_ref:product,onec_pack:randomUUID(),onec_units:1,
   tracked:false,available:'0',stale:false,stock_fresh:true,store_stock:{},...params
 });
-const line=(id,qty=1)=>({id,sku:String(id),qty,price:438});
+const line=(id,qty=1)=>({id,sku:String(id),qty,price:437.51});
 function fixture(t,rows){
   t.mock.method(Client.prototype,'connect',async()=>{});
   t.mock.method(Client.prototype,'end',async()=>{});
@@ -104,7 +104,7 @@ test('Совпадение артикула и цены не скрывает з
     excluded:[{...second,linked:true,cents:0,active:false}]},'fixture',Date.now());
   const testOrder=()=>f.save([line(1),{...line(2),price:0,customPrice:'8017'}],'',snapshot);
   assert.equal((await testOrder()).items.length,2);
-  // Both prices round to 438 ₽. The original supplier quote still changed.
+  // A change of one kopeck invalidates the supplier quote.
   first.price_cents='43752';
   assert.match((await testOrder()).error,/прайсе/);
   first.price_cents='43751';

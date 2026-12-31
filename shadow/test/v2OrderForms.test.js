@@ -206,7 +206,15 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(await count(),4);
     const list=(await client.go('/purchases')).body;
     assert.match(list,/Заказ № 104[\s\S]*Заказ № 103[\s\S]*Заказ № 101/);
-    assert.doesNotMatch(list,/Заказ № 102|Только отделу|Только курьеру|Доверенное лицо|name="ref" value="v103"/);
+    assert.doesNotMatch(list,/Заказ № 102|Только отделу|Только курьеру|Доверенное лицо/);
+    assert.match(list,/name="ref" value="v103"/);
+    // A previous manual rate is specific to the original order.
+    assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v103'})).location,'/cart');
+    const unpriced=client.session.shop.lines.get(31);
+    assert.equal(unpriced.qty,5);
+    assert.equal(unpriced.unit,null);
+    assert.equal(unpriced.manualPrice,true);
+    assert.equal((await client.go('/checkout')).status,409);
     assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v104'})).location,'/cart');
     assert.equal(client.session.shop.lines.get(32).qty,2);
     assert.equal(client.session.shop.lines.get(32).unit,30015);

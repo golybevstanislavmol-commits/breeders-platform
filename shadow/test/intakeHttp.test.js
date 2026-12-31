@@ -134,6 +134,8 @@ test('До подтверждения СМС нет ни кабинета, ни 
   assert.match(form.body,/src="\/deskPhone.js"/);
   assert.match(form.body,/type="checkbox" required name="consent"/);
   assert.match(form.body,/Получить код по СМС/);
+  assert.match(form.body,/<label>Комментарий <small>Необязательно<\/small>\s*<textarea name="question" rows="2" maxlength="500">/);
+  assert.doesNotMatch(form.body,/Вопрос в клуб|Чем мы можем помочь/);
   assert.match(form.body,/после активации/);
   assert.doesNotMatch(form.body,/logout|\/orders|Черновик|позвонит/);
   await visit('/application',403,null,guest);
@@ -160,7 +162,7 @@ test('До подтверждения СМС нет ни кабинета, ни 
   const pending=await visit(res.to,200,res);
   assert.match(pending.body,/Телефон подтверждён/);
   assert.doesNotMatch(pending.body,/Код сверки|012345|Получить код|name="code"/);
-  assert.match(pending.body,/Когда мне позвонят/);
+  assert.match(pending.body,/<strong>Комментарий<\/strong>Когда мне позвонят/);
   assert.match(pending.body,/ivan@example.ru/);
   assert.doesNotMatch(pending.body,/12345678|name="password"|Сбросить/);
   assert.deepEqual(submitted[0],{user:null,data:{...accepted,kind:'owner',pet:'dog',city:'Казань',breeds:'Бигль',
@@ -302,7 +304,7 @@ test('Действующий заявитель сохраняет телефо�
   }
   account.name='Анна';
   const pending=await visit('/application',200,s);
-  assert.match(pending.body,/Изменить анкету или задать вопрос/);
+  assert.match(pending.body,/Изменить анкету или оставить комментарий/);
   assert.match(pending.body,/Телефон подтверждён/);
   assert.doesNotMatch(pending.body,/Код сверки|Получить код|name="code"/);
   assert.doesNotMatch(pending.body,/name="password"|name="name"|name="phone"/);

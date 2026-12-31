@@ -144,7 +144,7 @@ function profileDetails(row,audience){
     <dt>Роль</dt><dd>${kinds[row.kind]}</dd><dt>Питомцы</dt><dd>${pets[row.pet]}</dd>
     ${fields.filter(k=>row[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${row[k]}</dd>`)}
     ${row.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(row.reviewer)}</dd>`}
-  </dl>${live&&row.question&&html`<p class="cab-question"><strong>Вопрос в клуб</strong>${row.question}</p>`}`;
+  </dl>${live&&row.question&&html`<p class="cab-question"><strong>Комментарий</strong>${row.question}</p>`}`;
 }
 
 function requestCard(row,token){
@@ -340,7 +340,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       error='Введите не менее 8 символов без учёта пробелов по краям.';
     else if(anonymous&&Buffer.byteLength(b.password)>72)
       error='Пароль слишком длинный. Используйте до 72 латинских или 36 русских букв.';
-    else if(submit&&invalidNote(question))error='Введите вопрос до 500 символов без служебных знаков.';
+    else if(submit&&invalidNote(question))error='Комментарий должен содержать не более 500 символов без служебных знаков.';
     else if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
     else if(!data.city||!data.breeds||(!data.kennel&&data.kind==='breeder'))
       error='Укажите город и породы. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
@@ -385,8 +385,8 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
         ${choice('pet','Питомцы',pets,data.pet)}
         <label>Породы<input name="breeds" required minlength="2" maxlength="80" value="${data.breeds}" placeholder="Бигль, корги"></label>
         ${notificationEmail.field(email)}
-        ${submit&&html`<label>Вопрос в клуб <small>Необязательно</small>
-          <textarea name="question" rows="2" maxlength="500" placeholder="Чем мы можем помочь?">${question}</textarea>
+        ${submit&&html`<label>Комментарий <small>Необязательно</small>
+          <textarea name="question" rows="2" maxlength="500">${question}</textarea>
         </label>`}
         ${submit&&privacy.checkbox()}
         <div class="actions"><button name="action" value="submit">${submitLabel}</button></div>
@@ -399,7 +399,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     ${details||(needsSms?html`<p>Заполните анкету и подтвердите телефон кодом из СМС. Каталог и покупки откроются после активации аккаунта главным менеджером.</p>
       ${anonymous&&html`<p>Уже есть кабинет? <a href="/login">Войти</a></p>`}`:html`<p>Укажите город, вид питомца и породу.</p>`)}
     ${editing?html`<details class="panel cab-edit" ${error&&'open'}>
-      <summary>Изменить анкету или задать вопрос</summary>${editor}</details>`:editor}
+      <summary>Изменить анкету или оставить комментарий</summary>${editor}</details>`:editor}
     ${anonymous&&phoneMask(phoneNonce)}
   </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }

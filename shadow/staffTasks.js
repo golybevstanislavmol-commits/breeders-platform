@@ -356,7 +356,7 @@ function card(t,staff,token,admin=false){
       ${t.missed>0&&html`<span>Не дозвонились · ${t.missed} из 3</span>`}
       ${t.done_at&&html`<span>Завершена · ${time(t.done_at)}</span>`}
     </div>
-    ${t.question&&html`<p><b>Вопрос клиента</b> · ${t.question}</p>`}
+    ${t.question&&html`<p><b>Комментарий клиента</b> · ${t.question}</p>`}
     <div class="actions">
       ${t.purchased?(orderPath?html`<a href="${orderPath}">${order}</a>`:order):
         html`<a href="/manager/v2-orders/new?subject=${t.subject}">Создать заказ</a>`}

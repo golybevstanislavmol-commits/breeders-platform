@@ -126,7 +126,7 @@ async function columnsFor(db, names) {
   return schema;
 }
 
-async function layout(db) {
+async function layout(db,independent) {
   const schema = await columnsFor(db, [...new Set([...Object.keys(tables),'onec_series_stock','ut_payment_sync',...require('./replay/scenarios').names,...require('./replay/history').names])]);
   for (const [table, required] of [
     ['orders', 'id user_id items status total created_at updated_at'],
@@ -145,6 +145,8 @@ async function layout(db) {
     .filter(k => schema.get(table)?.has(k))
     .map(k => alias==='ut_payment'&&k==='stale'&&freshness?freshness+' AS ut_payment__stale':`${alias}.${k} AS ${prefix}${k}`);
   const attrs = columns('orders', 'o');
+  if(schema.get('orders')?.has('payment_choice'))
+    attrs.push('CASE WHEN o.payment_choice IS NOT NULL THEN true END AS payment_choice');
   const joins = [];
   function join(table, alias, on) {
     if (!schema.has(table)) return;
@@ -171,6 +173,16 @@ async function layout(db) {
     for (const key of ['ref','number','version','posted','annulled'])
       attrs.push(`ut.job->'invoice'->'${key}' AS ut__invoice_${key}`);
     join('ut_payment_snapshots', 'ut_payment', "ut_payment.ref::text=lower(ut.job->>'ref')");
+    // A frozen import cannot renew its old payment snapshots. Keep the
+    // original stale flag for every consumer. Only the local copy editor may
+    // distinguish a verified zero at import from an already stale balance.
+    if(independent&&freshness&&['stale','paid','due','total','state','closed','reason','source_version'].every(k=>snap.has(k))){
+      const at='(SELECT imported_at FROM v2.snapshot WHERE singleton AND version=1)';
+      attrs.push(`CASE WHEN ut_payment.state='unpaid' AND ut_payment.paid=0 AND ut_payment.total>0
+        AND ut_payment.total=ut_payment.due AND NOT ut_payment.closed AND ut_payment.reason IS NULL
+        AND ut_payment.checked_at<=${at} AND ${at}<=now() AND NOT ${freshness.replaceAll('now()',at)}
+        THEN true END AS ut_payment__unpaid_at_import`);
+    }
   }
   const select = table => `SELECT ${columns(table, 'r').join(',')} FROM public.${table} r`;
   return {
@@ -277,11 +289,11 @@ async function readOwner(url, phone, { ca, includeHash = false } = {}) {
   });
 }
 
-async function scan(url, onPage, { ca, audit } = {}) {
+async function scan(url, onPage, { ca, audit, independent=false } = {}) {
   const source = sourceId(url);
   return readOnly(url, ca, async db => {
     let count = 0;
-    const sql = await layout(db);
+    const sql = await layout(db,independent);
     if (audit) {
       audit.extra=await require('./replay/history').loadHistory(db,sql.schema);
       const {rows:[check]}=await db.query(`SELECT count(*) AS orders,

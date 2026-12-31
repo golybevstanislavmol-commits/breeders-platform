@@ -265,7 +265,7 @@ function products(order) {
       <span>${i.qty} × ${rub(cents(i.price))}</span>
       <strong>${rub((v2(order) && number(i.cash) ? i.cash : cents(i.offerTotal)) ?? (number(i.qty) && number(i.price) ? i.qty*cents(i.price) : null))}</strong></li>`)}
     </ul>` : html`<p>Нет строк заказа.</p>`}
-    ${fields([[v2(order)?'Итого с учётом баллов':'Товары',rub(cents(order.total))],['Списано баллов',order.points_used],
+    ${fields([[v2(order)?(Number(order.points_used)?'Итого с учётом баллов':'Итого'):'Товары',rub(cents(order.total))],['Списано баллов',Number(order.points_used)?order.points_used:null],
       ['Доставка',amounts(order)?.provisional?'Не согласована':v2(order) ? rub(order.details.feeCents) : number(order.details?.delivery_price) ? rub(cents(order.details.delivery_price)) : null],
       ['В том числе повторный выезд',number(order.details?.redeliveryCents) ? rub(order.details.redeliveryCents) : null]])}
   </section>`;
@@ -273,10 +273,10 @@ function products(order) {
 function contacts(row) {
   const {order:o,related:r} = row, d = o.details || {}, buyer = buyerOf(row);
   return html`<section class="panel"><h2>Покупатель и доставка</h2>
-    ${fields([['Покупатель',buyer.name],['Телефон',buyer.phone],['Почта',buyer.email],['Питомник',r?.buyer?.kennel],
+    ${fields([['Покупатель',buyer.name],['Телефон',buyer.phone],['Почта',buyer.email],['Питомник',d.kennel||r?.buyer?.kennel],
       ['Получатель',d.recipientOther ? d.recipientName : d.for_other ? d.name : null],['Контакт получателя',d.recipientOther ? d.recipientPhone : d.for_other ? d.phone : null],
       ['Получение',label(methods,d.method)],['Пункт выдачи',d.point],['Адрес',o.address || d.address],
-      ['Дата',d.date],['Интервал',d.interval || d.slot],['Склад',d.warehouse || d.delivery?.warehouse],['Маршрут',d.route || d.delivery?.route],
+      ['Дата',d.date],['Интервал',d.interval || d.slot],['Склад',require('../src/warehouseLabel')(d.orderWarehouse || d.warehouse || d.delivery?.warehouse)],['Маршрут',d.route || d.delivery?.route],
       ['Статус заказа',label(statusNames,o.status)],['Статус склада',o.warehouse_status && label(statusNames,o.warehouse_status)],['Комментарий',o.comment || d.comment],
       ['Для курьера',d.addr_note || d.addr?.note],['Пожелания',d.wish],['Заметка менеджера',o.manager_note]])}
   </section>`;
@@ -294,14 +294,14 @@ function settlement(row) {
     ${items(r.points).map(p => html`<div class="entry">Баллы · ${p.amount} <small>${time(p.created_at)} · ${p.comment || p.reason}</small></div>`)}
   </section>`;
 }
-function comparison(row) {
+function comparison(row,source=false) {
   const {order:o,related:r} = row;
   const ut=row.pending?null:row.ut;
   const {invoiceReason,reasons}=require('./replay/evidence');
   const problem=!row.pending&&invoiceReason(row);
   const net = netCents(o);
-  return html`<section class="panel" id="reconcile"><div class="heading"><h2>Сверка с 1С</h2>${auditBadge(row)}</div>
-    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],['Итого с учётом баллов и доставки',rub(net)],
+  return html`<section class="panel" id="reconcile"><div class="heading"><h2>${source?'Сверка исходного заказа с 1С':'Сверка с 1С'}</h2>${auditBadge(row)}</div>
+    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],[source?'Исходная сумма заказа':'Итого с учётом баллов и доставки',rub(net)],
       ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
       ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
     ${problem&&html`<p role="alert">${reasons[problem]}. До сверки с бухгалтерией не запрашивайте оплату.</p>`}
@@ -349,7 +349,7 @@ function experiment(row,token,error) {
 function log(row,history) {
   const changes = items(row.events).sort((a,b) => Date.parse(b.created) - Date.parse(a.created));
   const versions = items(history).sort((a,b) => b.revision-a.revision);
-  return html`<section class="panel"><h2>История изменений</h2>
+  return html`<section class="panel"><h2>${row.localChange?'История исходного заказа':'История изменений'}</h2>
     ${!changes.length && html`<p>В журнале сайта нет событий.</p>`}
     ${changes.map(e => html`<article class="entry"><b>${time(e.created)}</b> · ${e.actor_name || (e.source==='onec'?'1С':'Сайт')}
       ${e.status && html`<p>${e.from_status && e.from_status!==e.status ? label(statusNames,e.from_status)+' → ' : ''}${label(statusNames,e.status)}</p>`}
@@ -399,7 +399,7 @@ function invoicePanel(row,history,diagnostic){
     <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения не запрашивайте оплату повторно.</p>
   </section>`;
 }
-function detail({row,history=[],diagnostic,token,error,role,uid,staffEntry}) {
+function detail({row,original=row,edit,history=[],diagnostic,token,error,role,uid,staffEntry}) {
   const info=staffEntry||require('./staffOrder').project({row,origin:'site',number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const restricted=role==='lead'||role==='manager';
   const o = row.order;
@@ -408,7 +408,7 @@ function detail({row,history=[],diagnostic,token,error,role,uid,staffEntry}) {
   return frame('Карточка заказа',html`
     <a class="back" href="/">← Все заказы</a>
     <div class="heading">
-      <div><h1>Заказ № ${info.number}</h1>${modeBadge(row.training)}<p>Создан · ${time(o.created_at)}<br>Версия ${row.revision} · ${time(row.changedAt)}</p></div>
+      <div><h1>Заказ № ${info.number}</h1>${modeBadge(row.training)}<p>Создан · ${time(o.created_at)}<br>Версия ${edit?.local?edit.version:row.revision} · ${time(edit?.history?.[0]?.at||row.changedAt)}</p></div>
       <div class="actions">${create&&html`<a href="${create}">Создать заказ для клиента</a>
       ${uid&&html`<a href="/history/u${uid}">История клиента</a>`}
       ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
@@ -416,6 +416,14 @@ function detail({row,history=[],diagnostic,token,error,role,uid,staffEntry}) {
         <button class="quiet" name="action" value="search">Посмотреть кабинет клиента</button></form>`}
       ${o.items?.length>0&&html`<a class="primary" href="/manager/v2-orders/new?repeat=${row.id}">Повторить заказ</a>`}`}<span class="tag syncing">${orderStage(o)}</span>${auditBadge(row)}</div>
     </div>
+    ${edit&&require('./orderChangeView').actions(edit,token)}
+    ${edit?.modifiedContent&&!hidden&&html`<section class="panel"><h2>Условия заказа</h2>${fields([
+      ['Менеджер 1С',o.details.managerName||info.manager],
+      ['Склад',restricted?require('../src/warehouseLabel')(o.details.orderWarehouse):null],
+      ['Получатель',restricted&&o.details.recipientOther?o.details.recipientName:null],
+      ['Контакт получателя',restricted&&o.details.recipientOther?o.details.recipientPhone:null],
+      ['Комментарий к заказу',o.details.onecNotes?.order],
+      ['Для доставки',o.details.onecNotes?.delivery]])}</section>`}
     ${row.removed && html`<p role="alert">Заказ отсутствует на сайте. Показана последняя сохранённая копия.</p>`}
     ${restricted&&!row.pending&&!row.failed&&require('./replay/evidence').invoiceReason(row)==='amount'&&
       html`<p role="alert">Сумма счёта отличается от суммы заказа. До приёма оплаты сверьте счёт и сумму для курьера.</p>`}
@@ -425,7 +433,7 @@ function detail({row,history=[],diagnostic,token,error,role,uid,staffEntry}) {
         ['Адрес',o.address||o.details?.address||info.address],[info.requested?'Желаемая дата':'Дата получения',info.due],['Способ оплаты',info.payLabel],['Статус оплаты',info.pay]])}
     </section>`:html`${hidden?html`<p>Связь с клиентом запрещена.</p>`:contacts(row)}${settlement(row)}${!hidden&&log(row,history)}`}</div>
     <aside>${restricted?html`<section class="panel"><h2>Сумма заказа</h2><strong>${rub(netCents(o))}</strong></section>`:
-      html`${invoicePanel(row,history,diagnostic)}${comparison(row)}${experiment(row,token,error)}`}</aside></div>`,token,row.training===false,role);
+      html`${invoicePanel(original,history,diagnostic)}${comparison(original,edit?.local)}${!edit&&experiment(row,token,error)}`}</aside></div>`,token,row.training===false,role);
 }
 function registerSummary(a){
   const info=require('./replay/archiveReview').stats(a);

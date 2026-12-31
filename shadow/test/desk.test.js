@@ -32,11 +32,18 @@ function mockDesk(){
   };
 }
 
-async function fixture(t,phone='+79000000001'){
+async function fixture(t,phone='+79000000001',active=false){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const row={id:'42',events:[],order:{id:42,user_id:27,status:'delivered',total:'3000',items:[{product_id:1,sku:priced.sku,qty:2,price:3999},{product_id:2,sku:manual.sku,qty:1,price:8017}],
     details:{method:'courier',addr:{city:'Москва',street:'Тестовая, 1',flat:'8',intercom:'private-door'}}},
     related:{buyer:{id:27,name:'Тестовый покупатель',phone,city:'Москва',email:'private-email'}}};
+  if(active){
+    Object.assign(row.order,{status:'new',created_at:new Date().toISOString(),total:priced.price,onec_manager_id:manager.id,
+      items:[{product_id:priced.id,name:'Корм',sku:priced.sku,qty:1,price:priced.price}],
+      details:{method:'pickup',point:warehouse,payment:'qr_cash',orderWarehouse:warehouse,kind:'breeder',
+        pickup_location:(await mockDesk().options()).pickup[0]}});
+    Object.assign(row.related.buyer,{role:'breeder',epoch:1});
+  }
   store.page([row]);
   store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
   const make=line=>({id:line.id,sku:line.sku,cents:line.price*100,pack:'17 кг',name:'Корм',brand:'BOWL WOW',
@@ -47,7 +54,9 @@ async function fixture(t,phone='+79000000001'){
   const desk=mockDesk();
   const before=store.get('42');
   const server=web({store,desk,catalog:()=>snapshot,status:()=>store.status(),training:false,
-    access:{login:async(_,secret)=>secret==='fixture'?{id:7}:null,current:async()=>true}});
+    ...(active&&{liveAccess:{isOwner:()=>true,login:async()=>null,current:async()=>false},
+      orders:{health:()=>({enabled:false,confirmed:false}),submit:()=>assert.fail('Не создавать заказ при изменении')}}),
+    access:{login:async(_,secret)=>secret==='fixture'?{id:'7',epoch:'1'}:null,current:async()=>true}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{
     server.close();
@@ -77,7 +86,7 @@ async function fixture(t,phone='+79000000001'){
     cookie=response.headers.get('set-cookie').split(';')[0];
     return form();
   }
-  return {store,desk,before,form,visit,login,report,
+  return {store,desk,before,form,visit,login,report,hidden,
     stale(){snapshot.stale=true;},
     reprice(){const changed={...report,rows:[{...report.rows[0],cents:111100}]};
       snapshot=build(changed,'test',Date.parse(snapshot.at)+1000);}
@@ -502,5 +511,77 @@ test('Изменение обновляет только свою пробу и 
   assert.equal(current.total,16034.50);
   assert.equal(current.previousTotal,8017.25);
   assert.equal(current.buyerSubject,'u27');
+  assert.deepEqual(store.get('42'),before);
+});
+
+test('Правки в Shadow используют исходный номер, сверяют версию и не меняют источник',async t=>{
+  const {visit,login,hidden,store,before}=await fixture(t,undefined,true);
+  const {token}=await login();
+  const detail=()=>visit('/orders/42').then(r=>r.text());
+  const editor=async()=>{
+    const r=await visit(newPath+'?edit=site-42');
+    assert.equal(r.status,200);
+    return {...order({token,key:hidden(await r.text(),'key')},[{...priced,qty:2}]),repeat_id:'42'};
+  };
+  const html=await detail(),proof=hidden(html,'proof');
+  assert.ok(proof&&html.includes('Изменить заказ'));
+  const stale=await editor();
+  const method=base+'/payment-method',body={token,proof,payment:'online',order:'site-42'};
+  assert.equal((await visit(method,{...body,token:'wrong'})).status,403);
+  assert.equal((await visit(method,{...body,amount:'1'})).status,400);
+  assert.equal((await visit(method,{...body,payment:'fake'})).status,409);
+  assert.equal(store.changes.get('42'),null);
+  const res=await visit(method,body);
+  assert.equal(res.status,303);
+  assert.equal(res.headers.get('location'),'/orders/42');
+  assert.equal((await visit(method,{...body,payment:'qr_cash'})).status,409);
+  await rejected(await visit(newPath,stale));
+  const data=await editor();
+  await rejected(await visit(newPath,data));
+  const save=()=>visit(newPath,{...data,payment:'online'}).then(r=>r.json());
+  assert.deepEqual(await save(),{url:'/orders/42'});
+  assert.deepEqual(await save(),{url:'/orders/42'});
+  const copy=store.changes.get('42');
+  assert.equal(copy.version,3);
+  assert.equal(copy.history.length,2);
+  assert.doesNotMatch(copy.history[0].label,/Телефон покупателя|Связь/);
+  assert.equal(copy.record.items[0].qty,2);
+  assert.equal(copy.record.total,12708);
+  assert.equal(copy.record.details.payment,'online');
+  const updated=await detail();
+  assert.match(updated,/Версия 3/);
+  assert.match(updated,/Исходная сумма заказа/);
+  assert.match(updated,/12.708/);
+  assert.deepEqual(store.get('42'),before);
+  assert.deepEqual(store.trials(),[]);
+  const e={ref:'42',origin:'site',row:before,total:635400};
+  const projection=require('../orderChanges').project({visible:[e],byId:new Map([['42',e]]),forUser:()=>[e]},store);
+  for(const entry of [projection.visible[0],projection.byId.get('42'),projection.forUser(27)[0]]){
+    assert.equal(entry.total,1270800);
+    assert.equal(entry.row.order.details.payment,'online');
+  }
+  assert.equal(e.total,635400);
+  const repeat=await (await visit(newPath+'?repeat=42')).text();
+  assert.match(repeat,/&quot;qty&quot;:2/);
+});
+
+test('До переключения рабочий сотрудник может проверить обе правки на черновике без записи в очередь',async t=>{
+  const {visit,login,hidden,store,before}=await fixture(t,undefined,true);
+  const f=await login();
+  assert.match(f.html,/Сохранить черновик/);
+  const url=await saved(await visit(newPath,order(f)));
+  const id=url.split('/').pop(),token=f.token;
+  const original=await (await visit(url)).text();
+  const pay=await visit(base+'/payment-method',{token,order:id,payment:'online',proof:hidden(original,'proof')});
+  assert.equal(pay.status,303);
+  assert.equal(pay.headers.get('location'),url);
+  assert.equal(store.trial(id).details.payment,'online');
+  const edit=await (await visit(newPath+'?edit='+id)).text();
+  const b={...order({token,key:hidden(edit,'key')},[{...priced,qty:3}]),repeat_id:id,payment:'online'};
+  assert.equal(await saved(await visit(newPath,b)),url);
+  assert.equal(store.trial(id).version,3);
+  assert.equal(store.trial(id).total,19062);
+  assert.equal(store.trial(id).history.length,2);
+  assert.equal(store.trials().length,1);
   assert.deepEqual(store.get('42'),before);
 });

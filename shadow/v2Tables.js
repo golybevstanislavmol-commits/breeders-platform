@@ -126,9 +126,10 @@ const tables={
 
   orders:table(`id user_id items address comment total points_used status manager_note created_at updated_at
     details created_by cancel_request_id edit_revision onec_auto onec_review warehouse_status delivery_status
-    onec_manager_id onec_manager_ref series_alert`,['id','user_id id'],{
+    onec_manager_id onec_manager_ref series_alert payment_choice`,['id','user_id id'],{
     required:'id user_id items total status created_at updated_at details created_by',
     select:{items:json('items',items),details:json('details',details),
+      payment_choice:"CASE WHEN payment_choice IS NOT NULL THEN 'true'::jsonb END",
       series_alert:json('series_alert',fields('actor at message edit productId sku name qty store date units available item variant warehouse',
         {choice:[series],lots:[series]})),...textFields('address comment manager_note onec_review')}
   }),

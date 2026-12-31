@@ -32,6 +32,7 @@
     el('picker-open').hidden = true;
   }
   let lock;
+  let sessionDraft;
   const spent = Number(edit?.dataset.points) || 0;
   const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
   const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
@@ -127,6 +128,7 @@
   function accessLost(status) {
     closePicker();
     lock?.end();
+    sessionDraft?.close();
     const notice = node('section', 'df-box');
     const link = node('a', '', status === 401 ? 'Войти снова' : 'К доступным заказам');
     link.href = status === 401 ? '/login' : base;
@@ -148,6 +150,40 @@
       lockLost: data.lockLost, canResume: data.canResume, phoneConflict: data.phoneConflict,
     });
     return data;
+  }
+
+  function sessionAutosave() {
+    const panel=el('draft');
+    const end=message=>{
+      draft.close();
+      draft.remove.hidden=true;
+      panel.classList.add('is-warning');
+      panel.querySelector('b').textContent=message;
+      panel.querySelector('small').hidden=true;
+    };
+    const draft=window.deskDraft({form,el,field:name=>field(name==='name'?'buyer_name':name),
+      cart,lineSeries,calculator,addressFields,renderCart,show,request,path:'/edit-draft',end});
+    draft.open({lease:field('key').value,draft:JSON.parse(panel.dataset.snapshot)});
+    delete panel.dataset.snapshot;
+    draft.remove.addEventListener('click',async()=>{
+      if (!confirm('Удалить несохранённые правки и открыть исходный заказ?')) return;
+      form.inert=true;
+      try {
+        await draft.discard();
+        draft.close();
+        location.reload();
+      } catch (err) {
+        form.inert=false;
+        if (err.lockLost) end(err.message);
+        else error('Не удалось удалить черновик. Попробуйте ещё раз.');
+        totals();
+      }
+    });
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)draft.flushLast()});
+    // Never expose the previous user's form via the back/forward cache.
+    window.addEventListener('pagehide',()=>{draft.flushLast();form.hidden=true});
+    window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+    return draft;
   }
 
   // Ключ действителен только в этой вкладке. В другую вкладку с тем же URL
@@ -1294,6 +1330,7 @@
       name:person ? field('name')?.value.trim() : field('buyer_name')?.value.trim() || selectedName,
       phone:person ? field('phone')?.value.trim() : selectedPhone});
     lock?.changed();
+    sessionDraft?.changed();
     el('buyer').textContent = field('subject').value === 'new' ? field('name').value || 'Новый клиент'
       : (edit ? field('name') : field('buyer_name'))?.value || el('selected').querySelector('b')?.textContent || 'Покупатель не выбран';
     if (!shadow) {
@@ -1394,6 +1431,7 @@
       const { url } = await request(path, { method: 'POST', body, signal: controller.signal });
       if (!url || new URL(url, location.href).origin !== location.origin) throw Error('Не удалось открыть заказ. Проверьте список заказов.');
       lock?.saved();
+      sessionDraft?.close();
       location.replace(url);
     } catch (err) {
       if (!form.isConnected) return;
@@ -1435,4 +1473,5 @@
   selectClient(JSON.parse(client));
   renderCart();
   if (edit) lock = editLock();
+  if (trialEdit && el('draft')) sessionDraft = sessionAutosave();
 })();

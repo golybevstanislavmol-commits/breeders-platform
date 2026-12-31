@@ -220,11 +220,14 @@ function staffLists(index){
   const orders=run('orders'),clients=run('clients');
   const rows=index.visible.map(e=>project(e,index));
   const count=fn=>rows.reduce((n,r)=>n+Number(!!fn(r)),0);
+  const policies=orders.rows.length?index.visible.filter(e=>e.origin==='site').map(e=>
+    require('./siteEligibility').eligibility(e.row)):[];
   const pair=rows.find(r=>r.number.includes(' — ')&&r.subject);
   const sample=rows.find(r=>r.due&&r.payMethod!=='Не указан'&&r.address);
   const found=pair&&run('orders',{q:'№ '+pair.number});
   const filtered=sample&&run('orders',{sort:'due',filters:JSON.stringify({due:sample.due,payMethod:[sample.payMethod]})});
   return {
+    editable:policies.filter(p=>p.canEdit).length,paymentChanges:policies.filter(p=>p.canPay).length,
     orders:orders.total,clients:clients.total,paired:count(r=>r.number.includes(' — ')),
     address:count(r=>r.address),dated:count(r=>r.due),kennel:count(r=>r.kennel),
     method:count(r=>r.payMethod!=='Не указан'),manager:count(r=>r.manager),
@@ -235,14 +238,22 @@ function staffLists(index){
       screen(orders).includes('sl-delivery')&&screen(clients).includes('sl-last')
   };
 }
-function onReady(history,status){
-  let attempts=0;
+function onReady(history,status,checkChanges){
+  let attempts=0,listed=false;
   const timer=setInterval(()=>{
     try{
       const s=status(),index=s.readOnly&&s.matched&&history.current();
-      if(!index&&++attempts<60)return;
+      attempts++;
+      if(!index&&attempts<60)return;
+      if(!listed)console.log('Shadow staff lists '+JSON.stringify(index?staffLists(index):{ready:false}));
+      listed=true;
+      const probe=index&&checkChanges?.();
+      if(checkChanges&&!probe&&attempts<60)return;
       clearInterval(timer);
-      console.log('Shadow staff lists '+JSON.stringify(index?staffLists(index):{ready:false}));
+      if(probe)probe.then(r=>console.log('Shadow order edits '+JSON.stringify({
+        saved:!!r.edited,payment:!!r.methodChanged,sameSource:!!r.unchanged,
+        manual:!!r.manual,series:!!r.lot,failed:r.failed||r.missing
+      }))).catch(()=>console.warn('Shadow order edits check failed'));
     }catch{clearInterval(timer);console.log('Shadow staff lists check failed')}
   },4000);
   timer.unref();

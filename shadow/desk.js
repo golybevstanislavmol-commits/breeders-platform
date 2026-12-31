@@ -12,26 +12,88 @@ async function optionsFor(desk){
   const [options,settings]=await Promise.all([desk.options(),desk.terms?.settings()]);
   return {...options,settings};
 }
+const stamp=value=>createHash('sha256').update(JSON.stringify(value)).digest('base64url');
+const writer=session=>stamp([session.token,session.role,session.identity?.id,session.admin?.id]);
+
+// Keep draft data in the same bounded, transient map as the form. Session
+// persistence deliberately excludes forms, including on a role switch.
+function openDraft(session,entry,repeat,client){
+  entry.writer=writer(session);
+  const source=entry.change?.source||'trial';
+  const revision=entry.draftRevision=stamp([entry.writer,source,entry.repeat,entry.editVersion,entry.change?.origin,
+    entry.subject,client?.phone,entry.fixed,entry.actor,entry.pickup.map(p=>[p.point,p.city,p.address])]);
+  let draft;
+  for(const old of session.forms.values()){
+    if(!old.draftRevision||old.repeat!==entry.repeat||(old.change?.source||'trial')!==source)continue;
+    if(old.draftRevision===revision&&!old.done&&old.draft&&repeat.restoreLines){
+      entry.draft=old.draft;
+      draft={...old.draft,lines:repeat.restoreLines(old.draft.lines)};
+    }
+    // The next editor owns autosave. A delayed request from a closed tab
+    // must not replace a newer snapshot or recreate a discarded one.
+    delete old.draft;
+    delete old.draftRevision;
+  }
+  return {revision,draft};
+}
+function editDraft(session,b){
+  const entry=session.forms?.get(b.key);
+  if(entry?.writer&&!entry.done&&!entry.draftRevision&&entry.writer===writer(session)&&b.token===session.token)
+    return {error:'Заказ открыт в другой вкладке. В этой вкладке сохраните правки вручную.',lockLost:true};
+  if(!entry?.editVersion||entry.done||!entry.draftRevision||entry.draftRevision!==b.revision||
+    String(entry.editVersion)!==b.version||entry.writer!==writer(session)||!session.token||session.token!==b.token)
+    return {error:'Форма устарела. Откройте заказ заново.',lockLost:true};
+  if(b.op==='discard'&&!entry.pending){
+    session.forms.delete(b.key);
+    return {ok:true};
+  }
+  const parsed=b.op==='draft'&&require('../src/orderDraft').parse(b);
+  if(!parsed)return {error:'Проверьте поля черновика.'};
+  if(entry.seq>=Number(b.seq))return {savedAt:entry.draft.savedAt};
+  const {manager='',address=''}=JSON.parse(b.draft);
+  if(typeof manager!=='string'||manager&&!/^\d{1,15}:\d{1,15}$/.test(manager)||
+    typeof address!=='string'||address.length>520||/[\0\ud800-\udfff]/u.test(address))
+    return {error:'Проверьте поля черновика.'};
+  if(!entry.actor)parsed.fields.order_manager=manager;
+  if(entry.fixed?.payment)delete parsed.fields.payment;
+  if(entry.fixed?.method)delete parsed.fields.method;
+  if(entry.fixed?.warehouse)delete parsed.fields.orderWarehouse;
+  if(entry.fixed?.point)delete parsed.fields.point;
+  entry.seq=Number(b.seq);
+  entry.draft={...parsed,address,savedAt:Date.now()};
+  entry.flushed=b.final==='1';
+  if(entry.flushed)entry.finishDraft?.();
+  return {savedAt:entry.draft.savedAt};
+}
 function page(options,session,client=null,repeat=null){
   const key=randomUUID();
   session.forms??=new Map();
-  if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
   const pickup=options.pickup||[];
   const settings=options.settings;
   const managers=options.managers||[];
   const own=managers.find(m=>m.id&&m.id===Number(session.identity?.id));
-  const pinned=session.role==='manager'?own:null;
   const changing=repeat?.editVersion;
-  const working=!!options.working&&!changing;
+  const change=repeat?.change,d=repeat?.details;
+  const assigned=change&&change.source!=='trial'&&Number(d.onec_manager_id);
+  const pinned=assigned?managers.find(m=>m.id===assigned)||{name:d.managerName||'Привязка недоступна'}:
+    session.role==='manager'?own:null;
+  const working=change?change.source!=='trial':!!options.working&&!changing;
   const defaults=changing?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
-  session.forms.set(key,{pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,actor:pinned?.value});
+  const fixed=change&&{profileSubject:repeat.profileSubject,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
+    manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
+    point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
+  const entry={pickup,settings,repeat:repeat?.id,editVersion:changing,subject:repeat&&client?.subject,
+    actor:pinned?.value,change,fixed,prepared:options.prepared===true};
+  const autosave=changing&&openDraft(session,entry,repeat,client);
+  if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
+  session.forms.set(key,entry);
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,working,pinned,changing,defaults,remember:defaults?.first&&!repeat},
+    shadow:{...options,working,pinned,changing,autosave,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
   return frame(html`<div class="desk-title" data-filter-highlights="${(options.filterHighlights||[]).join(' ')}"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
-    <a href="${base}">${changing?'Новый заказ':'Начать заново'}</a></div>
+    <a href="${changing?repeat.href:base}">${changing?'К заказу':'Начать заново'}</a></div>
     <section class="desk-check" id="desk-check" hidden aria-live="polite">
       <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>
     </section>
@@ -76,6 +138,19 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
   const entry=session.forms.get(b.key);
   if((entry.repeat||'')!==(b.repeat_id||'')||entry.repeat&&b.subject!==entry.subject)
     return {error:'Проверьте покупателя и исходный заказ.'};
+  if(entry.change){
+    const fixed=entry.fixed;
+    if(!entry.editVersion||!entry.repeat||!entry.subject||b.subject==='new'||!fixed?.payment||
+       (b.payment!=null&&b.payment!==fixed.payment))
+      return {error:'Измените способ оплаты отдельно в карточке заказа.'};
+    if(fixed.manager&&!entry.actor)return {error:'Проверьте привязку менеджера 1С в карточке заказа.'};
+    if(fixed.method&&fixed.method!==b.method||fixed.warehouse&&b.orderWarehouse!=null&&b.orderWarehouse!==fixed.warehouse)
+      return {error:'Склад и способ получения закреплены за заказом.'};
+    // Disabled controls are not submitted. Read the originals from this
+    // form's server-side revision, including when the user edits as admin.
+    b={...b,payment:fixed.payment,orderWarehouse:fixed.warehouse||b.orderWarehouse,
+      kennel_names:b.kennel_names??fixed.kennel};
+  }
   if(b.expected_offer||b.points&&b.points!=='0'||b.redeem&&b.redeem!=='0')return {error:'Обновите форму заказа.'};
   const selected=b.subject==='new'?null:await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
   const composed=compose(snapshot,b,b.subject==='new'||selected?.pending);
@@ -94,14 +169,17 @@ async function order({b,session,sid,store,desk,snapshot,checkout}){
     return {record:{id:b.key,draft:true,buyer:selected.buyer.name,phone:selected.buyer.phone,
       buyerSubject:b.subject,kennel:b.kennel_names,items}};
   }
-  if(!selected)return {error:'Выберите клиента заново.'};
+  if(!selected||entry.change&&selected.subject&&selected.subject!==entry.subject||
+     entry.fixed?.profileSubject&&'u'+selected.buyer?.id!==entry.fixed.profileSubject)
+    return {error:'Выберите клиента заново.'};
   const pickup=b.method==='pickup',date=pickup?'':b.date||'';
   const point=pickup&&/^(0|[1-9]\d{0,3})$/.test(b.point)&&session.forms.get(b.key).pickup[+b.point];
   if(pickup?!point:b.method!=='courier'||!b.city?.trim()||!b.street?.trim())
     return {error:'Укажите пункт самовывоза или адрес доставки.'};
   if(date&&(!validDay(date)||date<moscowDay()))return {error:'Проверьте дату доставки.'};
+  if(entry.fixed?.point&&point.point!==entry.fixed.point)return {error:'Пункт самовывоза закреплён за заказом.'};
   if(!entry.settings&&!['qr_cash','online'].includes(b.payment))return {error:'Выберите способ оплаты.'};
-  const actor=session.role==='manager'&&entry.actor;
+  const actor=entry.actor;
   if(actor&&b.order_manager&&b.order_manager!==actor)return {error:'Ответственный не соответствует роли менеджера.'};
   if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
   if((b.onec_comment||'').length>2000||(b.onec_delivery||'').length>2000)
@@ -170,11 +248,27 @@ async function submit(ctx){
   if(entry.digest&&digest!==entry.digest)return {error:'Эта форма уже отправлена. Откройте новый заказ.'};
   if(entry.done)return entry.done;
   if(entry.pending)return entry.pending;
+  if(entry.writer&&entry.writer!==writer(session))
+    return {error:'Форма устарела. Откройте заказ заново.'};
   entry.digest=digest;
   entry.pending=order(ctx).then(async result=>{
     if(!result.record)return result;
     if(!valid())return {error:'Войдите заново.'};
-    if(ctx.orderAccess&&ctx.orders&&!entry.editVersion&&!result.record.draft){
+    if(entry.change){
+      if(!ctx.revise||!result.buyer||result.record.draft||result.record.buyerSubject!==entry.subject)
+        return {error:'Заказ недоступен для изменения. Откройте карточку заново.'};
+      if(entry.fixed.profileSubject)result.record.buyerSubject=entry.fixed.profileSubject;
+      try{
+        const saved=await ctx.revise({change:entry.change,record:result.record,buyer:result.buyer});
+        if(saved?.url&&!saved.error)entry.done=saved;
+        return saved;
+      }catch(e){
+        return {error:e.public?e.message:'Не удалось сохранить изменения. Проверьте карточку заказа.'};
+      }
+    }
+    if(entry.prepared&&!require('./orderChanges').access(ctx))
+      return {error:'Режим приёма заказов изменился. Откройте форму заново.'};
+    if(!entry.prepared&&ctx.orderAccess&&ctx.orders&&!entry.editVersion&&!result.record.draft){
       try{
         const order=await ctx.orders.submit({channel:'desk',session:ctx.orderAccess,buyer:result.buyer,
           record:result.record,key:b.key,snapshot:ctx.snapshot});
@@ -194,7 +288,17 @@ async function submit(ctx){
     }
     entry.done={url:base+'/'+result.record.id};
     return entry.done;
-  }).finally(()=>{delete entry.pending;if(!entry.done)delete entry.digest});
+  }).finally(()=>{
+    delete entry.pending;
+    if(!entry.done)delete entry.digest;
+    else if(entry.writer)for(const form of session.forms.values()){
+      if(form.writer===entry.writer&&form.repeat===entry.repeat&&form.editVersion===entry.editVersion&&
+        form.change?.source===entry.change?.source&&form.change?.origin===entry.change?.origin){
+        delete form.draft;
+        delete form.draftRevision;
+      }
+    }
+  });
   return entry.pending;
 }
 // Private release checks use a fixed SKU and a public landmark. They never
@@ -260,4 +364,4 @@ async function geoCheck(suggest=require('./addressHints').suggest){
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');
   return {status:r.providerStatus,reason:r.providerReason,count:live.length,house:live.some(i=>i.hasHouse)};
 }
-module.exports={page,optionsFor,submit,diagnostics,geoCheck};
+module.exports={page,optionsFor,editDraft,submit,diagnostics,geoCheck};

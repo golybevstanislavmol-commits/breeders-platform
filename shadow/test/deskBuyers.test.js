@@ -148,11 +148,11 @@ test('Поиск, проверка профиля, книга адресов и 
   const source={...copy,currentOrders:()=>[sample],get:id=>id==='100'?sample:null};
   const verified=await require('../deskCheck').check({snapshot:snap,store:source,checkout,desk:{...desk,
     options:async()=>({pickup:[point],warehouses:[{id:'Варшавка',name:'Москва'}],managers:[{name:'Тест',value:'1:0'}]}),
-    terms:{settings:async()=>require('../deskTerms').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash'})},
-    inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'key',label:'Серия',packs:2}]}]}),
+    terms:{settings:async()=>require('../deskTerms').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash',payment:'qr_cash'})},
+    inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'d'.repeat(32),label:'Серия',packs:2}]}]}),
     validate:async({items})=>({orderWarehouse:'Варшавка',items:items.map(i=>i.id===3?{...i,shortage:6}:i)})}});
   for(const flag of ['guest','linked','validPhone','eligible','archive','site','ut','name','number','phone','identity','history',
-    'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','courier','addressRestored','addressRepeat','addressIsolated','unchanged'])
+    'phoneMask','phoneLength','phoneFields','sameClient','composition','form','submitted','idempotent','manual','lot','receipt','edited','methodChanged','courier','addressRestored','addressRepeat','addressIsolated','unchanged'])
     assert.equal(verified[flag],true,flag+' '+JSON.stringify(verified));
   assert.equal(verified.total,11896);
   assert.equal(verified.shortage,6);

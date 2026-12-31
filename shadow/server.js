@@ -60,7 +60,8 @@ async function start(env){
       .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())));
     const mirror=sync.start(),inventory=desk?.start(),archive=history?.start(),exchange=orders?.start();
-    const stopCheck=history&&snapshot&&require('./historyProbe').onReady(history,status);
+    const stopCheck=history&&snapshot&&require('./historyProbe').onReady(history,status,
+      env.V2_ORDER_MODE==='prepared'?server.checkChanges:null);
     stop=()=>{stopCheck?.();return Promise.all([mirror(),inventory?.(),archive?.(),exchange?.()])};
   });
   async function shutdown(){

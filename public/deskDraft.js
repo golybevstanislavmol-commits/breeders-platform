@@ -5,6 +5,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   const panel = el('draft');
   const status = panel.querySelector('b');
   const remove = panel.querySelector('button');
+  const sessionOnly = form.hasAttribute('data-trial-edit');
   const labels = {
     orderWarehouse:'Склад заказа', name:'Покупатель', phone:'Телефон', contact:'Способ связи', method:'Получение', point:'Пункт',
     ...(!el('kennels').disabled && {kennel_names:'Название питомника'}),
@@ -12,6 +13,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
     intercom:'Домофон', addr_note:'Для курьера', date:'Дата', slot:'Время', who:'Другой получатель',
     r_name:'Имя получателя', r_phone:'Телефон получателя', payment:'Оплата', comment:'Комментарий',
     onec_comment:'Комментарий к заказу в 1С', onec_delivery:'Дополнительная информация по доставке в 1С',
+    ...(sessionOnly && {order_manager:'Менеджер 1С'}),
   };
   const time = stamp => new Date(stamp).toLocaleString('ru-RU', {
     day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow',
@@ -20,9 +22,11 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
 
   function message(text,warning=false) {
     const summary = el('draft-summary');
-    summary.hidden = false;
-    summary.textContent = text;
-    summary.classList.toggle('df-warning',warning);
+    if (summary) {
+      summary.hidden = false;
+      summary.textContent = text;
+      summary.classList.toggle('df-warning',warning);
+    }
     status.textContent = text;
     panel.classList.toggle('is-warning',warning);
   }
@@ -42,10 +46,15 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
     const lines = [...cart.values()].map(({p,qty,name,price,previousPrice,customPrice,seriesChoice}) => p
       ? {id:p.id,sku:p.sku || '',price:+p.price,qty,previousPrice,customPrice,seriesChoice:lineSeries(seriesChoice)}
       : {name:(name || '').slice(0,500),qty,price:+price || 0});
+    if (sessionOnly) {
+      const manager=fields.order_manager;
+      delete fields.order_manager;
+      return JSON.stringify({fields,lines,manager,address:el('full-address')?.value});
+    }
     return JSON.stringify({fields,lines});
   }
 
-  function restore({fields,lines,savedAt}) {
+  function restore({fields,lines,savedAt,address}) {
     let unavailable = false, paymentUnavailable = false;
     for (const key of Object.keys(labels)) {
       const input = field(key);
@@ -71,6 +80,14 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
       }
     }
     show('other',!!field('who')?.checked);
+    if (sessionOnly) {
+      field('r_phone')?.dispatchEvent(new Event('input'));
+      const full=el('full-address');
+      if (address && full) {
+        full.value=address;
+        full.setCustomValidity('Нажмите «Разобрать» или очистите строку.');
+      }
+    }
     addressFields?.load();
     if (el('recalculate')) el('recalculate').checked = fields.recalculate === '1';
     if (calculator) calculator.restoreDate(fields.date || '');
@@ -110,6 +127,8 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   }
 
   function params(op,key) {
+    if (sessionOnly) return new URLSearchParams({token:field('token').value,op,key,
+      version:panel.dataset.version,revision:panel.dataset.revision});
     return new URLSearchParams({token:field('token').value,op,lease:key,version:field('version').value,revision:field('revision').value});
   }
   function attach(body,data) {
@@ -134,6 +153,7 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
     lastSent = Date.now();
     const body = params('draft',lease);
     attach(body,data);
+    if(sessionOnly&&urgent)body.set('final','1');
     remove.hidden = false;
     message('Сохраняем черновик…');
     const controller = new AbortController();
@@ -166,6 +186,9 @@ window.deskDraft = function ({form, el, field, cart, lineSeries, calculator, add
   window.addEventListener('beforeunload',flushLast);
   return {
     changed,flushLast,remove,
+    async discard() {
+      await request(path,{method:'POST',body:params('discard',lease)});
+    },
     // Состав уже есть в теле отправки. Запоминаем остальные поля формы,
     // даже если менеджер нажал сохранить до очередного автосохранения.
     attachForSave(body) {

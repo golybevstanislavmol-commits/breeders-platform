@@ -46,7 +46,7 @@ function allowed(role,path,post,query){
   if(!post&&(/^\/orders\/[1-9]\d{0,14}$/.test(path)||shortcuts.test(path)))return true;
   if(!path.startsWith(desk+'/'))return !post&&path===desk;
   const route=path.slice(desk.length).split('?')[0];
-  return post?['/clients','/addresses','/addresses/suggest','/history','/quote','/new'].includes(route):
+  return post?['/clients','/addresses','/addresses/suggest','/history','/quote','/new','/payment-method','/edit-draft'].includes(route):
     ['/','/new','/products','/product-series'].includes(route)||
     /^\/(?:create\/[1-9]\d{0,9}|[0-9a-f-]{36})$/.test(route);
 }

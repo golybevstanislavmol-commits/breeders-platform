@@ -58,7 +58,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
       store.clear();
       source='syncing';
       const audit={};
-      const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA,audit});
+      const report=await postgres.scan(url,store.page,{ca:env.SHADOW_PG_CA,audit,independent:!!imported});
       if(report.source!==dbId)throw Error('SOURCE_CHANGED');
       store.publish(imported?{...report,source:imported.origin}:report,new Date(clock()).toISOString());
       matched=store.status().count===report.count;

@@ -214,6 +214,16 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
   return !d.warehouseRef||d.method==='delivery'&&(!d.date||d.requestedDate===true||fee!==0);
 }
 
+function applyBuyer(details,customer){
+  Object.assign(details,{kind:customer.kind,buyerName:customer.name,buyer_phone:customer.phone});
+  if(!details.recipientOther)Object.assign(details,{recipientName:customer.name,recipientPhone:customer.phone});
+}
+// Only the independent reconciliation worker can release a bank job
+// after validating the posted document, shipment and unpaid balance.
+async function holdBank(db,id,km){
+  await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
+    VALUES($1,'bank',$2,'held','awaiting_reconciliation')`,[id,'bank/'+km]);
+}
 async function submit(db,ctx,env=process.env){
   const {session,key,channel,packages}=ctx;
   check(ref(key),'Форма заказа устарела. Откройте её заново.');
@@ -228,15 +238,17 @@ async function submit(db,ctx,env=process.env){
       channel,actor.id,session.role,acting,customer,data
     ])).digest('hex');
     await lock(db);
-    const existing=await single(db,`SELECT id,number,total_cents,request_hash FROM v2.orders WHERE checkout_key=$1`,[key]);
+    // Retry of the original checkout must still match its own request and
+    // must never overwrite a later staff revision.
+    const existing=await single(db,`SELECT o.id,o.number,o.total_cents,coalesce(c.before_hash,o.request_hash) AS request_hash
+      FROM v2.orders o LEFT JOIN v2.order_changes c ON c.order_id=o.id AND c.version=2 WHERE o.checkout_key=$1`,[key]);
     if(existing){
       check(existing.request_hash===fingerprint,'Эта форма уже использована для другого заказа. Откройте новую форму.');
       return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
     }
     await catalog(db,items,packages);
     const review=await receiving(db,data,actor,env,channel);
-    Object.assign(details,{kind:customer.kind,buyerName:customer.name,buyer_phone:customer.phone});
-    if(!details.recipientOther)Object.assign(details,{recipientName:customer.name,recipientPhone:customer.phone});
+    applyBuyer(details,customer);
     const state=await status(db);
     check(state.enabled&&state.lastId<2147483647,locked);
     // The counter is a transactional row, not nextval(). Queue failures and
@@ -250,11 +262,8 @@ async function submit(db,ctx,env=process.env){
         JSON.stringify(items),JSON.stringify(details),goods,fee,total]);
     await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
       VALUES($1,'onec',$2,$3,$4)`,[id,'onec/'+km,review?'held':'queued',review?'delivery_review':null]);
-    // Only the independent reconciliation worker can release a bank job
-    // after validating the posted document, shipment and unpaid balance.
-    if(details.payment==='online')await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
-      VALUES($1,'bank',$2,'held','awaiting_reconciliation')`,[id,'bank/'+km]);
+    if(details.payment==='online')await holdBank(db,id,km);
     return {id,number:km,total_cents:total,duplicate:false};
   });
 }
-module.exports={install,status,activate,heartbeat,submit};
+module.exports={install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,applyBuyer,holdBank};

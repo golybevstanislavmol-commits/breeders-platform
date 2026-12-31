@@ -155,7 +155,7 @@ function paymentPanel(offer,staff,nonce){
     ${staff&&html`<small role="status" data-tbank-feedback></small>
       ${nonce&&html`<script nonce="${nonce}" src="/paymentClient.js?v=1" defer></script>`}`}`;
 }
-function render(row,who,token,offer,nonce){
+function render(row,who,token,offer,nonce,changes){
   const o=summary(row),d=row.details;
   const title='Заказ '+(who.staff?'№ '+require('./staffOrder').number({
     origin:'v2',number:o.number,row:{ut:{number:row.doc_number}}}):o.number);
@@ -170,6 +170,7 @@ function render(row,who,token,offer,nonce){
   const body=html`<a class="back" href="${who.staff?'/':'/purchases'}">← Мои заказы</a>
     <div class="heading"><div><h1 title="${o.number}">${title}</h1><p>Создан · ${time(o.created_at)}</p></div>
       <span class="tag ${o.status==='cancelled'?'warn':'syncing'}">${o.label}</span></div>
+    ${changes&&require('./orderChangeView').actions(changes,token)}
     <div class="columns"><div>
       <section class="panel"><div class="heading"><h2>Товары</h2><strong>${o.count} шт.</strong></div>
         ${products(row.items,who.staff)}
@@ -198,11 +199,13 @@ function render(row,who,token,offer,nonce){
   return frame(title,body,token,false,who.role,0,who.staff?'orders':'purchases');
 }
 
-async function receipt(db,scope,key,env=process.env,token,bank,nonce){
+async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=false){
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env);
     if(!who)return null;
+    const state=editable&&who.staff&&await require('./v2Changes').inspect(db,who,key);
+    const changes=state&&{...state,source:'ledger',id:key};
     const bind=[...params(who),key];
     // The ledger may predate installation of the independent 1C worker.
     const documents=who.staff&&(await db.query("SELECT to_regclass('v2.onec_documents') IS NOT NULL AS ok")).rows[0].ok;
@@ -214,7 +217,7 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce){
     const offer=await payment(db,row,bank);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,token,offer,nonce)};
+    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes)};
   });
 }
-module.exports={receipt,recent,staffHistory,recentBlock,products,balance,ownerSQL};
+module.exports={receipt,recent,staffHistory,recentBlock,products,balance,ownerSQL,viewer};

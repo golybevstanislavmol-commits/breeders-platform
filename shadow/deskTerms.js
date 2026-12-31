@@ -49,7 +49,12 @@ function allowedDate(settings,date,customer){
 function terms({settings,zones},b,goods,entry,address){
   if(entry.settings?.revision!==settings.revision)return {error:'Условия доставки или оплаты изменились. Откройте форму заново.'};
   if(!Number.isFinite(goods)||goods<=0||goods>=1e12)return {error:'Проверьте сумму товаров.'};
-  if(!settings.payments.includes(b.payment))return {error:'Проверьте способ оплаты.'};
+  // An old method can remain on this specific local order without becoming
+  // selectable for other customers, new orders or the V2 dispatch queue.
+  const previous=!entry.customer&&['site','trial'].includes(entry.change?.source)&&entry.fixed;
+  const paymentCfg=previous?require('../src/deskPayments').editPaymentConfig(settings,previous,true):settings;
+  if(!paymentCfg.payments.includes(b.payment))return {error:entry.change?
+    'Сначала измените способ оплаты в карточке заказа.':'Проверьте способ оплаты.'};
   if(b.method==='courier'){
     if(!settings.courier&&(entry.customer||entry.pickup?.length))return {error:'Доставка курьером недоступна.'};
     if(!addressValid(b))return {error:'Проверьте адрес доставки.'};
@@ -64,8 +69,9 @@ function terms({settings,zones},b,goods,entry,address){
     (slot&&(settings.delivery?.enabled||!settings.slots.includes(slot))))return {error:'Проверьте дату и время доставки.'};
   const fee=q.price;
   if(String(fee??'')!==b.expected_delivery)return {error:'Стоимость доставки изменилась. Проверьте сумму.'};
-  return {fee,slot,date,route:q.route,payment:b.payment,paymentLabel:paymentOption(settings,b.payment)[0],
-    workerPayment:onReceipt(b.payment)?'qr_cash':'online',onecPaymentForm:settings.onecPaymentForms?.[b.payment]};
+  return {fee,slot,date,route:q.route,payment:b.payment,paymentLabel:paymentOption(paymentCfg,b.payment)[0],
+    workerPayment:onReceipt(b.payment)?'qr_cash':'online',
+    onecPaymentForm:previous?previous.onecPaymentForm:settings.onecPaymentForms?.[b.payment]};
 }
 
 function create(source,env){

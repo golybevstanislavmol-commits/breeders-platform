@@ -40,7 +40,7 @@ async function savedAddresses(store,desk){
   return result;
 }
 
-async function check({store,snapshot,desk,checkout}){
+async function check({store,snapshot,desk,checkout,editOnly=false}){
   const row=store.get('100'),other=store.get('22');
   const u=row?.related?.buyer, result={found:!!row,guest:!!u?.desk_guest,linked:!!u&&u.id===row.order.user_id,
     stopped:!!u?.stopped,unavailable:!!u?.unavailable,validPhone:!!normalize(u?.phone),eligible:!!buyerOf(row),
@@ -50,35 +50,37 @@ async function check({store,snapshot,desk,checkout}){
     if(!row||!desk.buyers)return result;
     const card=await lookup.client(store,'u'+row.order.user_id,desk.buyers);
     if(!card)return {...result,missing:'profile'};
-    result.archive=card.subject.startsWith('c');
-    for(const [key,q] of Object.entries({site:'№ 100',number:'100',ut:'00УТ-019766',name:card.name,part:card.name?.split(' ')[0]?.slice(0,6),phone:card.phone})){
-      const {items}=await lookup.clients(store,{q},desk.buyers);
-      result[key]=items.some(c=>c.subject===card.subject);
+    if(!editOnly){
+      result.archive=card.subject.startsWith('c');
+      for(const [key,q] of Object.entries({site:'№ 100',number:'100',ut:'00УТ-019766',name:card.name,part:card.name?.split(' ')[0]?.slice(0,6),phone:card.phone})){
+        const {items}=await lookup.clients(store,{q},desk.buyers);
+        result[key]=items.some(c=>c.subject===card.subject);
+      }
+      // Only boolean results leave this process. Exercise the same masked
+      // input and duplicate lookup as the new-customer form.
+      const phone=require('./deskPhone');
+      const masked=phone.parse('8'+card.phone.slice(2));
+      const duplicate=await lookup.clients(store,{phone:masked.display},desk.buyers);
+      result.phoneMask=masked.number===card.phone&&duplicate.conflict&&
+        duplicate.items.some(c=>c.subject===card.subject);
+      result.phoneLength=!phone.normalize(masked.display.slice(0,-1))&&
+        !phone.normalize(masked.display+'1')&&!phone.normalize(masked.display+'1',true);
+      const controls=['13','14','34'].map(id=>store.get(id)).filter(r=>r?.ut&&!r.failed&&!r.pending&&r.ut.totalCents===0);
+      result.zeroDocuments={total:controls.length,unposted:controls.filter(r=>!r.ut.posted).length,
+        deleted:controls.filter(r=>r.ut.deleted).length,empty:controls.filter(r=>!r.ut.items?.length).length,
+        cancelled:controls.filter(r=>r.ut.items?.length&&r.ut.items.every(i=>i.cancelled)).length,
+        zeroActive:controls.filter(r=>r.ut.items?.some(i=>!i.cancelled)&&r.ut.items.every(i=>i.cancelled||i.amountCents===0)).length};
+      result.deletedDocument=!!store.get('49')?.ut?.deleted;
+      step='identity';
+      const selected=await lookup.resolveBuyer(store,card.subject,desk.buyers,card.name);
+      result.identity=!selected?.pending&&selected?.buyer.id===row.order.user_id;
+      step='address-book';
+      result.addressBook=await savedAddresses(store,desk);
+      step='history';
+      result.history=(await repeats.history(store,desk,card.subject)).some(r=>r.ref==='100');
     }
-    // Only boolean results leave this process. Exercise the same masked
-    // input and duplicate lookup as the new-customer form.
-    const phone=require('./deskPhone');
-    const masked=phone.parse('8'+card.phone.slice(2));
-    const duplicate=await lookup.clients(store,{phone:masked.display},desk.buyers);
-    result.phoneMask=masked.number===card.phone&&duplicate.conflict&&
-      duplicate.items.some(c=>c.subject===card.subject);
-    result.phoneLength=!phone.normalize(masked.display.slice(0,-1))&&
-      !phone.normalize(masked.display+'1')&&!phone.normalize(masked.display+'1',true);
-    const controls=['13','14','34'].map(id=>store.get(id)).filter(r=>r?.ut&&!r.failed&&!r.pending&&r.ut.totalCents===0);
-    result.zeroDocuments={total:controls.length,unposted:controls.filter(r=>!r.ut.posted).length,
-      deleted:controls.filter(r=>r.ut.deleted).length,empty:controls.filter(r=>!r.ut.items?.length).length,
-      cancelled:controls.filter(r=>r.ut.items?.length&&r.ut.items.every(i=>i.cancelled)).length,
-      zeroActive:controls.filter(r=>r.ut.items?.some(i=>!i.cancelled)&&r.ut.items.every(i=>i.cancelled||i.amountCents===0)).length};
-    result.deletedDocument=!!store.get('49')?.ut?.deleted;
-    step='identity';
-    const selected=await lookup.resolveBuyer(store,card.subject,desk.buyers,card.name);
-    result.identity=!selected?.pending&&selected?.buyer.id===row.order.user_id;
-    step='address-book';
-    result.addressBook=await savedAddresses(store,desk);
-    step='history';
-    result.history=(await repeats.history(store,desk,card.subject)).some(r=>r.ref==='100');
     step='repeat';
-    const session={role:'manager',token:randomUUID()};
+    const session={role:'manager',identity:{id:'shadow.manager',role:'manager'},token:randomUUID()};
     const request={store,desk,snapshot,session,id:'100'};
     const preset=await repeats.load(request);
     if(!preset?.repeat)return {...result,missing:'repeat'};
@@ -137,16 +139,28 @@ async function check({store,snapshot,desk,checkout}){
     const temporary=require('./store').openStore(':memory:',randomBytes(32).toString('base64url'));
     try{
       temporary.saveTrial(saved);
-      const data=await repeats.edit({store:temporary,desk,snapshot,session,id:saved.id});
+      const changes=require('./orderChanges'),local={...ctx,store:temporary};
+      const state=await changes.load(local,saved.id);
+      const data=await repeats.editRecord({...local,record:state.record,change:changes.descriptor(state)});
       const form=deskForm.page(opts,session,data.client,data.repeat);
       const edit={...b,key:[...session.forms.keys()].at(-1),repeat_id:saved.id,
         lines:JSON.stringify([{...bag,qty:2,seriesChoice:null,customPrice:'8017'}])};
-      const change=await deskForm.submit({...ctx,b:edit,store:temporary});
+      const change=await deskForm.submit({...local,b:edit,revise:input=>changes.revise(local,input)});
       const after=temporary.trial(saved.id);
       result.edited=form.includes('Сохранить изменения')&&change.url===response.url&&
         after.version===2&&after.previousTotal===saved.total&&after.total===16034&&
         after.repeatedFrom==='100'&&temporary.trials().length===1;
-      if(opts.settings.courier&&desk.terms.quote){
+      step='method';
+      const updated=await changes.load(local,saved.id);
+      if(updated?.canPay){
+        const payment=updated.options[0].key;
+        const request={order:saved.id,proof:changes.proof(updated),payment};
+        const dest=await changes.payment(local,request,code=>code,url=>url);
+        const changed=temporary.trial(saved.id);
+        result.methodChanged=dest===response.url&&changed.version===3&&changed.total===after.total&&
+          changed.details.payment===payment&&changed.history?.length===2&&temporary.trials().length===1;
+      }
+      if(!editOnly&&opts.settings.courier&&desk.terms.quote){
         step='courier';
         const address={city:'Москва',street:'ул. Тверская, д. 13'};
         const {quote}=await desk.terms.quote({...address,goods:String(saved.total)});

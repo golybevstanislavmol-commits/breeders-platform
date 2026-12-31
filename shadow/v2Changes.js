@@ -1,0 +1,176 @@
+'use strict';
+
+const {createHash}=require('node:crypto');
+const {ref}=require('../src/onec/identity');
+const {rub}=require('../src/html');
+const {diff}=require('../src/orderAudit');
+const {paymentOption}=require('../src/paymentMethods');
+const {paymentNotes}=require('../src/onec/paymentNotes');
+const ledger=require('./v2Ledger');
+const orders=require('./v2Orders');
+const stale='Заказ уже изменён. Откройте карточку заново.';
+const blocked='Заказ передан в обработку. Перед изменением нужна сверка склада и оплаты.';
+const check=(ok,message)=>{if(!ok)throw Object.assign(Error(message),{public:true})};
+
+// Project V2 checkout records into the shared audit helper. Do not copy
+// phone numbers, courier instructions, apartments or door codes into logs.
+function auditRecord(r){
+  const d=r.details||{},address=d.addr||d;
+  const items=(r.items||[]).map(l=>({
+    product_id:l.id??l.product_id,sku:l.sku,name:l.name,qty:l.qty,price:l.unit==null?l.price:l.unit/100,
+    seriesChoice:l.seriesChoice?.map(s=>({id:s.key||s.id,packs:s.packs,label:s.label||'Серия'}))
+  }));
+  return {items,total:items.reduce((s,i)=>s+i.qty*Math.round(i.price*100),0)/100,
+    address:JSON.stringify(['city','street','flat','entrance','floor','intercom'].map(k=>address[k]||'')),
+    details:{...d,method:d.method==='delivery'?'courier':d.method,
+      date:d.deskDate||d.date,slot:d.interval,delivery_price:d.feeCents==null?null:d.feeCents/100,
+      delivery:{zoneId:d.zoneId,route:d.route},buyer:{name:d.buyerName??r.buyer,phone:d.buyer_phone??r.phone},
+      for_other:d.recipientOther,name:d.recipientName,phone:d.recipientPhone}};
+}
+function changeLabel(before,after){
+  const changes=diff(auditRecord(before),auditRecord(after));
+  if((before.details?.kennel||'')!==(after.details?.kennel||''))changes.push({label:'Питомник',personal:true});
+  if(before.total!==after.total&&before.total!=null&&after.total!=null&&
+      !changes.some(c=>c.label==='Сумма товаров'&&c.from===rub(before.total)&&c.to===rub(after.total)))
+    changes.push({label:'Итого',from:rub(before.total),to:rub(after.total)});
+  return changes.map(c=>c.personal?c.label+' · изменено':c.label+' · '+(c.from||'—')+' → '+(c.to||'—')).join('\n');
+}
+
+// Only rewrite generated payment instructions. Leave free text from the
+// customer and staff intact, including their line breaks.
+function changePayment(record,option){
+  const prev=record.details,details={...prev,payment:option.key,paymentLabel:option.label,onecPaymentForm:option.form};
+  delete details.sberLink;
+  delete details.sberNumberLink;
+  if(prev.onecNotes){
+    details.onecNotes={...prev.onecNotes,order:paymentNotes(prev.onecNotes.order,prev,details,false)};
+    if(typeof prev.onecNotes.delivery==='string')
+      details.onecNotes.delivery=paymentNotes(prev.onecNotes.delivery,prev,details,true);
+  }
+  return {...record,details};
+}
+
+function asRecord(o,version){
+  const d=o.details;
+  return {id:o.checkout_key,version,buyerSubject:d.buyerSubject||'u'+o.user_id,
+    buyer:d.buyerName,phone:d.buyer_phone,total:Number(o.total_cents)/100,
+    items:o.items.map(l=>({...l,...(l.supply?{shortage:l.supply}:{})})),
+    details:{...d,deskDate:d.date}};
+}
+
+// Workers acquire the same queue and order rows before any external calls.
+// A retained document or bank checkpoint blocks changes even after a queue reset.
+async function reason(db,o,write){
+  const desk=o.channel==='desk'&&['admin','lead','manager'].includes(o.actor_role)&&o.details.buyerSubject;
+  const shop=o.channel==='shop'&&o.actor_role===o.kind&&(o.actor_id===o.user_id||o.acting);
+  if(o.status!=='new'||!desk&&!shop||
+     o.details.version!==2||o.details.kind!==o.kind||
+     ['preview','trial','test','draft','payment_review'].some(k=>Object.hasOwn(o.details,k))||
+     !/^[a-f0-9]{64}$/.test(o.request_hash)||o.number!==ledger.number(o.id)||
+     o.details.feeCents!==(o.fee_cents==null?null:Number(o.fee_cents))||
+     !o.items.every(l=>Number.isSafeInteger(l.unit)&&l.unit>0&&Number.isInteger(l.qty)&&l.qty>0&&l.qty<=999)||
+     o.items.reduce((sum,l)=>sum+l.unit*l.qty,0)!==Number(o.goods_cents))return blocked;
+  const jobs=(await db.query(`SELECT target,job_key,state,reason,attempts FROM v2.queue
+    WHERE order_id=$1 ORDER BY target ${write?'FOR UPDATE':''}`,[o.id])).rows;
+  const ut=jobs.find(j=>j.target==='onec'),bank=jobs.find(j=>j.target==='bank');
+  if(ut?.job_key!=='onec/'+o.number||ut.attempts!==0||
+    !(ut.state==='queued'&&ut.reason===null||ut.state==='held'&&ut.reason==='delivery_review')||
+    (o.details.payment==='online')!==!!bank||bank&&!(bank.job_key==='bank/'+o.number&&
+      bank.state==='held'&&bank.reason==='awaiting_reconciliation'&&bank.attempts===0))return blocked;
+  const {rows:[cutover]}=await db.query(`SELECT c.confirmed_at IS NOT NULL AND o.created_at>=c.confirmed_at
+      AND o.id>c.imported_through AND o.id<=c.last_id AS eligible
+    FROM v2.order_cutover c JOIN v2.orders o ON o.id=$1 WHERE c.singleton`,[o.id]);
+  if(!cutover?.eligible||!(await ledger.status(db)).enabled)return 'Обработка заказов временно недоступна.';
+  const {rows}=await db.query(`SELECT FROM v2.onec_documents WHERE order_id=$1
+    UNION ALL SELECT FROM v2.bank_payments WHERE order_id=$1 LIMIT 1`,[o.id]);
+  return rows.length?blocked:'';
+}
+
+async function read(db,who,key,write){
+  if(!who?.staff||!ref(key))return null;
+  const {ownerSQL}=require('./v2Receipts');
+  const {rows:[o]}=await db.query(`SELECT o.* FROM v2.orders o WHERE ${ownerSQL(who)}
+    AND o.checkout_key=$2 ${write?'FOR UPDATE OF o':'FOR SHARE OF o'}`,[who.id,key]);
+  if(!o)return null;
+  const {rows:events}=await db.query(`SELECT version,after_hash,created_at AS at,actor_name AS actor,label
+    FROM v2.order_changes WHERE order_id=$1 ORDER BY version DESC`,[o.id]);
+  const version=events[0]?.version||1,record=asRecord(o,version);
+  const history=events.map(({at,actor,label})=>({at,actor,label}));
+  const issue=events.length&&events[0].after_hash!==o.request_hash?stale:await reason(db,o,write);
+  const canEdit=!issue&&o.channel==='desk',options=[];
+  if(!issue&&o.fee_cents!=null){
+    if(write)await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
+    const {settings}=await require('./deskTerms').read(db);
+    // The independent 1C worker accepts custom methods only for desk orders.
+    for(const key of settings.payments)if(key!==o.details.payment&&
+        (o.channel==='desk'||['qr_cash','online'].includes(key)))
+      options.push({key,label:paymentOption(settings,key)[0],form:settings.onecPaymentForms?.[key]||''});
+  }
+  const model={record,version,linked:false,canEdit,canPay:options.length>0,paid:0,due:o.fee_cents==null?null:Number(o.total_cents),
+    reason:issue||(o.fee_cents==null?'Сначала уточните стоимость доставки.':''),options,history};
+  return {o,model};
+}
+
+// Called by receipt within an existing transaction and after staff authentication.
+async function inspect(db,who,key){
+  return (await read(db,who,key,false))?.model||null;
+}
+async function load(db,scope,key,env=process.env){
+  return ledger.transaction(db,async()=>{
+    const who=await require('./v2Receipts').viewer(db,scope,env);
+    return inspect(db,who,key);
+  });
+}
+
+async function save(db,ctx,env=process.env){
+  const {session,key,version}=ctx;
+  return ledger.transaction(db,async()=>{
+    const who=await require('./v2Receipts').viewer(db,session,env);
+    check(who?.staff,'Недостаточно прав для изменения заказа.');
+    await ledger.lock(db);
+    const current=await read(db,who,key,true);
+    check(current&&current.model.version===version,stale);
+    const {o,model}=current,d=o.details;
+    const payment=Object.hasOwn(ctx,'payment');
+    check(payment?model.canPay:model.canEdit,model.reason||'Изменение недоступно.');
+    const record=payment?model.record:ctx.record;
+    const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone}:ctx.buyer;
+    check(record?.id===key&&buyer?.id===o.user_id&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&
+      record.details?.payment===d.payment&&record.details.onec_manager_id===d.onec_manager_id,
+      'Изменение покупателя, менеджера или способа оплаты в составе заказа недоступно.');
+    const {actor,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer},env);
+    let data;
+    if(payment){
+      const option=model.options.find(p=>p.key===ctx.payment);
+      check(!ctx.record&&!ctx.buyer&&option,
+        'Проверьте остаток и выберите доступный способ оплаты.');
+      const {details}=changePayment({details:d},option);
+      data={details,items:o.items,goods:Number(o.goods_cents),fee:d.feeCents,total:Number(o.total_cents)};
+      if(d.payment==='online')await db.query("DELETE FROM v2.queue WHERE order_id=$1 AND target='bank'",[o.id]);
+      if(details.payment==='online')await orders.holdBank(db,o.id,o.number);
+    }else{
+      data=orders.project({record,channel:'desk'});
+      await orders.catalog(db,data.items,ctx.packages);
+      const review=await orders.receiving(db,data,actor,env,'desk');
+      check(data.details.managerRef===d.managerRef,'Привязка менеджера изменилась. Проверьте заказ.');
+      orders.applyBuyer(data.details,customer);
+      // Payment is a separate command. A later rename of a method cannot
+      // change the label or 1C form on a composition edit.
+      data.details.paymentLabel=d.paymentLabel;
+      data.details.onecPaymentForm=d.onecPaymentForm;
+      await db.query(`UPDATE v2.queue SET state=$2,reason=$3,due_at=clock_timestamp()
+        WHERE order_id=$1 AND target='onec'`,[o.id,review?'held':'queued',review?'delivery_review':null]);
+    }
+    const {items,details,goods,fee,total}=data;
+    const label=changeLabel(model.record,{items,details,total:total/100});
+    check(label,'В заказе нет изменений.');
+    const hash=createHash('sha256').update(JSON.stringify([o.request_hash,version+1,actor.id,data])).digest('hex');
+    await db.query(`UPDATE v2.orders SET items=$2,details=$3,goods_cents=$4,fee_cents=$5,total_cents=$6,request_hash=$7
+      WHERE id=$1`,[o.id,JSON.stringify(items),details,goods,fee,total,hash]);
+    await db.query(`INSERT INTO v2.order_changes(order_id,version,before_hash,after_hash,before_cents,after_cents,
+      actor_id,actor_name,actor_role,acting,label) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [o.id,version+1,o.request_hash,hash,o.total_cents,total,actor.id,actor.name,who.role,!!session.admin,label]);
+    return {id:o.id,number:o.number};
+  });
+}
+module.exports={load,save,inspect,changeLabel,changePayment};

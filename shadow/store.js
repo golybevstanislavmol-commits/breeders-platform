@@ -54,6 +54,8 @@ function openStore(file,secret){
       gone INTEGER NOT NULL, differs INTEGER NOT NULL, PRIMARY KEY(id,version));
     CREATE TABLE IF NOT EXISTS desk_trials(
       id TEXT PRIMARY KEY, created INTEGER NOT NULL, data BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS desk_changes(
+      id INTEGER PRIMARY KEY, data BLOB NOT NULL);
     CREATE TABLE IF NOT EXISTS shadow_profiles(
       name TEXT PRIMARY KEY, data BLOB NOT NULL);
     CREATE TEMP TABLE incoming(id INTEGER PRIMARY KEY,digest TEXT NOT NULL, data BLOB);
@@ -245,7 +247,7 @@ function openStore(file,secret){
     if(saved)indexTrial(payload);
     return saved;
   }
-  // Only desk_trials can be edited. Compare and swap under the same local
+  // Compare and swap under the same local
   // transaction, preserving the original role and immutable buyer binding.
   function reviseTrial(record,version){
     return transaction(()=>{
@@ -266,6 +268,25 @@ function openStore(file,secret){
     const r=sql('SELECT data FROM desk_trials WHERE id=?').get(id);
     return r?open('desk-trial/'+id,r.data):null;
   }
+  // Staff revisions of imported orders must never enter the mirror tables,
+  // the bank/warehouse queues, or the source-to-1C reconciliation.
+  const changes={
+    get(id){
+      const r=sql('SELECT data FROM desk_changes WHERE id=?').get(id);
+      return r?open('desk-change/'+id,r.data):null;
+    },
+    ids(){return sql('SELECT id FROM desk_changes').all().map(r=>String(r.id))},
+    save(id,version,sourceRevision,value){
+      return transaction(()=>{
+        const source=byId.get(id),previous=changes.get(id);
+        if(!source||source.gone||source.version!==sourceRevision||
+           (previous?.version??1)!==version||previous&&previous.origin!==value.origin)return false;
+        sql('INSERT OR REPLACE INTO desk_changes(id,data) VALUES(?,?)')
+          .run(id,seal('desk-change/'+id,{...value,version:version+1}));
+        return true;
+      });
+    }
+  };
   // Local mirror-only identities and their applicant inbox. Every record
   // authenticates its own key so a row cannot be moved to a different role.
   const profiles={
@@ -279,7 +300,7 @@ function openStore(file,secret){
     }
   };
   const sessions=require('./sessions').vault(db,{seal,open,hash});
-  return {sessions,profiles,saveTrial,reviseTrial,trials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
+  return {sessions,profiles,changes,saveTrial,reviseTrial,trials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),
     close:()=>db.close()};

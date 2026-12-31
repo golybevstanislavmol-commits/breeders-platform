@@ -7,7 +7,7 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js',
+const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js','deskDraft.js',
   'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
@@ -76,16 +76,17 @@ function layout(content,role,token){
 function frame(content,role,token,working=false){
   return layout(working?content:html`<p class="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>${content}`,role,token);
 }
-function receipt(order,role){
+function receipt(order,role,token,edit){
   const status=html`<h1 class="h1">${order.draft?'Черновик заявки сохранён':'Черновик заказа сохранён'}</h1>
     <p>Заказ не передан в обработку.</p>`;
   if(order.draft)return layout(html`<section class="panel">${status}
     <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
     ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
-    <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role);
+    <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role,token);
   const d=order.details;
   const {lines,summary}=require('../src/v2OrdViews');
   return layout(html`<section class="panel">${status}
+    ${edit&&raw(require('./orderChangeView').actions(edit,token).content)}
     ${order.version>1&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
     <p>${order.buyer}</p>
     ${d.orderWarehouse&&html`<p>Склад заказа · ${require('../src/warehouseLabel')(d.orderWarehouse)}
@@ -98,7 +99,7 @@ function receipt(order,role){
     ${summary({...d,shadow:true,date:d.deskDate||d.date,comment:d.onecNotes?.delivery||d.comment,
       orderNote:d.onecNotes?.order||d.orderNote},Math.round(order.total*100),order.points_used,false)}
     <h2>${d.feeCents===null?'Без доставки':'Итого'} · ${rub(order.total)}</h2>
-    ${order.buyerSubject&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a> · <a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role);
+    ${order.buyerSubject&&html`${!edit&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a> · `}<a href="${base}/new?repeat=${order.id}">Повторить заказ</a> · `}<a href="${base}">Создать ещё заказ</a></section>`,role,token);
 }
 function checkout(){
   let worker,stamp,timer,seq=0,probe;

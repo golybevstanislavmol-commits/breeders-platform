@@ -88,7 +88,7 @@ function orderFields(previous,linked,managers=[],actorId,desk) {
       <a href="/profile" target="_blank" rel="noopener">Настройки заказов ↗</a>
     </small>`}
     ${desk&&html`<small id="df-stock-info" data-at="${desk.inventoryAt}"></small>`}
-    <small>${desk?'Склад определяет остатки и доступные серии. Пункт выдачи выбирается отдельно.':linked?'Склад зафиксирован в проведённом заказе 1С.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
+    <small>${linked?'Склад зафиксирован в проведённом заказе 1С.':desk?'Склад определяет остатки и доступные серии. Пункт выдачи выбирается отдельно.':'Резерв оформляется на выбранном складе. Пункт выдачи и маршрут выбираются отдельно.'}</small>
   </section>`;
 }
 
@@ -136,7 +136,8 @@ ${value}</textarea></label>
     <button class="df-link" type="button" data-refresh-note="${key}" aria-label="${'Восстановить шаблон поля «'+label+'»'}" hidden>Восстановить шаблон</button>
   </div>`;
   return html`<fieldset id="df-notes" data-saved="${JSON.stringify(saved)}">
-    ${isDraftOnly(cfg)?html`<small>Комментарии сохранятся в черновике.</small>`:
+    ${cfg.shadow?.changing?html`<small>Служебные комментарии видны только сотрудникам.</small>`:
+      isDraftOnly(cfg)?html`<small>Комментарии сохранятся в черновике.</small>`:
       html`<small>В 1С уйдёт текст из этих полей. Можно изменить или удалить любую строку.${!edit && ' Вместо {номер} подставится номер заказа сайта.'}</small>`}
     ${box('onec_comment','Комментарий к заказу в 1С',edit?.notes?.order??savedTrial?.notes?.order)}
     ${cfg.courier && html`<fieldset id="df-delivery-note">
@@ -212,9 +213,11 @@ function customerAddressBook({addresses=[],addressVersion,addressCity},values) {
 function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=false}) {
   const {deliveryDay,deliveryCost}=edit?require('./checkout'):{};
   const methods = Object.keys(METHODS).filter(m => cfg[m]);
-  const paymentCfg = edit ? editPaymentConfig(cfg, previous, edit.linked || edit.bankHistory) : cfg;
+  const fixed=changing&&repeat?.change;
+  const linked=edit?.linked||fixed?.linked;
+  const paymentCfg = edit||fixed ? editPaymentConfig(cfg, previous, !!fixed||edit.linked||edit.bankHistory) : cfg;
   const { payments } = paymentCfg;
-  const preferred = repeat && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
+  const preferred = repeat && !fixed && ['cash', 'qr'].includes(previous.payment) ? 'qr_cash' : previous.payment;
   const payment = preferred || payments[0];
   const other = (!!edit||changing||customer) && !!previous.for_other;
   const courier = !!edit && previous.method === 'courier';
@@ -231,9 +234,9 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
         ${edit && edit.address && (!previous.method || (courier && !address.street)) && html`<small class="df-warning">Адрес в заказе · ${edit.address}. Проверьте способ получения и заполните адрес по полям.</small>`}
         ${!customer && previous.method && previous.method !== method && html`<small class="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>`}
         <div class="df-switch" role="radiogroup" aria-label="Способ получения">${methods.map(m => html`<label>
-          <input type="radio" name="method" value="${customer && m==='courier'?'delivery':m}" ${edit?.linked && m!==previous.method && 'disabled'} ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
+          <input type="radio" name="method" value="${customer && m==='courier'?'delivery':m}" ${linked && m!==previous.method && 'disabled'} ${m === method && 'checked'}><span>${METHODS[m]}</span></label>`)}
         </div>
-        ${cfg.pickup && pickupOptions(cfg, previous, edit?.linked, customer)}
+        ${cfg.pickup && pickupOptions(cfg, previous, linked&&(!fixed||previous.point), customer)}
         ${cfg.courier && html`<fieldset id="df-courier">
           ${customer && customerAddressBook(cfg,address)}
           ${!customer && html`<div id="df-addresses" role="group" aria-labelledby="df-address-title" hidden>
@@ -270,7 +273,7 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
       </section>
       <section class="df-box"${!customer&&cfg.shadow&&" data-approved-only"}>
         <h2><span>${customer?2:5}</span>${customer?'Оплата':'Оплата и комментарий'}</h2>
-        <label>Способ оплаты<select name="payment" required>
+        <label>Способ оплаты<select name="payment" ${fixed?'disabled':'required'}>
           ${!payments.includes(payment) && html`<option value="" disabled selected>Выберите новый способ оплаты</option>`}
           ${payments.map(p => {
             const [label] = paymentOption(paymentCfg, p);
@@ -278,7 +281,7 @@ function receivingAndPayment({cfg,client,edit,repeat,previous,changing,customer=
             return html`<option value="${p}" ${!customer && html`data-receipt="${onReceipt(p)?1:0}" data-payment-note="${note}"`} ${p === payment && 'selected'}>${label}</option>`;
           })}
         </select></label>
-        ${edit?.linked && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
+        ${(edit?.linked||fixed) && html`<small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>`}
         ${!edit && !cfg.shadow && html`<div id="df-points" hidden>
           <b id="df-points-balance">Баллы покупателя</b>
           <small id="df-points-status" role="status"></small>
@@ -312,6 +315,7 @@ function customerSections(settings,points,values) {
 
 function form({ base, token, key, cfg, client, managers, actorId, repeat = null, edit = null }) {
   const changing=!!(cfg.shadow&&repeat?.editVersion);
+  const autosave=changing&&cfg.shadow.autosave;
   const previous = edit?.details || repeat?.details || {};
   const courier = !!edit && previous.method === 'courier';
   const points = edit?.points || 0;
@@ -345,17 +349,17 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     ${!edit && html`<input type="hidden" name="first_phone">`}
     ${repeat && html`<input type="hidden" name="repeat_id" value="${repeat.id}" data-lines="${JSON.stringify(repeat.lines)}">`}
     <noscript>Для оформления заказа включите JavaScript в браузере.</noscript>
-    ${edit && html`<div class="df-draft" id="df-draft">
+    ${(edit||autosave) && html`<div class="df-draft" id="df-draft"
+      ${autosave&&html`data-version="${repeat.editVersion}" data-revision="${autosave.revision}" data-snapshot="${JSON.stringify(autosave.draft||null)}"`}>
       <div><b role="status">Черновик сохранится автоматически</b>
-        <small>Только для вас. Заказ изменится после нажатия «Сохранить изменения».</small></div>
+        <small>${autosave?'Только в этом сеансе.':'Только для вас.'} Заказ изменится после нажатия «Сохранить изменения».</small></div>
       <button type="button" class="df-link" hidden>Удалить черновик</button>
-      <details hidden><summary>Посмотреть мой черновик</summary></details>
+      ${edit&&html`<details hidden><summary>Посмотреть мой черновик</summary></details>`}
     </div>`}
     <div class="df-main">
       ${changing?html`<div class="df-repeat">
-        <b>Черновик заказа · Версия ${repeat.editVersion}</b>
+        <b>${isDraftOnly(cfg)?'Черновик заказа':'Заказ'} · Версия ${repeat.editVersion}</b>
         <span>Проверьте цены, остатки и способ получения.</span>
-        <a href="${repeat.href}">Вернуться без изменений</a>
       </div>`:repeat && html`<div class="df-repeat">
         <b>Повтор заказа <a href="${repeat.href || base + '/' + repeat.id}" target="_blank" rel="noopener">${repeat.label || '№ ' + repeat.id}</a></b>
         <span>Цены обновлены. Исходный заказ останется без изменений.</span>
@@ -388,7 +392,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
         </fieldset>
       </section>
       ${cfg.shadow&&html`<small id="df-pending" hidden>Сохраним заявку без цен. Оформление доступно после одобрения.</small>`}
-      ${orderFields(previous,edit?.linked,edit?[]:managers,actorId,cfg.shadow)}
+      ${orderFields(previous,edit?.linked||changing&&repeat.change?.linked&&!!previous.orderWarehouse,edit?[]:managers,actorId,cfg.shadow)}
       <section class="df-box">
         <h2><span>3</span>Товары</h2>
         <div id="df-series-notice" tabindex="-1" role="status" hidden data-notice="${JSON.stringify(edit?.seriesNotice || null)}">
@@ -410,6 +414,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <h2>${edit ? 'Заказ № ' + edit.id : 'Сумма заказа'}</h2>
       <div id="df-buyer"></div>
       <small id="df-routing" hidden></small>
+      ${changing&&repeat.total>0&&html`<div class="df-row df-before"><span>До изменений</span><b>${rub(repeat.total)}</b></div>`}
       ${edit && html`<div class="df-row df-before"><span>${courier && previous.delivery_price == null ? 'Было без доставки' : 'Было к оплате'}</span>
         <b>${rub(edit.total - points + (previous.delivery_price || 0))}</b></div>`}
       <div aria-live="polite">
@@ -427,7 +432,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
       <small class="df-warning" id="df-blocked" role="status" hidden></small>
       <div id="df-error" role="alert" tabindex="-1" hidden></div>
       ${!edit && !repeat && html`<button type="button" class="df-link" id="df-phone-conflict" aria-controls="df-buyer-lookup" hidden>Номер уже есть в базе · К покупателю ↑</button>`}
-      <a id="df-verify" href="${edit ? edit.href : cfg.shadow?base:base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit ? 'заказ' : 'список'} в новой вкладке ↗</a>
+      <a id="df-verify" href="${edit ? edit.href : changing?repeat.href:cfg.shadow?base:base + '?view=all&source=manager'}" target="_blank" rel="noopener" hidden>Проверить ${edit||changing ? 'заказ' : 'список'} в новой вкладке ↗</a>
       <button type="button" id="df-add-products" aria-controls="df-picker" aria-haspopup="dialog" hidden>＋ Добавить товары</button>
       <button type="submit" class="df-submit" disabled>${edit||changing ? 'Сохранить изменения' : isDraftOnly(cfg) ? 'Сохранить черновик' : 'Создать заказ'}</button>
       ${edit && html`<a class="df-cancel" href="${edit.href}">Вернуться к заказу</a>`}
@@ -435,7 +440,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   </form>
   ${productFilters()}
   ${lotPicker()}
-  ${edit && html`<script src="/deskDraft.js?v=8" defer></script>`}
+  ${(edit||autosave) && html`<script src="/deskDraft.js?v=9" defer></script>`}
   <script src="/deskAddress.js?v=3" defer></script>
   <script src="/deskNotes.js?v=4" defer></script>
   <script src="/deskPrice.js?v=1" defer></script>
@@ -448,7 +453,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
   ${!cfg.shadow&&html`<script src="/deskOffers.js?v=1" defer></script>`}
   ${cfg.shadow && html`<script src="/deskPhone.js" defer></script>`}
   ${!edit && !repeat && html`<script src="/deskBuyerLookup.js?v=1" defer></script>`}
-  <script src="/deskForm.js?v=43" defer></script>`;
+  <script src="/deskForm.js?v=44" defer></script>`;
 }
 
 module.exports = { form, clientForForm, customerSections };

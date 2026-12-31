@@ -1,0 +1,197 @@
+'use strict';
+// One staff command surface. Imported copies and private trials stay in the
+// encrypted local store. Only a verified V2 order can reach the V2 writer.
+const {createHash}=require('node:crypto');
+const {paymentOption}=require('../src/paymentMethods');
+const {configure}=require('../src/paymentSettings');
+const {amounts}=require('./amount');
+const {base,buyerOf}=require('./v2Checkout');
+const roles=require('./roles');
+const {eligibility}=require('./siteEligibility');
+const refs=/^(?:site-([1-9]\d{0,14})|(v2-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}))$/;
+const identifier=({source,id})=>({site:'site-',ledger:'v2-',trial:''})[source]+id;
+const path=({source,id})=>({site:'/orders/',ledger:'/v2/orders/',trial:base+'/'})[source]+id;
+const conflict='Заказ или условия оплаты изменились. Откройте карточку заново.';
+const signature=data=>createHash('sha256').update(JSON.stringify(data)).digest('hex');
+
+function imported(row){
+  const o=row.order,d=o.details||{},a=amounts(o),buyer=buyerOf(row);
+  if(!a||!buyer)return null;
+  const details={...d,kind:buyer.kind,method:d.method==='courier'?'delivery':d.method,
+    orderWarehouse:require('../src/onec/orderRouting').warehouse(d)||
+      require('../src/cities').stores.find(k=>k===d.warehouse),
+    onec_manager_id:o.onec_manager_id||null,deskDate:d.date,interval:d.interval||d.slot,
+    recipientOther:!!(d.recipientOther||d.for_other),recipientPhone:d.recipientPhone||d.phone,
+    recipientName:d.recipientName||d.name,feeCents:a.provisional?null:a.fee,
+    kennel:d.kennel||row.related.buyer.kennel||'',
+    onecNotes:d.onecNotes||{order:o.comment,delivery:d.addr_note}};
+  return {id:row.id,buyerSubject:'u'+buyer.id,buyer:buyer.name,phone:buyer.phone,
+    items:(o.items||[]).map(l=>({...l,id:l.product_id??l.id,unit:l.unit??Math.round(Number(l.price)*100)})),
+    total:a.total/100,details};
+}
+
+function site(store,row){
+  if(!row||!store.changes)return null;
+  const policy=eligibility(row);
+  const local=store.changes.get(row.id);
+  if(!local&&!policy.canPay&&!policy.canEdit)
+    return {...policy,source:'site',id:row.id,reason:policy.reason};
+  const original=imported(row);
+  if(!original)return null;
+  if(local&&local.origin!==policy.version)
+    return {source:'site',id:row.id,reason:'Исходный заказ изменился. Показана актуальная версия без локальных правок.'};
+  const record=local?.record||original;
+  if(local&&policy.canEdit&&!require('../src/paymentMethods').onReceipt(record.details.payment)&&
+      record.details.payment!=='online')
+    Object.assign(policy,{canEdit:false,reason:'Для изменения состава нужна сверка предоплаты.'});
+  const version=local?.version||1,amount=Math.round(record.total*100);
+  // A newly priced delivery completes the original provisional amount.
+  if(local?.modifiedContent&&!policy.linked&&policy.canEdit&&policy.paid==null&&record.details.feeCents!=null)
+    Object.assign(policy,{canPay:true,paid:0,reason:''});
+  const due=policy.paid==null?null:amount-policy.paid;
+  return {...policy,source:'site',id:row.id,version,origin:policy.version,record,
+    history:local?.history||[],due,canPay:policy.canPay&&due>0&&record.details.feeCents!=null,
+    local:!!local,sourceRevision:row.revision,modifiedContent:!!local?.modifiedContent};
+}
+function trial(store,id,role){
+  const record=store.trial(id);
+  if(!roles.visible(record,role)||record.draft||!record.buyerSubject||!record.details)return null;
+  const due=Math.round(record.total*100);
+  return {source:'trial',id,version:record.version||1,record,canEdit:true,linked:false,
+    canPay:due>0&&record.details.feeCents!==null,paid:0,due,history:record.history||[]};
+}
+function prepared(orders){
+  const state=orders?.health?.();
+  return state?.confirmed===false&&state.enabled===false&&state.prepared!==false&&state.consistent!==false;
+}
+const access=ctx=>!!(ctx.orderAccess&&roles.staff(ctx.session.role)&&prepared(ctx.orders));
+async function load(ctx,key){
+  const match=typeof key==='string'&&refs.exec(key);
+  if(!match||!roles.staff(ctx.session.role))return null;
+  const {store,desk,orderAccess,orders,session}=ctx;
+  const [,number,ledger,uuid]=match;
+  if(ledger){
+    if(!orderAccess||!orders?.loadChange)return null;
+    const item=await orders.loadChange(orderAccess,uuid);
+    return item&&{...item,source:'ledger',id:uuid};
+  }
+  const state=number?access(ctx)&&site(store,store.get(number)):trial(store,uuid,session.role);
+  if(!state)return null;
+  if(!state.canPay)return state;
+  const settings=await desk.terms?.settings()||configure({});
+  const options=settings.payments.filter(k=>k!==state.record.details.payment).map(key=>({
+    key,label:paymentOption(settings,key)?.[0],form:settings.onecPaymentForms?.[key]||''
+  })).filter(p=>p.label);
+  return {...state,options,canPay:!!options.length};
+}
+function descriptor({source,id,version,origin,linked}){
+  return {source,id,version,origin,linked:!!linked};
+}
+function proof(s){
+  return signature([descriptor(s),s.record.details.payment,s.options,s.due,s.paid]);
+}
+function sameBuyer(a,b){
+  return a.buyerSubject===b.buyerSubject&&a.details.kind===b.details.kind;
+}
+function actor(session){
+  const user=session.admin||session.identity;
+  return roles.title(user.role)+' · '+user.id;
+}
+// Re-read the policy and compare-and-swap without yielding after the last
+// account/terms check. A source refresh can never rebase an open editor.
+function persist(ctx,s,record){
+  const {store,session}=ctx;
+  if(!ctx.valid()||!sameBuyer(s.record,record)||s.source==='site'&&!access(ctx))return false;
+  if(s.source==='site'&&eligibility(store.get(s.id)).version!==s.origin)return false;
+  const label=require('./v2Changes').changeLabel(s.record,record);
+  if(!label)return true;
+  const event={at:new Date().toISOString(),actor:actor(session),label};
+  const history=[event,...s.history];
+  if(s.source==='site'){
+    const modifiedContent=s.modifiedContent||record.details.payment===s.record.details.payment;
+    return store.changes.save(s.id,s.version,s.sourceRevision,{origin:s.origin,record,history,modifiedContent});
+  }
+  return store.reviseTrial({...record,history},s.version);
+}
+
+async function revise(ctx,{change,record,buyer}){
+  const s=await load(ctx,identifier(change));
+  if(!s?.canEdit||s.version!==change.version||s.origin!==change.origin||!ctx.valid()||
+     !record||record.draft||String(record.id)!==s.id||!sameBuyer(s.record,record))return {error:conflict};
+  const before=s.record.details,d=record.details;
+  const total=Math.round(record.total*100);
+  if(!Number.isSafeInteger(total)||total<=0||s.paid>0||d.payment!==before.payment||
+    s.source!=='trial'&&before.onec_manager_id&&Number(d.onec_manager_id)!==Number(before.onec_manager_id)||
+    s.linked&&(d.method!==before.method||before.orderWarehouse&&d.orderWarehouse!==before.orderWarehouse))
+    return {error:conflict};
+  if(s.source==='ledger'){
+    await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,record,buyer,snapshot:ctx.snapshot});
+  }else{
+    if(s.source==='site'&&(buyer.id!==Number(s.record.buyerSubject.slice(1))||buyer.phone!==s.record.phone))
+      return {error:conflict};
+    if(s.source==='site'){
+      record.phone=buyer.phone;
+      // The checkout sandbox assigns a synthetic warehouse UUID and default
+      // contact preference. Only the verified desk routing belongs here.
+      delete d.warehouse;
+      Object.assign(d,{buyerName:buyer.name,buyer_phone:buyer.phone,contact:before.contact,
+        wish:before.wish,comment:before.comment,point:d.pickup_location?.point});
+    }
+    if(!persist(ctx,s,record))return {error:conflict};
+  }
+  return {url:path(s)};
+}
+async function payment(ctx,b,send,redirect){
+  if(Object.keys(b).some(k=>!['token','order','proof','payment'].includes(k)))return send(400);
+  const s=await load(ctx,b.order);
+  if(!s)return send(404);
+  const option=s.options?.find(p=>p.key===b.payment);
+  if(!s.canPay||!option||proof(s)!==b.proof||!ctx.valid())return failed(s,ctx,send);
+  if(s.source==='ledger'){
+    try{
+      await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,payment:b.payment});
+    }catch(e){return failed(s,ctx,send,e.public?e.message:conflict)}
+  }else{
+    const record=require('./v2Changes').changePayment(s.record,option);
+    if(!persist(ctx,s,record))return failed(s,ctx,send);
+  }
+  return redirect(path(s));
+}
+function failed(s,ctx,send,message=conflict){
+  const {frame,html}=require('./view').helpers;
+  return send(409,frame('Проверьте заказ',html`<p role="alert">${message}</p>
+    <a href="${path(s)}">Вернуться к заказу</a>`,ctx.session.token,false,ctx.session.role));
+}
+
+// Render a staff-only projection. Keep original payment evidence in the
+// untouched source row and never change shopper history or import identity.
+function display(row,s){
+  if(!s?.local)return row;
+  const {details:d,items,total}=s.record;
+  const details={...d,date:d.deskDate??d.date};
+  const pickup=d.method==='pickup';
+  const address=pickup?[d.pickup_location?.city,d.pickup_location?.address].filter(Boolean).join(', '):
+    [d.city,d.street,d.flat&&'кв. '+d.flat,d.entrance&&'подъезд '+d.entrance,d.floor&&'этаж '+d.floor].filter(Boolean).join(', ');
+  // A payment-only change must not reprice the items, alter points, or
+  // rewrite addresses in the original V1 representation.
+  const order=s.modifiedContent?{...row.order,total,items,address,details,onec_manager_id:d.onec_manager_id}:
+    {...row.order,details:{...row.order.details,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,onecNotes:d.onecNotes}};
+  return {...row,order,localChange:true};
+}
+function project(index,store){
+  if(!index||!store.changes)return index;
+  const local=new Map();
+  for(const id of store.changes.ids()){
+    const e=index.byId.get(id);
+    if(e?.origin!=='site')continue;
+    const state=site(store,e.row);
+    if(!state?.local)continue;
+    const row=display(e.row,state);
+    local.set(id,{...e,row,lines:row.order.items,total:amounts(row.order).total,manager:e.manager||row.order.details.managerName||''});
+  }
+  if(!local.size)return index;
+  const replace=e=>local.get(e.ref)||e;
+  return {...index,byId:new Map([...index.byId,...local]),visible:index.visible.map(replace),
+    forUser:uid=>index.forUser(uid).map(replace)};
+}
+module.exports={identifier,descriptor,proof,load,site,access,prepared,revise,payment,display,project};

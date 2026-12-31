@@ -79,6 +79,27 @@ async function install(db){
     );
     CREATE INDEX IF NOT EXISTS v2_dispatch_due ON v2.queue(target,due_at,order_id) WHERE state='queued'
   `);
+  await installChanges(db);
+}
+
+// Version 1 is the original checkout. Do not alter the shape of existing
+// order rows: it is part of the fingerprint of already issued bank links.
+async function installChanges(db){
+  await db.query(`CREATE TABLE IF NOT EXISTS v2.order_changes (
+    order_id integer NOT NULL REFERENCES v2.orders(id),
+    version integer NOT NULL CHECK(version>1),
+    before_hash text NOT NULL CHECK(length(before_hash)=64),
+    after_hash text NOT NULL CHECK(length(after_hash)=64),
+    before_cents bigint NOT NULL CHECK(before_cents>0),
+    after_cents bigint NOT NULL CHECK(after_cents>0),
+    actor_id integer NOT NULL CHECK(actor_id>0),
+    actor_name text NOT NULL,
+    actor_role text NOT NULL CHECK(actor_role IN ('admin','lead','manager')),
+    acting boolean NOT NULL,
+    label text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(order_id,version)
+  )`);
 }
 
 // Internal worker hook only. A deployment flag or restarting the web process
@@ -123,4 +144,4 @@ async function activate(db,{confirmedStopped,finalNumber}={}){
     return status(db);
   });
 }
-module.exports={install,status,activate,heartbeat,transaction,lock,number};
+module.exports={install,installChanges,status,activate,heartbeat,transaction,lock,number};

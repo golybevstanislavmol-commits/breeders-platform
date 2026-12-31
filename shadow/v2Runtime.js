@@ -35,7 +35,7 @@ async function create(env,{connect=work=>database.connect(env,work),
       (SELECT count(*)::int FROM v2.queue) AS jobs,
       (SELECT count(*)::int FROM v2.bank_payments) AS payments,
       (SELECT count(*)::int FROM v2.onec_documents) AS documents`);
-    last={settings:env.V2_SETTINGS,enabled:configured&&status.enabled&&env.V2_FINAL_KM===status.importedNumber,
+    last={settings:env.V2_SETTINGS,prepared:env.V2_ORDER_MODE==='prepared',enabled:configured&&status.enabled&&env.V2_FINAL_KM===status.importedNumber,
       confirmed:status.activated,configured,consistent:status.consistent,importedNumber:status.importedNumber,
       lastNumber:status.lastNumber,...counts};
   }
@@ -43,6 +43,7 @@ async function create(env,{connect=work=>database.connect(env,work),
     await ledger.transaction(db,async()=>{
       await onecApi.install(db);
       await bankApi.install(db);
+      await ledger.installChanges(db);
     });
     await report(db);
   });
@@ -89,8 +90,14 @@ async function create(env,{connect=work=>database.connect(env,work),
   }
   const recent=scope=>connect(async db=>receipts.recentBlock(await receipts.recent(db,scope,env)));
   const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
-  const receipt=(scope,key,token,nonce)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled?bank:null,nonce));
+  const receipt=(scope,key,token,nonce)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled?bank:null,nonce,last.enabled));
+  const changes=require('./v2Changes');
+  const loadChange=(scope,key)=>last.enabled?connect(db=>changes.load(db,scope,key,env)):null;
+  async function saveChange({snapshot,...ctx}){
+    if(!last.enabled)throw Object.assign(Error('Приём изменений временно остановлен.'),{public:true});
+    return connect(db=>changes.save(db,{...ctx,...(snapshot&&{packages:forCheckout(snapshot)})},env));
+  }
   const payment=ctx=>last.enabled?paymentPage(ctx,connect,bank):ctx.send(404);
-  return {start,health:()=>({...last,inspection}),submit,recent,staffHistory,receipt,payment};
+  return {start,health:()=>({...last,inspection}),submit,recent,staffHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

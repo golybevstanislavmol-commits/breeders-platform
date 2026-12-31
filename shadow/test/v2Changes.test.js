@@ -1,0 +1,195 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {openMemory}=require('../v2Memory');
+const ledger=require('../v2Ledger');
+const changes=require('../v2Changes');
+const {submit}=require('../v2Orders');
+const {create,orderScope}=require('../liveAccess');
+
+test('Журнал отражает суммы и серии без телефонов, адреса, заметок и ключей серий',()=>{
+  const old={items:[{id:3,unit:1500,qty:1,sku:'A',seriesChoice:[{key:'e'.repeat(32),packs:1}]}],
+    details:{method:'delivery',city:'Тула',recipientOther:true,recipientPhone:'Исключить',feeCents:10},total:15.10};
+  const next={items:[{id:3,unit:1500,qty:2,sku:'A'}],details:{...old.details,flat:'Исключить',
+    recipientPhone:'Исключить2',onecNotes:{order:'Исключить'}},total:30.10};
+  const label=changes.changeLabel(old,next);
+  assert.match(label,/1 шт.*2 шт/);
+  assert.match(label,/Серии/);
+  assert.match(label,/Адрес доставки/);
+  assert.match(label,/Итого/);
+  assert.doesNotMatch(label,/Исключить|eeeeeeeeeeee/);
+  assert.equal(changes.changeLabel(old,old),'');
+});
+
+test('Смена способа обновляет служебные строки для курьера и сохраняет свободный текст',()=>{
+  const instruction='Оплата: QR или наличные при получении';
+  const tail='Для курьера: уточнить\r\n'+instruction;
+  const order={details:{payment:'qr_cash',onecNotes:{order:instruction,delivery:instruction+'\r\nК получению: 250 ₽\r\n'+tail}}};
+  const updated=changes.changePayment(order,{key:'online',label:'Оплата по ссылке',form:'Безналичная'});
+  assert.match(updated.details.onecNotes.delivery,/Деньги при доставке не принимайте/);
+  assert.ok(updated.details.onecNotes.delivery.endsWith(tail));
+  assert.equal(updated.details.onecNotes.order,'Оплата: По ссылке');
+  assert.doesNotMatch(updated.details.onecNotes.delivery,/250 ₽/);
+  assert.equal(order.details.onecNotes.order,instruction);
+});
+
+test('V2 до отправки. Редактор и способ оплаты работают только в рамках исходной карточки',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  const one=async(sql,...args)=>(await db.query(sql,args)).rows[0];
+  await db.query('CREATE SCHEMA v2');
+  await ledger.install(db);
+  await require('../v2Bank').install(db);
+  await require('../v2Onec').install(db);
+  const password=randomUUID(),hash=require('bcryptjs').hashSync(password,4);
+  const phone=id=>'+7900000000'+id;
+  const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
+  const env={SHADOW_PHONE:phone(1),SHADOW_PICKUP_WAREHOUSES:JSON.stringify({Варшавка:randomUUID()}),
+    SHADOW_LIVE_URL:url,SHADOW_SOURCE_URL:url,SHADOW_MODE:'mirror'};
+  for(const [id,role] of [[1,'breeder'],[2,'manager'],[3,'manager'],[4,'breeder']]){
+    await db.query(`INSERT INTO users(id,phone,name,is_admin,role,password_hash,referral_code)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,phone(id),'Тест '+id,id===1,role,hash,'ref'+id]);
+  }
+  const point={point:'Варшавка',city:'Москва',address:'Тестовая 1',hours:'9–18',note:''};
+  await db.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES(2,$1,'А')",[randomUUID()]);
+  await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
+    courier:true,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
+  await db.query(`INSERT INTO orders(id,user_id,items,address,total,status,details)
+    VALUES(100,4,'[]','',750,'new','{"kind":"breeder"}')`);
+  const p={id:31,item:randomUUID(),unit:randomUUID(),variant:null,factor:1,sku:'34100028',cents:0};
+  await db.query(`INSERT INTO products(id,brand,name,sku,pack,active,price,onec_ref,onec_pack,onec_units)
+    VALUES(31,'Корм','Тест',$1,'17 кг',false,0,$2,$3,1)`,[p.sku,p.item,p.unit]);
+  const auth=create(env,{read:fn=>fn(db)});
+  const scope=async id=>{
+    const identity=await auth.login(phone(id),password);
+    return orderScope({role:identity.role,identity},{id,phone:phone(id),role:identity.role,epoch:0});
+  };
+  const session=await scope(2),another=await scope(3),client=await scope(4);
+  await ledger.heartbeat(db,'onec',true);
+  await ledger.heartbeat(db,'bank',true);
+  await ledger.activate(db,{confirmedStopped:true,finalNumber:'KM-000100'});
+  const buyer={id:4,kind:'breeder',name:'Тест 4',phone:phone(4)};
+  const key=randomUUID(),packages=[p];
+  const initial={session,channel:'desk',key,buyer,packages,record:{
+    buyerSubject:'u4',total:16034,details:{version:2,kind:'breeder',method:'pickup',
+      point:point.point,pickup_location:point,payment:'qr_cash',feeCents:0,orderWarehouse:point.point,
+      onec_manager_id:2,managerRevision:1,onecNotes:{order:'Исключить'}},
+    items:[{id:p.id,qty:2,sku:p.sku,pack:'17 кг',packKey:[p.item,null,p.unit,1].join('/'),unit:801700,
+      manual:true,manualPrice:true,base_price:0,shortage:1,seriesChoice:[{key:'e'.repeat(32),packs:1}]}]}};
+  const {id,number}=await submit(db,initial,env);
+  const load=(s=session)=>changes.load(db,s,key,env);
+  const save=params=>changes.save(db,{session,key,...params},env);
+  const denied=params=>assert.rejects(save(params),{public:true});
+  const bank=()=>one("SELECT state,reason,attempts FROM v2.queue WHERE order_id=$1 AND target='bank'",id);
+  const first=await load();
+  assert.equal(first.canEdit,true);
+  assert.equal(first.canPay,true);
+  assert.equal(first.due,1603400);
+  assert.equal(first.record.items[0].shortage,1);
+  assert.equal(first.record.items[0].seriesChoice[0].packs,1);
+  assert.equal(first.record.items[0].base_price,0);
+  await t.test('Нет разрешения у покупателя, постороннего менеджера и фиктивной роли',async()=>{
+    for(const s of [null,another,client,{role:'manager',identity:{id:'shadow.manager',role:'manager'}}]){
+      assert.equal(await load(s),null);
+      await denied({session:s,version:1,payment:'online'});
+    }
+  });
+  await t.test('Одна карточка сотрудника выводит действия единожды, покупатель не видит редактор',async()=>{
+    const card=async who=>(await require('../v2Receipts').receipt(db,who,key,env,'csrf',null,null,true)).rendered;
+    const staff=await card(session);
+    for(const action of ['Изменить заказ','Изменить оплату'])assert.equal(staff.split(action).length,2);
+    assert.ok(staff.includes('?edit=v2-'+key));
+    assert.doesNotMatch(await card(client),/Изменить заказ|Изменить оплату|История изменений|payment-method/);
+  });
+  await t.test('Параллельные правки, история и неизменность номера, исходной формы и менеджера',async()=>{
+    const params={version:1,buyer,packages,record:structuredClone(first.record)};
+    const {items,details}=params.record;
+    items[0].qty=3;items[0].shortage=2;
+    params.record.total=24051;
+    await denied({...params,buyer:{...buyer,id:3}});
+    details.onec_manager_id=3;
+    await denied(params);
+    details.onec_manager_id=2;
+    details.payment='online';
+    await denied(params);
+    details.payment='qr_cash';
+    const [edit,rejected]=await Promise.allSettled([save(params),save({version:1,payment:'online'})]);
+    assert.deepEqual(edit.value,{id,number});
+    assert.equal(rejected.status,'rejected');
+    assert.equal(await bank(),undefined);
+    const updated=await load();
+    assert.equal(updated.version,2);
+    assert.equal(updated.record.total,24051);
+    assert.equal(updated.history[0].actor,'Тест 2');
+    assert.match(updated.history[0].label,/2 шт.*3 шт/);
+    assert.doesNotMatch(updated.history[0].label,/Исключить/);
+    const replay=await submit(db,initial,env);
+    assert.ok(replay.duplicate);
+    assert.equal(replay.id,id);
+    assert.equal(replay.total_cents,2405100);
+    assert.equal((await ledger.status(db)).lastId,id);
+  });
+  await t.test('В очередь банка входит только ожидание. До первого запуска можно сменить способ',async()=>{
+    await denied({version:2,payment:'cash'});
+    await denied({version:2,payment:'online',record:first.record});
+    await save({version:2,payment:'online'});
+    const next=await load();
+    assert.equal(next.record.details.payment,'online');
+    assert.equal(next.due,2405100);
+    assert.equal(next.history.length,2);
+    assert.match(next.history[0].label,/Оплата.*QR.*ссылке/);
+    assert.deepEqual(await bank(),{state:'held',reason:'awaiting_reconciliation',attempts:0});
+    await db.query("UPDATE v2.queue SET attempts=1 WHERE order_id=$1 AND target='bank'",[id]);
+    assert.equal((await load()).canEdit,false);
+    await denied({version:3,payment:'qr_cash'});
+    await db.query("UPDATE v2.queue SET attempts=0 WHERE order_id=$1 AND target='bank'",[id]);
+    await save({version:3,payment:'qr_cash'});
+    assert.equal(await bank(),undefined);
+  });
+  await t.test('Покупательский заказ доступен для смены оплаты только сотруднику с правом на этот заказ',async()=>{
+    const owner={id:'1',epoch:'0'},admin={...owner,role:'admin'};
+    const role='breeder',card={role,id:4,phone:phone(4),epoch:0};
+    const customer={role,subject:'u4',phone:card.phone,stamp:require('../history').stamp(card)};
+    const acting=orderScope({role,admin,customer,identity:{role,id:'acting.breeder',owner}},card);
+    const staff=orderScope({role:'admin',identity:admin});
+    const order=structuredClone(initial);
+    order.session=acting;
+    order.key=randomUUID();
+    order.channel='shop';
+    await db.query('UPDATE products SET active=true,price=8017 WHERE id=31');
+    order.packages[0].cents=801700;
+    const line=order.record.items[0];
+    for(const k of ['seriesChoice','manual','manualPrice','base_price','shortage'])delete line[k];
+    const accepted=await submit(db,order,env);
+    const command={key:order.key,version:1,payment:'online'};
+    await denied(command);
+    await denied({...command,session:acting});
+    const model=await changes.load(db,staff,order.key,env);
+    assert.equal(model.canPay,true);
+    assert.equal(model.canEdit,false);
+    assert.equal((await save({...command,session:staff})).id,accepted.id);
+    const current=await one('SELECT channel,details FROM v2.orders WHERE id=$1',accepted.id);
+    assert.equal(current.channel,'shop');
+    assert.equal(current.details.payment,'online');
+    assert.equal(await changes.load(db,client,order.key,env),null);
+  });
+  await t.test('Сборка, запуск очереди, внешний документ и отзыв доступа блокируют старую форму',async()=>{
+    const command={version:4,payment:'online'};
+    await db.query("UPDATE v2.orders SET status='warehouse' WHERE id=$1",[id]);
+    await denied(command);
+    await db.query("UPDATE v2.orders SET status='new' WHERE id=$1",[id]);
+    await db.query("UPDATE v2.queue SET attempts=1,state='processing' WHERE order_id=$1",[id]);
+    await denied(command);
+    await db.query("UPDATE v2.queue SET attempts=0,state='queued' WHERE order_id=$1",[id]);
+    await db.query(`INSERT INTO v2.onec_documents(order_id,external,request_hash,stage)
+      SELECT id,number,request_hash,'checking' FROM v2.orders WHERE id=$1`,[id]);
+    await denied(command);
+    await db.query("DELETE FROM v2.onec_documents WHERE order_id=$1",[id]);
+    await db.query("UPDATE users SET access_epoch=access_epoch+1 WHERE id=2");
+    assert.equal(await load(),null);
+    await denied(command);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.order_changes WHERE order_id=$1',id)).n,3);
+    assert.equal(await bank(),undefined);
+  });
+});

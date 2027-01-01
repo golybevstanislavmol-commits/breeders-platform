@@ -10,9 +10,9 @@ test('Выбор склада учитывает только доступные
   assert.equal(profile.orderWarehouse,'СПБ');
   const form=picker(profile,'/account').content;
   assert.doesNotMatch(form,/Краснодар|<button|Применить/);
-  assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required>/);
+  assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required="">/);
   assert.equal(form.match(/<option\b/g)?.length,warehouses.length);
-  assert.match(form,/<option value="СПБ" selected>Санкт-Петербург/);
+  assert.match(form,/<option value="СПБ" selected="">Санкт-Петербург/);
   assert.match(form,/<option value="Варшавка"\s*>Москва/);
   profile.personal.orderWarehouse='Варшавка';
   prepare(profile,warehouses,{city:'СПб'});

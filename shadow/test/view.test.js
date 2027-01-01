@@ -43,7 +43,7 @@ test('Real, waiting and training lists remain distinguishable',()=>{
   assert.match(out,/href="\/orders\/71"/);
   assert.match(out,/02\.01\.(?:20)?26, 01:11/);
   assert.match(out,/action="\/search"/);
-  assert.match(out,/name="page" value="3"/);
+  assert.match(out,/value="3" name="page"/);
   assert.match(out,/name="q" value="Тестовый покупатель"/);
   assert.doesNotMatch(out.replace('href="/favicon.ico?v=2"',''),/(?:action|href)="[^"]*(?:Тестовый|9000000000|\?)/);
   assert.doesNotMatch(out,/action="\/logout"/);
@@ -56,8 +56,8 @@ test('Order shows source identity, item, price after points, history and local d
   const out=detail({row,token:'session',history:[{...sample,revision:3}]}).replace(/\u00a0/g,' ');
   for(const text of ['Данные для ознакомления','Подтверждён','Тестовый покупатель','9000000000','Получатель заказа','9000000001',
     'Корм для щенков','1 250,1 ₽','1 200,1 ₽','0 ₽','1 упаковка → 2 упаковки','Версия 3','Черновик изменений','Локальная заметка','425 ₽',
-    'name="token" value="session"','name="revision" value="4"','value="shipped" selected','name="action" value="save"',
-    'name="action" value="clear"','action="/orders/71/draft"','черновик сбросится']) assert.ok(out.includes(text),text);
+    'name="token" value="session"','name="revision" value="4"','value="shipped" selected','value="save" name="action"',
+    'value="clear" formNoValidate="" name="action"','action="/orders/71/draft"','черновик сбросится']) assert.ok(out.includes(text),text);
   assert.doesNotMatch(out,/https?:|<script|<style/);
 });
 test('Stale and removed orders do not advertise a successful match or invite a write',()=>{

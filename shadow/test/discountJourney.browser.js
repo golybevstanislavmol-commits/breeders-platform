@@ -79,6 +79,8 @@ test('Скидка от настройки администратором до �
     await by('.login input[name=password]').fill(password);
     await navigate('.login button');
     await navigate('[name=action][value=new]');
+    assert.ok(await by('[name=flag][value=none]').isChecked());
+    await click('[name=flag][value=yellow]');
     await by('[name=name]').fill(name);
     await by('[name=percent]').fill('17');
     await by('[name=start]').fill('2020-03-03T12:34');

@@ -33,7 +33,7 @@ function project(snapshot,campaigns,role){
   const staff=require('./roles').staff(role),scope=staff?'staff':role;
   const relevant=staff?campaigns:campaigns.filter(c=>c.roles.includes(role)&&c.channels.includes('shop'));
   if(!relevant.length)return snapshot;
-  const stamp=JSON.stringify(relevant.map(c=>[c.id,c.start,c.end,c.name,c.percent,c.roles,c.channels,c.items]));
+  const stamp=JSON.stringify(relevant.map(c=>[c.id,c.start,c.end,c.name,c.percent,c.flag,c.roles,c.channels,c.items]));
   let cache=snapshots.get(snapshot);
   if(!cache)snapshots.set(snapshot,cache=new Map());
   if(cache.get(scope)?.stamp===stamp)return cache.get(scope).value;

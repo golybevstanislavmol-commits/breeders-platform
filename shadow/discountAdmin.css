@@ -7,6 +7,7 @@
 .da-group {margin-top:26px}
 .da-group .da-card h3 {margin:0;font-size:17px}
 .da-card h3 b {color:var(--accent);margin-left:6px;white-space:nowrap}
+.da-card h3 b[data-flag] {display:inline-block;padding:3px 1.15em 3px .7em;font-size:15px}
 .da-card .actions {margin-block:16px}
 .da-card details {border-top:1px solid var(--line);padding-top:14px;overflow-wrap:anywhere}
 .da-card details section {margin-top:16px;line-height:1.6}
@@ -15,11 +16,21 @@
 .da-dates {grid-template-columns:repeat(2,minmax(0,1fr))}
 .da-fields label,.da-dates label {min-width:0}
 .da-dates input[type=datetime-local] {max-width:100%;appearance:none}
-.da-dates fieldset {border:none;padding:0;margin:22px 0 0;min-width:0}
-.da-dates legend {font-size:15px;font-weight:720;padding:0}
+.da-flags,.da-dates fieldset {border:none;padding:0;margin:22px 0 0;min-width:0}
+.da-flags legend,.da-dates legend {font-size:15px;font-weight:720;padding:0}
+.da-flags>div {display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.da-flags label {display:flex;align-items:center;gap:7px;min-height:44px;margin:0;padding:8px 12px;border-radius:12px;border:1px solid var(--line);font-size:14px;cursor:pointer}
+.da-flags label:has(:checked) {border-color:var(--accent);background:#edf8fd;color:var(--deep)}
+.da-flags span {width:23px;height:16px;font-size:10px}
+@media(max-width:560px){
+  .da-flags>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .da-flags label:first-child {grid-column:1/-1}
+  .da-flags label {font-size:13px;padding:7px;gap:5px}
+  .da-flags span {width:18px;flex:none}
+}
 .da-check {min-height:38px;cursor:pointer}
 .da-dates .da-check {margin:0;font-size:14px;font-weight:540}
-.da-check input,.da-admin #df-filters input[type=checkbox] {width:20px;height:20px;min-height:0;padding:0;margin:0;flex:none;accent-color:var(--accent)}
+.da-flags input[type=radio],.da-check input,.da-admin #df-filters input[type=checkbox] {width:20px;height:20px;min-height:0;padding:0;margin:0;flex:none;accent-color:var(--accent)}
 .da-selection {margin-top:20px;padding:16px 0;border-block:1px solid var(--line);min-width:0}
 .da-selection p {font-size:13px}
 .da-selection .df {display:block;margin:0}

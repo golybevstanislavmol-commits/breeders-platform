@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 // Real form handlers, an in-memory test store and a stand-in for the V2 database.
 const test=require('node:test');
 const assert=require('node:assert/strict');
@@ -131,13 +132,13 @@ test('До подтверждения СМС нет ни кабинета, ни 
     if(path==='/'||path==='/login')assert.match(body,/href="\/application">Подать заявку/);
   }
   const form=await visit('/application?kind=owner',200);
-  assert.match(form.body,/value="owner" type="radio" required checked/);
-  assert.match(form.body,/name="phone" data-phone="number"/);
-  assert.match(form.body,/type="password" name="password" autocomplete="new-password"/);
+  assert.match(form.body,/<input(?=[^>]*name="kind")(?=[^>]*value="owner")(?=[^>]*type="radio")(?=[^>]*required)[^>]*checked/i);
+  assert.match(form.body,/<input(?=[^>]*name="phone")[^>]*data-phone="number"/);
+  assert.match(form.body,/<input(?=[^>]*name="password")(?=[^>]*type="password")[^>]*autocomplete="new-password"/i);
   assert.match(form.body,/src="\/deskPhone.js\?v=\d+"/);
-  assert.match(form.body,/type="checkbox" required name="consent"/);
+  assert.match(form.body,/<input(?=[^>]*name="consent")(?=[^>]*type="checkbox")[^>]*required/i);
   assert.match(form.body,/Получить код по СМС/);
-  assert.match(form.body,/<label>Комментарий <small>Необязательно<\/small>\s*<textarea name="question" rows="2" maxlength="500">/);
+  assert.match(form.body,/<label>Комментарий <small>Необязательно<\/small>\s*<textarea name="question" rows="2" maxlength="500">/i);
   assert.doesNotMatch(form.body,/Вопрос в клуб|Чем мы можем помочь/);
   assert.match(form.body,/после активации/);
   assert.doesNotMatch(form.body,/logout|\/orders|Черновик|позвонит/);
@@ -193,7 +194,7 @@ test('Обновление не запрашивает новый код. Пов
   await visit('/application',422,next,{action:'verifySms',challenge:next.challenge,code:'012345',phone:'+79000000001'});
   const back=await visit('/application',303,next,{action:'cancelSms',challenge:next.challenge});
   const form=await visit(back.to,200,back);
-  assert.match(form.body,/name="phone" data-phone="number"/);
+  assert.match(form.body,/<input(?=[^>]*name="phone")[^>]*data-phone="number"/);
   assert.doesNotMatch(form.body,/012345|12345678|name="code"/);
   assert.equal(challenges.size,0);
   assert.equal(inbox.length,0);
@@ -247,7 +248,7 @@ test('Главный назначает менеджера без кода. Ад
   await verify(await begin(await visit('/application',200),{...guest,name:'Елена',kind:'breeder',kennel:'Лесная сказка',phone:'+79000000019'}));
   const admin=await login('administrator','/roles');
   const issue=await visit('/roles',200,admin,{action:'issue',role:'manager',version:'none'});
-  const password=issue.body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+  const password=issuedPassword(issue.body);
   const local=await visit('/applications',200,await login('shadow.manager','/account',password));
   assert.doesNotMatch(local.body,/Иван|Лесная сказка/);
   const approve={action:'approve',id:inbox[0].id,manager:'27'};
@@ -282,7 +283,7 @@ test('Главный назначает менеджера без кода. Ад
   assert.match(acting.body,/Лесная сказка/);
   assert.match(acting.body,/Заказов 31/);
   assert.match(acting.body,/type="hidden" name="manager" value="46"/);
-  assert.match(acting.body,/name="confirmMatch" required/);
+  assert.match(acting.body,/<input(?=[^>]*name="confirmMatch")[^>]*required/i);
   assert.doesNotMatch(acting.body,/Иван Петров|select name="manager"/);
   const existing={...approve,id:inbox[1].id,manager:'46'};
   await visit('/applications',409,acting,existing);
@@ -300,7 +301,7 @@ test('Действующий заявитель сохраняет телефо�
   }
   let s=await login('applicant','/application');
   assert.match(s.body,/name="name"/);
-  assert.match(s.body,/type="tel" readonly/);
+  assert.match(s.body,/<input(?=[^>]*type="tel")[^>]*readonly/i);
   assert.match(s.body,/type="hidden" name="kind" value="owner"/);
   assert.doesNotMatch(s.body,/name="kennel"|Черновик/);
   await visit('/applications',403,s);
@@ -360,7 +361,7 @@ test('Ранее поданную анкету можно подтвердить
   const s=await login('applicant','/application');
   const reviewer=await login('lead','/applications');
   assert.doesNotMatch(reviewer.body,/Анна|value="approve"/);
-  assert.match(s.body,/value="sendSms">Получить код по СМС/);
+  assert.match(s.body,/<button(?=[^>]*name="action")(?=[^>]*value="sendSms")[^>]*>Получить код по СМС/);
   assert.doesNotMatch(s.body,/Изменить анкету|name="correction"|name="phone"|Код сверки/);
   await visit('/application',409,s,{...fields,correction:prior.id});
   await visit('/application',422,s,{action:'sendSms',phone:guest.phone});
@@ -402,11 +403,11 @@ test('Политика и самостоятельные согласия отк
   assert.equal((form.body.match(/href="\/privacy"/g)||[]).length,1);
   assert.match(form.body,/href="\/consent" target="_blank" rel="noopener noreferrer"/);
   assert.ok(form.body.includes('name="consentVersion" value="'+accepted.consentVersion+'"'));
-  assert.doesNotMatch(form.body,/name="consent"[^>]*checked/);
+  assert.doesNotMatch(form.body,/<input(?=[^>]*name="consent")[^>]*checked/i);
   for(const consentVersion of ['old','',docs.versions.kennel]){
     const rejected=await visit('/application',422,form,{...guest,consentVersion});
     assert.match(rejected.body,/Условия обработки данных обновились/);
-    assert.doesNotMatch(rejected.body,/name="consent"[^>]*checked/);
+    assert.doesNotMatch(rejected.body,/<input(?=[^>]*name="consent")[^>]*checked/i);
   }
   assert.equal(submitted.length,0);
 });

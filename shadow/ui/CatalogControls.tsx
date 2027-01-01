@@ -1,17 +1,17 @@
-import { renderToStaticMarkup } from 'react-dom/server';
+import { flagOf, type Flag } from '../discountRules.mts';
 import { Icon, type Icons } from './Icon';
 
 type Purchase = {
   token: string; kind: string; sku: string; saved: boolean;
   cents: number | null; box?: number; qty?: number; changed: boolean;
 };
-type Props = {
+export type ControlProps = {
   paths: Icons; id: number; detail: boolean; purchase?: Purchase;
   amount: string; perKg?: string; conditions?: string;
-  sale?: { before: number; amount: string; percent: number };
+  sale?: { before: number; amount: string; percent: number; flag?: Flag };
 };
 
-function PurchaseControls({ id, paths, purchase }: Pick<Props, 'id' | 'paths'> & { purchase: Purchase }) {
+function PurchaseControls({ id, paths, purchase }: Pick<ControlProps, 'id' | 'paths'> & { purchase: Purchase }) {
   const { token, kind, sku, saved, qty, cents, changed } = purchase;
   const favorite = saved ? 'Удалить из избранного' : 'В избранное';
   const auth = <input type="hidden" name="token" value={token} />;
@@ -47,9 +47,9 @@ function PurchaseControls({ id, paths, purchase }: Pick<Props, 'id' | 'paths'> &
 
 // Initial pages and cart/favorite responses render the same pack-specific
 // controls. The product page already includes the percent in its dated offer.
-export function catalogControls({ paths, id, detail, purchase, amount, sale, perKg, conditions }: Props) {
-  return renderToStaticMarkup(<div className="dc-actions" data-actions={id}>
-    {sale && !detail && <b className="dc-saving">−{sale.percent}%</b>}
+export function CatalogControls({ paths, id, detail, purchase, amount, sale, perKg, conditions }: ControlProps) {
+  return <div className="dc-actions" data-actions={id}>
+    {sale && !detail && flagOf(sale.flag) !== 'none' && <b className="dc-saving" data-flag={sale.flag}>−{sale.percent}%</b>}
     {purchase?.box ? <div className="dc-units" role="group" aria-label="Как добавить в корзину" data-price={purchase.cents ?? ''}>
       <button type="button" data-unit="1" aria-pressed="true">
         <Icon paths={paths} name="shopping-bag" size={18} />Поштучно
@@ -65,5 +65,5 @@ export function catalogControls({ paths, id, detail, purchase, amount, sale, per
       {conditions && <small className="dc-conditions">{conditions}</small>}
     </div>
     {purchase && <PurchaseControls id={id} paths={paths} purchase={purchase} />}
-  </div>);
+  </div>;
 }

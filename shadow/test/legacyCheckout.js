@@ -1,6 +1,7 @@
 'use strict';
 // Reference adapter for parity tests and the standalone legacy-form fixture.
 // Neither this file nor the PGlite worker is included in the release image.
+const {readFileSync}=require('node:fs');
 const {Worker}=require('node:worker_threads');
 const {randomBytes}=require('node:crypto');
 const {html,raw}=require('../../src/html');
@@ -57,6 +58,9 @@ function checkout(){
       ({id:p.id,from:p.discount.before,to:p[buyer.kind]}));
     return request(snapshot,{buyer,sessionID,token,customer,desk:{fields,expectedCents,pickup,overrides}});
   }
-  return {create,place,close};
+  // Only this parity fixture renders the legacy order and shipping controls.
+  const assets=new Map(['v2Address.js','v2DeskPicker.js','v2Ord.js','v2Ship.js','v2Ord.css','deskPrice.js'].map(file=>
+    ['/'+file,{type:file.endsWith('.css')?'text/css':'text/javascript',body:readFileSync(__dirname+'/../../public/'+file,'utf8')}]));
+  return {create,place,close,assets};
 }
 module.exports={checkout};

@@ -1,11 +1,11 @@
 'use strict';
-const {html,icon,tokenField,time,accountScreen}=require('./view').helpers;
+const {html,phoneMask,time,accountScreen,reactScreen}=require('./view').helpers;
 const {repeatRef}=require('./deskRepeat');
 const {summary,feed,amountOf}=require('./cabinets');
 const roles=require('./roles');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
-const {productUrl,thumb}=require('./catalogView');
+const {productUrl,thumbProps}=require('./catalogView');
 
 const labels={clarify:'Нужно уточнение',pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
 const dateLabel=value=>{
@@ -15,38 +15,21 @@ const dateLabel=value=>{
   if(offset!==0&&offset!==1)return time(value);
   return (offset?'Вчера':'Сегодня')+', '+time(value).slice(-5);
 };
-const repeat=html`${icon('rotate-ccw',18)} Повторить`;
-function entry({title,sub,url,amount,status,at,action,photos}){
-  const color=/отмен|отклон/i.test(status)?'cancelled':/отгружен|доставлен/i.test(status)?'done':'waiting';
-  const caption=html`<b>${title}</b><small>${sub}</small>`;
-  return html`<li class="ll-order-line">
-    <div class="ll-order-link">${action?html`<a href="${url}">${caption}</a>`:caption}${photos}</div>
-    <strong>${amount}</strong><span class="ll-stage ${color}">${status}</span>
-    <time title="${time(at)} МСК">${dateLabel(at)}</time>
-    ${action||html`<a class="ll-more" href="${url}">Подробнее ${icon('chevron-right',15)}</a>`}
-  </li>`;
-}
 function staffOrders(profile,recent,nonce){
   const {listKey}=require('./staffView');
-  return html`<div class="ll-order-head"><h2>${roles.manager(profile.role)?'Мои заказы':'Последние заказы'}</h2>
-    <form class="ll-find-order" data-key="${profile.hasArchive?listKey(profile.token):''}" action="/search" method="post" role="search" autocomplete="off">
-      ${tokenField(profile.token)}<button aria-label="Найти заказ">${icon('search')}</button>
-      <input type="search" name="q" data-phone="search" aria-label="Поиск заказов" maxlength="120" placeholder="Телефон, имя или № заказа">
-    </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
-  </div>
-  ${!recent.length&&html`<p>Здесь появятся новые заказы после обновления данных.</p>`}
-  <ul>${recent.map(r=>{
+  const orders=recent.map(r=>{
     const e=r.entry,kind=e.row?.order?.details?.kind;
     // An unlinked document still needs an explicit choice on the card.
     const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.origin==='archive'||e.uid||e.contact);
     const key=linked&&repeatRef(e);
-    const subject=e.origin==='archive'?'&subject='+r.subject:'';
     const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind),r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');
-    return entry({title:r.name||r.kennel||'Покупатель не указан',sub,
-      url:r.path,amount:amountOf(r),at:r.date,status:r.status,
-      action:key&&html`<a class="ll-again" href="${desk.base}/new?repeat=${key}${subject}">${repeat}</a>`});
-  })}</ul>
-  ${profile.role==='admin'&&require('./actingView').shortcut(profile.token)}`;
+    return {title:r.name||r.kennel||'Покупатель не указан',sub,
+      url:r.path,amount:amountOf(r),at:time(r.date),date:dateLabel(r.date),status:r.status,
+      repeat:key?{href:require('./orderCard').repeatUrl(key,e.origin==='archive'?r.subject:null),number:r.number||e.ref}:null};
+  });
+  const feed=reactScreen('homeOrders',{staff:true,personal:roles.manager(profile.role),
+    token:profile.token,listKey:profile.hasArchive?listKey(profile.token):'',orders});
+  return html`${feed}${phoneMask(nonce)}${profile.role==='admin'&&require('./actingView').shortcut(profile.token)}`;
 }
 function ownOrders(profile,snapshot,partial){
   const recent=history.purchases(profile,{drafts:true}).slice(0,3);
@@ -54,18 +37,14 @@ function ownOrders(profile,snapshot,partial){
   function photos(order){
     const products=order.items.slice(0,2).map(item=>history.productFor(order,item,catalog)).filter(Boolean);
     const packs=new Map(products.map(p=>[p.id,p]));
-    return packs.size?html`<span class="ll-photos">${Array.from(packs.values(),p=>html`
-      <a href="${productUrl(profile.role,p.id)}" aria-label="${[p.name,p.pack].filter(Boolean).join(' · ')}">${thumb(p)}</a>`)}</span>`:null;
+    return Array.from(packs.values(),p=>({
+      href:productUrl(profile.role,p.id),title:[p.name,p.pack].filter(Boolean).join(' · '),...thumbProps(p)
+    }));
   }
-  return html`<div class="ll-order-head"><h2>Последние заказы</h2></div>
-    ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}
-    ${!recent.length&&!partial&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
-      <div><h3>Покупок пока нет</h3><p>Здесь можно будет посмотреть состав заказа и повторить покупку.</p></div></div>`}
-    <ul>${recent.map(o=>entry({title:history.title(o),url:history.path(o),photos:photos(o),
-      sub:o.method||o.receiving,
-      at:o.date,status:history.status(o),
-      amount:amountOf(o),
-      action:history.actions(profile,o,snapshot,'home')}))}</ul>`;
+  return reactScreen('homeOrders',{staff:false,readOnly:!!profile.readOnly,partial:!!partial,
+    orders:recent.map(o=>({title:history.title(o),url:history.path(o),photos:photos(o),
+      sub:o.method||o.receiving,at:time(o.date),date:dateLabel(o.date),status:history.status(o),
+      amount:amountOf(o),repeat:history.repeatLink(profile,o,snapshot)}))});
 }
 function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer}){
   const {role,personal:data,defaultsSaved}=profile,staff=roles.staff(role),owner=role==='owner',admin=role==='admin';
@@ -118,10 +97,10 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       rejected:'Откройте заявку, чтобы узнать причину решения.',
       approved:'Заявка одобрена. Войдите в кабинет покупателя по своему телефону.'
     })[saved.status];
-    main=html`<h2>Вступление в клуб</h2><div class="ll-first"><span class="ll-tile">${icon(saved?'clock-3':'file-text',26)}</span>
-      <div><h3>${sessionOnly&&saved?'Черновик анкеты':labels[saved?.status]||'Заявка ещё не подана'}</h3>
-      <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету.'}</p>
-      ${next&&html`<p>${next}</p>`}</div></div>`;
+    main=reactScreen('applicantHome',{
+      saved:!!saved,status:sessionOnly&&saved?'Черновик анкеты':labels[saved?.status]||'Заявка ещё не подана',
+      summary:saved&&[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '),next
+    });
     shortcut=[];
   }
   if(profile.canSetPassword)shortcut.push(['/password','shield-check','Пароль для входа','Задать или изменить пароль']);

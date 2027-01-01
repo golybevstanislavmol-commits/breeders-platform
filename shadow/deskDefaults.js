@@ -2,7 +2,7 @@
 // Store identifiers, never a name or a 1C reference. Admin edits supply a
 // verified staff identity, self-service edits use the current session.
 const roles=require('./roles');
-const {html,frame,tokenField}=require('./view').helpers;
+const {reactScreen,frame}=require('./view').helpers;
 
 function key(session){
   const {role,identity}=session;
@@ -46,33 +46,12 @@ function page(session,options,prefs,error){
   const {role,token}=session;
   const {warehouse,manager,pinned}=prefs;
   const available=options.managers.length&&options.warehouses.length&&!pinned?.unlinked;
-  return frame('Настройки заказов',html`<div class="ll-dash">
-    <a href="/account">← Мой кабинет</a>
-    <h1>Настройки заказов</h1>
-    <p>Склад и менеджер 1С подставятся в новые заказы и повторы. Уже созданные заказы останутся без изменений.</p>
-    ${error&&html`<p role="alert">${error}</p>`}
-    ${!error&&!pinned?.unlinked&&prefs.stale&&html`<p role="alert">Склад или привязка менеджера изменились. Выберите доступное значение.</p>`}
-    <form class="panel" method="post" action="/profile" autocomplete="off">${tokenField(token)}
-      <label>Склад заказа
-        <select name="orderWarehouse" required>
-          <option value="" disabled ${!warehouse&&'selected'}>Выберите склад</option>
-          ${options.warehouses.map(w=>html`<option value="${w.id}" ${warehouse?.id===w.id&&'selected'}>${w.name}</option>`)}
-        </select>
-      </label>
-      ${pinned?html`<p>Менеджер 1С · <b>${pinned.name}</b></p>`:html`<label>Менеджер 1С
-        <select name="order_manager" required>
-          <option value="" disabled ${!manager&&'selected'}>Выберите менеджера</option>
-          ${options.managers.map(m=>html`<option value="${m.value}" ${manager?.value===m.value&&'selected'}>${m.name}</option>`)}
-        </select>
-      </label>`}
-      ${!available&&!pinned?.unlinked&&html`<p role="alert">Не удалось получить доступные склады или менеджеров. Попробуйте позже.</p>`}
-      <div class="actions">
-        <button name="action" value="save" ${!available&&'disabled'}>Сохранить</button>
-        ${!prefs.first&&html`<button name="action" value="reset" class="quiet" formnovalidate>Сбросить выбор</button>`}
-      </div>
-    </form>
-    <p class="ll-hint">Для разового изменения выберите другое значение в форме заказа. Настройки профиля сохранятся.</p>
-  </div>`,token,false,role);
+  const warning=!pinned?.unlinked&&(!available?'Не удалось получить доступные склады или менеджеров. Попробуйте позже.':
+    prefs.stale?'Склад или привязка менеджера изменились. Выберите доступное значение.':undefined);
+  return frame('Настройки заказов',reactScreen('deskDefaults',{
+    token,available:!!available,first:prefs.first,error:error||warning,
+    warehouse:warehouse?.id,manager:manager?.value,pinned:pinned?.name,warehouses:options.warehouses,managers:options.managers
+  }),token,false,role);
 }
 function handle({store,session,options,post,b,send,redirect}){
   const prefs=resolve(store,session,options);

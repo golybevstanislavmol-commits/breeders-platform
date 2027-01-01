@@ -137,7 +137,7 @@ test('Вход открывает единый экран, поиск клиен
   for(const name of ['phone','r_phone']){
     assert.ok(html.match(/<input\b[^>]*>/g).some(tag=>tag.includes('type="tel"')&&tag.includes('name="'+name+'"')),name);
   }
-  assert.doesNotMatch(html,/\/checkoutAddress\.js/);
+  assert.doesNotMatch(html,/\/(?:checkoutAddress|deskPrice|deskBuyerLookup|v2Address|v2DeskPicker|v2Ord|v2Ship)\.(?:js|css)/);
   for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js','deskFilters.js','deskAddress.js','uiRuntime.js','deskForm.js']){
     assert.equal(html.split('/'+asset).length,2,asset+' подключается один раз');
     const response=await visit('/'+asset);

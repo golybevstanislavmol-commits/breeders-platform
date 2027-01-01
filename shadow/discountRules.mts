@@ -5,16 +5,25 @@ export function reduce(cents:number,percent:number):number {
   return Math.max(1,Math.round(cents*(100-percent)/100));
 }
 
+export const flagLabels = {none:'Без ярлыка',red:'Красный',yellow:'Жёлтый'} as const;
+export type Flag = keyof typeof flagLabels;
+export function isFlag(value:unknown):value is Flag {
+  return typeof value==='string'&&Object.hasOwn(flagLabels,value);
+}
+export function flagOf(value:unknown):Flag {
+  return isFlag(value)?value:'none';
+}
+
 type Kind='owner'|'breeder';
 type Channel='shop'|'desk';
 type Pack={id:number,sku:string,pack?:string|null};
 type Campaign={
-  id?:string,
+  id?:string, flag?:Flag,
   items:readonly Pack[], roles:readonly Kind[], channels:readonly Channel[],
   percent:number, start:number, end:number, name:string
 };
 type Campaigns=readonly Campaign[];
-type Rate=Pick<Campaign,'percent'|'start'|'end'|'name'> & {cents:number,campaignId?:string};
+type Rate=Pick<Campaign,'percent'|'start'|'end'|'name'> & {cents:number,campaignId?:string,flag?:Flag};
 type Price=Rate|{cents:number|null,percent:0};
 type PackOffers=Map<number,{item:Pack,campaign:Campaign}[]>;
 const indexes=new WeakMap<Campaigns,PackOffers>();
@@ -52,7 +61,8 @@ export function quote(campaigns:Campaigns|null|undefined,product:Pack & {cents:n
   const discounted=reduce(cents,best.percent);
   if(discounted===plain.cents)return plain;
   const {percent,start,end,name}=best;
-  return {cents:discounted,percent,start,end,name,...(forOrder&&best.id&&{campaignId:best.id})};
+  const flag=flagOf(best.flag);
+  return {cents:discounted,percent,start,end,name,...(flag!=='none'&&{flag}),...(forOrder&&best.id&&{campaignId:best.id})};
 }
 
 type Offer=Rate & {before:number,shop:Kind[],desk:Kind[]};
@@ -67,7 +77,8 @@ export function staffPrice<T extends Pack & Record<Kind,number|null>>(campaigns:
     for(const channel of ['shop','desk'] as const){
       const rate=quote(campaigns,{...p,cents:before},kind,channel);
       if(!('start' in rate))continue;
-      const key=JSON.stringify([before,rate]);
+      // The decoration cannot turn identical prices into separate conditions.
+      const key=JSON.stringify([before,rate.cents,rate.percent,rate.start,rate.end,rate.name]);
       const offer:Offer=offers.get(key)??{...rate,before,shop:[],desk:[]};
       offer[channel].push(kind);
       offers.set(key,offer);

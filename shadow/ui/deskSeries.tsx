@@ -6,7 +6,7 @@ import { waitForInput } from './catalogApi';
 import type { Product } from './ProductInfo';
 import type { Line } from './OrderLines';
 
-type Lot = { key: string; label: string; packs: number };
+import type { Cart, Lot } from './deskTypes';
 type Sale = Line & { p: Product; seriesChoice?: Lot[] | null };
 export type Stock = {
   series?: Pick<Lot, 'label' | 'packs'>[]; store_stock?: Record<string, number>; partial?: boolean;
@@ -17,7 +17,6 @@ type Entry = {
   line: Sale; item?: Stock; manual?: Lot[] | null; options: Lot[];
   choice: Lot[]; limit: number; shortage?: number;
 };
-type Cart = Map<number, Sale>;
 type Notice = { productId: number; message: string };
 type Args = {
   cart: Cart; dialog: HTMLDialogElement; form: HTMLFormElement;
@@ -340,7 +339,7 @@ function createLots({ form, dialog, cart, stores, stockSeries, updateStock, tota
     rows = [];
     let error = '';
     for (const [id, line] of cart) {
-      if (!line.p) continue;
+      if (!line.p || typeof id !== "number") continue;
       const box = document.getElementById('df-lot-' + id);
       if (!box) continue;
       const entry = entries.get(id);

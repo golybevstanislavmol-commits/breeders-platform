@@ -77,6 +77,9 @@ test('Скидки в браузере. Цены с копейками, точн
     };
     assert.equal((await page.goto(path)).status(),200);
     await submit('new');
+    const flag=value=>by('[name=flag][value='+value+']');
+    assert.ok(await flag('none').isChecked());
+    await press(flag('red'));
     assert.ok(await by('#da-name-hint').isVisible());
     await by('[name=name]').fill('Неделя корма');
     await by('[name=percent]').fill('20');
@@ -124,6 +127,8 @@ test('Скидки в браузере. Цены с копейками, точн
     await submit('stop');
     await submit('enable');
     await submit('edit');
+    assert.ok(await flag('red').isChecked());
+    await press(flag('yellow'));
     await price('#da-items');
     await by('[name=percent]').fill('12');
     await price('#da-items','99,43 ₽');
@@ -134,9 +139,14 @@ test('Скидки в браузере. Цены с копейками, точн
     const history=by('.da-card details[open]');
     assert.ok(await history.isVisible());
     const changes=await history.innerText();
-    for(const text of ['Скидка создана','Скидка остановлена','Скидка включена','20% → 12%','01.05.2030, 12:00 МСК',
+    for(const text of ['Скидка создана','Скидка остановлена','Скидка включена','20% → 12%','Красный → Жёлтый','01.05.2030, 12:00 МСК',
       mobile?'Администратор':'Главный менеджер','SKU101 · 10 кг'])assert.ok(changes.includes(text),text);
     await fits(page);
+    await submit('edit');
+    assert.ok(await flag('yellow').isChecked());
+    await press(flag('none'));
+    await submit('save');
+    assert.equal(read(store).campaigns[0].flag,'none');
     assert.deepEqual(errors,[]);
   });
 });

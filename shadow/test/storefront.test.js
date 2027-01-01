@@ -57,13 +57,13 @@ test('Плитки показывают полное название и наб�
   snapshot.products[1].name=title;
   const {body}=go('q=T-101');
   assert.ok(body.includes('<b>KLATZ!</b> '+title+'</a></h2>'));
-  assert.match(body,/<a class="dc-photo" data-dc-link href="[^"]*id=2"/);
-  assert.match(body,/<h2><a href="[^"]*id=2" data-dc-link>/);
+  assert.match(body,/<a class="dc-photo" data-dc-link="" href="[^"]*id=2"/);
+  assert.match(body,/<h2><a href="[^"]*id=2" data-dc-link="">/);
   assert.doesNotMatch(body,/Подробнее →/);
   const pane=body.split('data-item="2"')[1].split('class="dc-packs"')[0];
   const cover=pane.match(/<img [^>]+>/)[0];
   assert.match(cover,/src="\/catalog-photo\/[a-f0-9]{32}\/500\.webp"/);
-  assert.match(cover,/loading="eager" fetchpriority="high"/);
+  assert.match(cover,/loading="eager" fetchPriority="high"/);
   assert.match(cover,/sizes="[^"]*46vw, 240px"/);
   assert.match(cover,/draggable="false"/);
   const dots=pane.match(/<button [^>]*data-image="[^>]+>/g);
@@ -76,7 +76,7 @@ test('Плитки показывают полное название и наб�
     assert.ok(dot.includes('data-original="'+originals[i]+'"'));
     assert.ok(dot.includes('aria-pressed="'+(i===0)+'"'));
     assert.equal(cover.includes('src="'+prefix+'500.webp"'),i===0);
-    assert.equal(cover.includes('srcset="'+srcset+'"'),i===0);
+    assert.equal(cover.includes('srcSet="'+srcset+'"'),i===0);
   }
   assert.ok(cover.includes('data-original="'+originals[0]+'"'));
   assert.doesNotMatch(cover,/invalid\.example/);
@@ -204,7 +204,7 @@ test('Длинный список отдаётся по 36 карточек. С�
   assert.equal((body.match(/data-product=/g)||[]).length,36);
   const covers=body.match(/<img [^>]*src="\/catalog-photo\/[^>]*>/g);
   assert.equal(covers.length,37); // 36 карточек и скрытая фасовка первой.
-  assert.equal(covers.filter(img=>img.includes('loading="eager" fetchpriority="high"')).length,2);
+  assert.equal(covers.filter(img=>img.includes('loading="eager" fetchPriority="high"')).length,2);
   assert.equal(covers.filter(img=>img.includes('loading="lazy"')).length,35);
   for(const [i,card] of body.split(/<article [^>]*data-product="\d+">/).slice(1).entries()){
     const selected=card.match(/<div class="dc-pane" data-item="\d+"\s*>[\s\S]*?(<img [^>]+>)/)[1];
@@ -214,7 +214,7 @@ test('Длинный список отдаётся по 36 карточек. С�
   const second=go('page=2').body;
   assert.equal((second.match(/data-product=/g)||[]).length,2);
   assert.equal(second.match(/loading="lazy"/g).length,2);
-  assert.doesNotMatch(second,/loading="eager"|fetchpriority="high"/);
+  assert.doesNotMatch(second,/loading="eager"|fetchPriority="high"/);
   assert.match(second,/page=1&amp;kind=breeder" rel="prev"/);
   const fallback=catalog({availability,snapshot,profile,role,token:'fake-token'});
   assert.doesNotMatch(fallback,/catalog-grid|catalogClient.js/);
@@ -234,13 +234,13 @@ test('Панель возвращает только разрешённые фи
   assert.match(preview.body,/data-total="2"/);
   assert.match(preview.body,/Показать 2 товара</);
   assert.match(go('q=неттакогоартикула','filters').body,/Показать 0 товаров</);
-  assert.ok(preview.body.includes('data-key="'+key+'" data-highlight open'));
+  assert.ok(preview.body.includes('data-key="'+key+'" data-highlight="" open=""'));
   assert.doesNotMatch(preview.body,/dc-card|dc-grid|data-product=|fake-token|9000|onec_ref/);
   const selected=preview.body.match(/name="fx_[a-f0-9]+" value="([a-f0-9]{16})"[^>]*>\s*<span>Мелкая/)[1];
   const query=key+'='+selected;
   assert.match(go(query,'filters').body,/data-total="1"/);
   const listing=go(query).body;
-  assert.ok(listing.includes('value="'+selected+'" checked'));
+  assert.ok(listing.includes('checked="" value="'+selected+'"'));
   assert.match(listing,/href="\/catalog\?kind=owner&amp;sort=popular" aria-label="Убрать фильтр Размер породы · Мелкая"/);
   assert.equal(go('kind=breeder','filters').status,403);
   assert.equal(go('','filters',{profile:null}).status,403);
@@ -276,13 +276,13 @@ test('В карточке покупателя сроки годности от�
     assert.doesNotMatch(page,/data-item="2" hidden|2030-01-01/);
     assert.match(blocks[0],/<h2>Сроки годности<\/h2>.*до 25\.05\.2028.*до 01\.06\.2028/s);
     assert.doesNotMatch(blocks[0],/2029/);
-    assert.match(blocks[1],/<time datetime="2029-02-04">до 04\.02\.2029<\/time>/);
+    assert.match(blocks[1],/<time dateTime="2029-02-04">до 04\.02\.2029<\/time>/);
     assert.doesNotMatch(blocks[1],/2028/);
     assert.doesNotMatch(blocks.join(''),/<(?:button|select|input|a)\b|шт\.|Краснодар|СПб|Серия/);
     profile.orderWarehouse='СПБ';
     const changed=show('id=1');
     assert.match(changed,/до 01\.01\.2030/);
-    assert.doesNotMatch(changed,/<time datetime="202[89]-/);
+    assert.doesNotMatch(changed,/<time dateTime="202[89]-/);
     assert.equal(changed.match(/dc-expiry/g).length,1);
     assert.deepEqual(calls[1],[[1,2],'СПБ']);
     assert.doesNotMatch(show('id=3'),/dc-expiry|Сроки годности/);
@@ -318,8 +318,8 @@ test('Заводчик и владелец видят остатки тольк�
     for(const path of [query,query+'&id=1']){
       const {body}=go(path);
       const form=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)[1];
-      assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required>/);
-      assert.match(form,/<option value="Краснодар" selected>Краснодар/);
+      assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required="">/);
+      assert.match(form,/<option value="Краснодар" selected="">Краснодар/);
       assert.equal(form.match(/<option\b/g)?.length,warehouses.length);
       assert.doesNotMatch(form,/<button|Применить/);
       const back=new URL(form.match(/name="returnTo" value="([^"]+)"/)[1].replaceAll('&amp;','&'),'https://example.test');

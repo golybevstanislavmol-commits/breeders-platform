@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('./probeFields');
 // One authenticated HTTP walkthrough in the running mirror. Only the role
 // record, password and session are disposable. Never touch the live profiles.
 const http=require('node:http');
@@ -16,7 +17,7 @@ function issue(profiles,owner,access){
   const api=require('./accounts').create({profiles,access,expire(){}});
   const b={token:session.token,role:'manager',action:'issue',version:'none'};
   const html=api.manage({session,b,post:true,send:(code,body)=>code===200?body:''});
-  const password=html.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+  const password=issuedPassword(html);
   ensure(password);
   return password;
 }

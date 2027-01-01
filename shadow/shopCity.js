@@ -63,15 +63,10 @@ function client(nonce){
 
 function picker(profile,returnTo,nonce){
   if(!profile?.warehouses?.length)return '';
-  const {html,tokenField,icon}=require('./view').helpers;
-  return html`<form class="shop-city" method="post" action="/shop-city" aria-label="Город заказа">
-    ${tokenField(profile.token)}<input type="hidden" name="returnTo" value="${returnTo}">
-    <label>${icon('map-pin',18)}<span>Город</span>
-      <select name="orderWarehouse" aria-label="Город заказа" required>${profile.warehouses.map(w=>
-        html`<option value="${w.id}" ${w.id===profile.orderWarehouse?'selected':''}>${w.name}</option>`)}</select>
-    </label>
-    <noscript>Для автоматической смены города включите JavaScript.</noscript>
-  </form>${client(nonce)}`;
+  const {html,reactScreen}=require('./view').helpers;
+  const form=reactScreen('shopScreen',{screen:'city',token:profile.token,returnTo,
+    current:profile.orderWarehouse,warehouses:profile.warehouses});
+  return html`${form}${client(nonce)}`;
 }
 
 module.exports={matchWarehouse,matchesPickup,prepare,change,picker,client};

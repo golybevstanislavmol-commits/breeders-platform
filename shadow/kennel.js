@@ -6,16 +6,17 @@ const {AsyncLocalStorage}=require('node:async_hooks');
 const {readFileSync}=require('node:fs');
 const {createHmac,randomBytes,timingSafeEqual}=require('node:crypto');
 const express=require('express');
-const {html,raw}=require('../src/html');
+const {raw}=require('../src/html');
 const {brandIcons}=require('../src/brandIcons');
-const {header,favicon}=require('./view').helpers;
+const {header,favicon,reactScreen}=require('./view').helpers;
+const ui=require('./uiAssets');
 const site=require('../src/site');
 const photos=require('../src/photos');
 const assets=new Map([
   ['/kennel.css',['text/css','../public/kennel.css']],
   ['/kennel-cabinet.css',['text/css','kennel.css']]
 ].map(([url,[type,path]])=>[url,{type,body:readFileSync(__dirname+'/'+path)}]));
-const client={type:'text/javascript',body:require('./uiAssets').read('kennel')};
+const client={type:'text/javascript',body:ui.read('kennel')};
 assets.set('/kennel.js',client);
 assets.set('/kennel-cabinet.js',client);
 const editor=/^\/app\/site(?:\/|$)/;
@@ -28,23 +29,19 @@ function validToken(token,value){
   const a=Buffer.from(token),b=Buffer.from(value);
   return a.length===b.length&&timingSafeEqual(a,b);
 }
-function script(nonce,src){
-  return html`<script src="${src}" nonce="${nonce}" defer></script>`;
-}
 function publicPage(body,nonce){
   // Use the same local fonts, icon and phone mask as the rest of the club.
   return body.replace(String(brandIcons),favicon.content)
     .replace(/<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com"[\s\S]*?rel="stylesheet">/,'<link rel="stylesheet" href="/shadow-shell.css?v=4">')
     .replace('<style>',`<style nonce="${nonce}">`)
     .replace('<img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28">','<img src="/brand/ligalap.svg?v=2" alt="ЛигаЛап" width="134" height="25">')
-    .replace('<script src="/kennel.js?v=2" defer></script>',String(html`${script(nonce,'/uiRuntime.js')}${script(nonce,'/kennel.js?v=2')}${script(nonce,'/deskPhone.js')}`));
+    .replace('<script src="/kennel.js?v=2" defer></script>',ui.scripts('/kennel.js?v=2',nonce).content+ui.entry('/deskPhone.js',nonce).content);
 }
 function page(req,res,title,body){
   const {token,counts,nonce,userId}=req.kennel;
   const message=req.session.flash;
   delete req.session.flash;
-  const fields=html`<input type="hidden" name="token" value="${token}">
-    ${req.site&&html`<input type="hidden" name="kennelContext" value="${req.site.id}">`}`;
+  const fields=reactScreen('kennelFields',{token,siteId:req.site?.id}).content;
   // These shared templates already escape all input. Bind the legacy
   // interactions through a nonce-authorised script instead of inline events.
   let content=String(body)
@@ -55,28 +52,24 @@ function page(req,res,title,body){
     .replace(/<p class="muted small">[^<]*<a href="\/app\/litters">[^<]*<\/a>\.<\/p>/g,'')
     .replace(/<a [^>]*href="\/app\/invitations\?[^"]+"[^>]*>[^<]*<\/a>/g,'');
   if(userId<0)content=content.replace(/<form method="post" action="\/app\/site\/publish">[\s\S]*?<\/form>/,
-    '<p>Для этого кабинета доступен только предпросмотр.</p>');
-  res.send(String(html`<!doctype html><html lang="ru"><head>
-    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <title>${title} · ЛигаЛап</title>${raw(favicon.content)}
-    <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/style.css">
-    <link rel="stylesheet" href="/kennel-cabinet.css">
-    ${script(nonce,'/deskPhone.js')}${script(nonce,'/kennel-cabinet.js')}
-    </head><body class="ll-page ll-kennel" data-view="account">
-    ${raw(header('breeder','account',counts).content)}
-    <main id="content" class="wrap page">
-      ${message&&html`<p class="kennel-note" role="${message.type==='error'?'alert':'status'}">${message.text}</p>`}
-      ${req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"')&&html`<p class="kennel-note">Название подставлено из профиля. Его можно изменить для сайта.</p>`}
-      ${raw(content)}
-      <p class="muted small">${req.kennel.policy}</p>
-    </main></body></html>`));
+    reactScreen('kennelPreviewOnly',{}).content);
+  const prefilled=!!(req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"'));
+  const notice=reactScreen('kennelNotice',{message,prefilled});
+  const head=favicon.content+reactScreen('kennelStyles',{}).content+
+    ui.entry('/deskPhone.js',nonce).content+ui.entry('/kennel-cabinet.js',nonce).content;
+  res.send(reactScreen('layout',{
+    title,active:'account',pageClass:'ll-page ll-kennel',mainClass:'wrap page',
+    head:{content:head},header:header('breeder','account',counts),
+    content:{content:notice.content+content+req.kennel.policyFooter.content},footer:{content:''}
+  }).content);
 }
 function create({connect,base,domain}){
   if(typeof connect!=='function')throw Error('SITE_DATABASE');
   const app=express(),context=new AsyncLocalStorage();
   const pool={query:(...args)=>context.getStore().query(...args)};
   const origin=new URL(base).origin;
-  const policy=html`<a href="${origin}/privacy" target="_blank" rel="noopener noreferrer"><u>Политика обработки персональных данных</u></a>`;
+  const policy=raw(reactScreen('kennelPolicy',{origin}).content);
+  const policyFooter=reactScreen('kennelPolicy',{origin,footer:true});
   // A slug and even its visible title can be reused. Bind the form to the
   // exact recipient shown to the visitor without exposing any account ID.
   const formKey=randomBytes(32);
@@ -87,10 +80,8 @@ function create({connect,base,domain}){
     return {
       version,
       matches:b=>b.consentVersion===version&&validToken(proof,b.consentRecipient),
-      fields:html`<input type="hidden" name="consentVersion" value="${version}">
-        <input type="hidden" name="consentRecipient" value="${proof}">`,
-      text:html`Даю <a href="${origin}/consent/kennel" target="_blank" rel="noopener noreferrer"><u>согласие на обработку персональных данных</u></a>
-        и передачу данных заявки владельцу питомника «${s.title}», чтобы он мог ответить мне.`,
+      fields:raw(reactScreen('kennelConsentFields',{version,proof}).content),
+      text:raw(reactScreen('kennelConsentText',{origin,title:s.title}).content),
       policy
     };
   }
@@ -205,7 +196,7 @@ function create({connect,base,domain}){
     const counts=breeder&&editor.test(path)&&profile?
       require('./shop').navigation(profile,snapshot,'/app/site',nonce):options.counts;
     const profileName=breeder&&typeof local.personal?.name==='string'?local.personal.name.trim().slice(0,80):'';
-    req.kennel={userId,token,counts,role,send,current,nonce,profileName,policy};
+    req.kennel={userId,token,counts,role,send,current,nonce,profileName,policyFooter};
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'${breeder&&editor.test(path)?"; connect-src 'self'":''}`);
     return new Promise(resolve=>{

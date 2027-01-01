@@ -498,11 +498,14 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 #ll-catalog .dc-grid .dc-saving{
   grid-area:photo;place-self:start;display:inline-flex;align-items:center;
   height:var(--flag-height);margin-top:var(--flag-top);padding:0 1.22em 0 .78em;
-  clip-path:polygon(0 0,100% 0,calc(100% - .58em) 50%,100% 100%,0 100%);
-  border-radius:0;background:#ce243e;color:#fff;font-size:15px;font-weight:780;line-height:1;
+  border-radius:0;font-size:15px;font-weight:780;line-height:1;
   pointer-events:none;white-space:nowrap
 }
-#ll-catalog[data-flag=yellow] .dc-grid .dc-saving{background:#ffcf33;color:#183852}
+.dc-saving[data-flag],.da-admin [data-flag]{
+  clip-path:polygon(0 0,100% 0,calc(100% - .58em) 50%,100% 100%,0 100%)
+}
+.dc-saving[data-flag=red],.da-admin [data-flag=red]{background:#ce243e;color:#fff}
+.dc-saving[data-flag=yellow],.da-admin [data-flag=yellow]{background:#ffcf33;color:#183852}
 .dc-grid.is-list{--flag-top:0px;--flag-height:23px;--flag-gap:4px}
 #ll-catalog .dc-grid.is-list .dc-saving{font-size:13px}
 @media(max-width:700px){

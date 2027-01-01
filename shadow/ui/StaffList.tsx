@@ -33,7 +33,7 @@ type ListProps = {
   } }
 );
 
-function HistoryControls({ report, review, unavailable, partial }: Controls) {
+export function HistoryControls({ report, review, unavailable, partial }: Controls) {
   return <>
     {report && <div className="ll-h-bar"><div className="actions">
       <a href="/history/report">Продажи по менеджерам</a>

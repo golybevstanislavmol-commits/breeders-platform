@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
@@ -76,7 +77,7 @@ async function fixture(t){
   async function issue(role){
     const version=store.profiles.get(role)?.version||'none';
     const {text}=await admin.visit('/roles',{token:admin.token,action:'issue',role,version});
-    const password=text.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+    const password=issuedPassword(text);
     assert.ok(password);
     return {phone:'shadow.'+role,password};
   }

@@ -103,59 +103,22 @@ function currentConsent(consent){
   return consent?.version===versions.club&&Number.isSafeInteger(consent.acceptedAt)&&
     consent.acceptedAt>0&&consent.acceptedAt<=Date.now();
 }
-function policyLink(){
-  const {html}=require('./view').helpers;
-  return html`<a class="ll-privacy-link" href="${policy.path}" target="_blank" rel="noopener noreferrer">${policy.title}</a>`;
+const policyInfo={title:policy.title,path:policy.path};
+const consent={policy:policyInfo,clubPath:club.path,version:versions.club};
+function policyLink(footer=false){
+  return require('./view').helpers.reactScreen('privacyLink',{policy:policyInfo,footer});
 }
 function footer(){
-  const {html}=require('./view').helpers;
-  return html`<footer class="wrap ll-privacy-footer">${policyLink()}</footer>`;
-}
-function checkbox(){
-  const {html}=require('./view').helpers;
-  return html`<div class="ll-consent">
-    <input type="hidden" name="consentVersion" value="${versions.club}">
-    <label class="cab-consent"><input type="checkbox" required name="consent" value="yes">
-      <span>Даю <a href="${club.path}" target="_blank" rel="noopener noreferrer">согласие на обработку персональных данных</a> для проверки телефона, рассмотрения заявки и связи со мной.</span>
-    </label>
-    ${policyLink()}
-  </div>`;
+  return policyLink(true);
 }
 function render(path){
   const current=byPath.get(path);
   if(!current)return null;
-  const {html,frame,icon}=require('./view').helpers;
+  const {frame,reactScreen}=require('./view').helpers;
   const doc=documents[current];
   const nav=[['policy','Политика'],['club','Вступление в клуб'],['kennel','Заявка питомнику'],['rights','Права и отзыв']];
-  const contents=doc.sections.map(([id,title])=>html`<a href="#${id}">${title}</a>`);
-  const contact=html`<section id="operator" class="ll-operator">
-    <h2>Оператор персональных данных</h2>
-    <p><strong>${operator.name}</strong></p>
-    <p>ИНН ${operator.inn} · ОГРН ${operator.ogrn}</p>
-    <p>${operator.address}</p>
-    <p>Для вопросов об обработке данных <a href="mailto:${operator.email}">${operator.email}</a></p>
-  </section>`;
-  return frame(doc.title,html`<div class="ll-legal">
-    <div class="ll-legal-top">
-      <div class="ll-legal-meta">${icon('shield-check',20)} Персональные данные <span>Редакция от ${edition}</span></div>
-      <h1>${doc.title}</h1>
-      <p>${doc.intro}</p>
-      ${current==='policy'&&html`<p>Оператор — <a href="#operator">${operator.name}</a></p>`}
-      ${current==='rights'&&html`<p><a href="#operator">Куда отправить заявление</a></p>`}
-    </div>
-    <nav class="ll-legal-tabs" aria-label="Документы">${nav.map(([key,title])=>key===current
-      ?html`<span aria-current="page">${title}</span>`
-      :html`<a href="${documents[key].path}">${title}</a>`)}</nav>
-    <aside aria-label="Содержание"><strong>На этой странице</strong>
-      ${contents}<a href="#operator">Реквизиты и контакты</a>
-    </aside>
-    <article>
-      ${doc.sections.map(([id,title,...paragraphs])=>html`<section id="${id}"><h2>${title}</h2>
-        ${paragraphs.map(p=>p.startsWith('«Я,')?html`<blockquote>${p}</blockquote>`:html`<p>${p}</p>`)}
-      </section>`)}
-      ${contact}
-      <a class="ll-up" href="#content">В начало страницы ↑</a>
-    </article>
-  </div>`,undefined,false,undefined,{},'legal');
+  return frame(doc.title,reactScreen('legalPage',{
+    current,doc,operator,edition,nav:nav.map(([key,title])=>({key,title,path:documents[key].path}))
+  }),undefined,false,undefined,{},'legal');
 }
-module.exports={versions,currentConsent,render,policyLink,footer,checkbox};
+module.exports={versions,currentConsent,render,policyLink,footer,consent};

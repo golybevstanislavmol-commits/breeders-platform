@@ -129,4 +129,4 @@ function view(session,kind,snapshot,partial){
   return customerHistory({screen:'list',partial,kind,drafts:rows.some(r=>!r.mirrored),
     rows:rows.map(r=>orderProps(display(r),{shopper:true,repeat:repeatLink(session,r,snapshot)}))});
 }
-module.exports={title,status,purchases,find,path,refFromPath,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,items,actions,view,card};
+module.exports={title,status,purchases,find,path,refFromPath,forRepeat,eligible,repeatable,repeatLink,repeatFields,productFor,replacement,items,actions,view,card};

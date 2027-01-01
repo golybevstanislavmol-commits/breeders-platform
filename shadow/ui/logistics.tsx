@@ -7,6 +7,7 @@ import {enter} from './motion';
 import {deliveryLocal} from './LogisticsMap';
 import {createDraft, type Tab} from './logisticsDraft';
 import {byId as $, messageOf, post, ServerError, weekdays, type Saved, type Config} from './logisticsModel';
+import {CoveragePanel} from './LogisticsCoverage';
 import {Summary} from './LogisticsSummary';
 import {AddressCheck} from './LogisticsAddress';
 
@@ -110,6 +111,8 @@ function Logistics({root}:{root:HTMLElement}) {
     {createPortal(String(model.rows.length),$('count'))}
     {createPortal(notice?.error?notice.text:'',$('error'))}
     {createPortal(notice?.error?'':notice?.text,$('save-status'))}
+    {model.coverage && createPortal(<CoveragePanel coverage={model.coverage}
+      warehouses={model.warehouses}/>,document.getElementById('dc-root')!)}
     <AddressCheck model={model}/>
     {tab==='summary' && <Summary model={model}/>}
   </>;

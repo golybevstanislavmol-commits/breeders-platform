@@ -2,7 +2,7 @@
 
 const {domainToASCII}=require('node:url');
 const {EMAIL_RE}=require('../src/input');
-const {html}=require('./view').helpers;
+const {reactScreen}=require('./view').helpers;
 
 const limit=200;
 const error='Проверьте email для уведомлений. Укажите один адрес, например name@example.ru.';
@@ -26,12 +26,13 @@ function parse(value){
   return email.length<=limit?email:null;
 }
 
-function field(value){
+function fieldProps(value){
   const text=typeof value==='string'&&value.length<=limit&&!control.test(value)?value:'';
-  return html`<label>Email для уведомлений <small>Необязательно</small>
-    <input type="email" name="email" autocomplete="email" autocapitalize="none" spellcheck="false"
-      maxlength="${limit}" value="${text}" placeholder="name@example.ru">
-  </label>`;
+  return {text,limit};
 }
 
-module.exports={parse,field,error};
+function field(value){
+  return reactScreen('notificationField',fieldProps(value));
+}
+
+module.exports={parse,field,fieldProps,error};

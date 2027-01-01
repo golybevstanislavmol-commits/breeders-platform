@@ -20,8 +20,8 @@ test('Email необязателен, адрес нормализуется бе
 test('Поле для уведомлений экранирует ввод, адрес необязателен и нет обещания отправки',()=>{
   const text=field('"><script>alert(1)</script>').content;
   assert.match(text,/Email для уведомлений/);
-  assert.match(text,/type="email" name="email"/);
-  assert.match(text,/autocomplete="email"/);
+  assert.match(text,/<input(?=[^>]*name="email")[^>]*type="email"/);
+  assert.match(text,/autocomplete="email"/i);
   assert.match(text,/<small>Необязательно<\/small>/);
   assert.doesNotMatch(text,/стенд|отправка писем|будут доступны|после подтверждения/i);
   assert.doesNotMatch(text,/<script|\brequired\b|checkbox|\bchecked\b/);

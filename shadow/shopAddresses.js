@@ -2,7 +2,6 @@
 const {randomUUID}=require('node:crypto');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {addressKey,uniqueAddresses}=require('./deskBuyers');
-const {html,tokenField}=require('./view').helpers;
 
 const path='/profile#street';
 const fields=[['label','Название адреса',40],...ADDR_FIELDS,['note','Комментарий к адресу',300]];
@@ -109,46 +108,10 @@ function update(personal,b){
   return {to:path};
 }
 
-function section(profile,{form,remove,error}={}){
+function sectionProps(profile,{form,remove,error}={}){
   const {addresses:list,addressVersion}=profile.personal;
-  const hidden=id=>html`${tokenField(profile.token)}
-    <input type="hidden" name="addressVersion" value="${addressVersion}">
-    ${id&&html`<input type="hidden" name="id" value="${id}">`}`;
-  const cancel=html`<button class="quiet" formnovalidate name="action" value="address-cancel">Отмена</button>`;
-  const location=a=>[a.city,a.street,a.flat&&'кв. / офис '+a.flat,a.entrance&&'подъезд '+a.entrance,
-    a.floor&&'этаж '+a.floor].filter(Boolean).join(', ');
-  const editor=a=>html`<form class="panel ll-address-edit" method="post" action="${path}" autocomplete="off">
-    ${hidden(a.id)}
-    <div class="ll-address-fields">
-      ${fields.map(([k,label,max])=>html`<label>${label}
-        <input name="${k}" value="${a[k]||''}" maxlength="${max}" ${required(k)&&'required'}
-          ${k==='label'&&html`placeholder="Например, дом или работа"`}></label>`)}
-    </div>
-    ${list.length>0&&list[0].id!==a.id&&html`<label class="ll-address-default">
-      <input type="checkbox" name="primary" value="1" ${a.primary==='1'&&'checked'}> Сделать основным</label>`}
-    <div class="ll-address-buttons">
-      <button name="action" value="${a.id?'address-save':'address-create'}">Сохранить адрес</button>${cancel}
-    </div></form>`;
-  return html`<section class="ll-addresses" id="street"><h2>Мои адреса</h2>
-    ${error&&html`<p role="alert">${error}</p>`}
-    ${remove?html`<form class="panel" method="post" action="${path}">${hidden(remove.id)}
-      <h3>Удалить адрес?</h3><p>${location(remove)}</p><p>В оформленных заказах адрес сохранится.</p>
-      <div class="ll-address-buttons"><button name="action" value="address-delete">Удалить адрес</button>${cancel}</div>
-      </form>`:form?html`<h3>${form.id?'Изменить адрес':'Новый адрес'}</h3>${editor(form)}`:html`
-      <p>${list[0]?.city?'Основной адрес подставится при оформлении заказа.':list.length?
-        'Для доставки укажите населённый пункт в сохранённом адресе.':'Добавьте первый адрес, чтобы не вводить его при заказе.'}</p>
-      ${list.map((a,i)=>html`<form class="panel ll-address" method="post" action="${path}">
-        ${hidden(a.id)}
-        <div><h3>${a.label||a.city||'Уточните город'}${!i&&a.city&&html`<span>Основной</span>`}</h3>
-          <div>${location(a.label?a:{...a,city:''})}</div></div>
-        <div class="ll-address-buttons">
-          <button class="quiet" name="action" value="address-edit">Изменить</button>
-          ${i>0&&a.city&&html`<button class="quiet" name="action" value="address-primary">Сделать основным</button>`}
-          <button class="quiet" name="action" value="address-confirm">Удалить</button>
-        </div></form>`)}
-      ${list.length<limit&&html`<details class="ll-address-add"><summary>+ Добавить адрес</summary>${editor({})}</details>`}
-    `}
-  </section>`;
+  return {path,token:profile.token,addressVersion,list,form,remove,error,
+    canAdd:list.length<limit,fields:fields.map(([key,label,max])=>({key,label,max,required:required(key)}))};
 }
 
-module.exports={seed,checkout,remember,update,section};
+module.exports={seed,checkout,remember,update,sectionProps};

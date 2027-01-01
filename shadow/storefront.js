@@ -5,7 +5,7 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,tokenField,icon,emptyFilters,catalogControls,catalogSearch,catalogSuggestions}=require('./view').helpers;
+const {html,rub,reactScreen,catalogSearch,catalogSuggestions}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
@@ -23,13 +23,9 @@ function coverage({shop,desk}){
   return [shop.length?who(shop)+' · самостоятельно':'',desk.length?who(desk)+' · через менеджера':''].filter(Boolean).join(' / ');
 }
 function promotion({percent,name,start,end,shop,desk,cents}){
-  return html`<div class="dc-promotion">
-    <b>Скидка ${percent}% · ${name}</b>
-    ${shop&&html`<span>${rub(cents)} · ${coverage({shop,desk})}</span>`}
-    <span>С ${promoDate.format(start)} до ${promoDate.format(end)} МСК</span>
-  </div>`;
+  return {title:'Скидка '+percent+'% · '+name,coverage:shop?rub(cents)+' · '+coverage({shop,desk}):undefined,
+    period:'С '+promoDate.format(start)+' до '+promoDate.format(end)+' МСК'};
 }
-const input=(name,value)=>html`<input type="hidden" name="${name}" value="${value}">`;
 const storeNames=['Москва','Краснодар','СПб'];
 const extras=[
   ['stock','Наличие',[['yes','В наличии'],...stores.map((name,i)=>[name,storeNames[i]]),['no','Под обеспечение'],['unknown','Наличие уточняется']]],
@@ -105,15 +101,9 @@ function weightSlider(stops,f){
   const weights=[...new Set([...stops,f.wmin,f.wmax].filter(n=>n>0))].sort((a,b)=>a-b);
   if(weights.length<2)return '';
   const a=f.wmin||weights[0],b=f.wmax||weights.at(-1);
-  return html`<div class="dc-weight" data-stops="${weights.join(',')}">
-    <output>${C.fmtWeight(a)} — ${C.fmtWeight(b)}</output>
-    <div class="dc-range">
-      <input type="range" min="0" max="${weights.length-1}" value="${weights.indexOf(a)}" aria-label="Вес от" aria-valuetext="${C.fmtWeight(a)}">
-      <input type="range" min="0" max="${weights.length-1}" value="${weights.indexOf(b)}" aria-label="Вес до" aria-valuetext="${C.fmtWeight(b)}">
-    </div>
-    <div class="dc-ends"><span>${C.fmtWeight(weights[0])}</span><span>${C.fmtWeight(weights.at(-1))}</span></div>
-    ${input('wmin',f.wmin||'')}${input('wmax',f.wmax||'')}
-  </div>`;
+  return {stops:weights,min:C.fmtWeight(weights[0]),max:C.fmtWeight(weights.at(-1)),
+    from:{label:C.fmtWeight(a),index:weights.indexOf(a),value:f.wmin||''},
+    to:{label:C.fmtWeight(b),index:weights.indexOf(b),value:f.wmax||''}};
 }
 // A long characteristic can contain thousands of distinct full product
 // descriptions. Send one page of literal XML values and keep checked values
@@ -124,7 +114,6 @@ function filters(result,{params,chips},kind,stocks,buyer,draft){
   const {f,groups,stops,xml}=result;
   const managed=new Set();
   const featured=groups.some(group=>group.highlight);
-  const heading=(name,summary)=>html`<summary><span>${name}</span>${summary&&html`<small>${summary}</small>`}${icon('chevron-right',18)}</summary>`;
   function section(group){
     const {key,label,view,limit,hideEmpty,highlight,kind:type}=group;
     const selected=f[key]||[];
@@ -135,9 +124,8 @@ function filters(result,{params,chips},kind,stocks,buyer,draft){
     const on=v=>selected.includes(v.value);
     const checked=values.filter(on);
     const picked=checked.map(v=>v.label).join(', ');
-    const render=({value,label,count})=>html`<label class="dc-check">
-      <input type="checkbox" name="${key}" value="${value}" ${selected.includes(value)&&'checked'} ${!count&&!selected.includes(value)&&'disabled'}>
-      ${branch&&icon(categoryIcon(label),20)}<span>${label}</span></label>`;
+    const option=({value,label,count})=>({label,value,checked:selected.includes(value),
+      disabled:!count&&!selected.includes(value),icon:branch?categoryIcon(label):undefined});
     const slider=!xml&&key==='pack'&&view==='slider'&&weightSlider(stops,f);
     if(!slider&&!values.length)return '';
     const paged=xml&&!list&&(values.length>250||values.reduce((n,v)=>n+v.label.length,0)>16000);
@@ -151,30 +139,13 @@ function filters(result,{params,chips},kind,stocks,buyer,draft){
     const tail=paged?[]:filtered.slice(head.length);
     const expanded=highlight||!!picked||!!(slider&&(f.wmin||f.wmax))||(group.expanded??(!featured&&!managed.size));
     if(slider){managed.add('wmin');managed.add('wmax')}else managed.add(key);
-    const search=brand?'Поиск по брендам':'Поиск по значениям';
     const finder=brand||!list&&(paged||values.length>10);
     const shown=branch?(!picked||highlight):expanded;
-    return html`<details class="dc-facet" data-key="${key}" ${highlight&&'data-highlight'} ${shown&&'open'}
-      data-kind="${type||key}" ${branch&&html`data-level="${group.level||0}"`} ${branch&&picked&&'data-picked'}
-      ${list&&'data-list'} ${brand&&html`data-brand="${term}"`} ${paged&&html`data-part="${page}"`}>
-      ${branch&&picked?html`<summary>${icon(categoryIcon(picked),20)}<span>${picked}</span><em>Сменить</em>${icon('chevron-right',16)}</summary>`
-        :heading(label,picked)}
-      ${slider||html`${finder&&html`<label class="dc-find-value">${icon('search',18)}
-          <input type="search" maxlength="90" autocomplete="off" placeholder="${search}" aria-label="${brand?search:'Поиск в группе «'+label+'»'}"></label>
-        <small class="dc-brand-empty" role="status" ${(!term||filtered.length||paged&&checked.some(v=>matchText(v.label).includes(term)))&&'hidden'}>${brand?'Бренд не найден':'Значений не найдено'}</small>`}
-        <div class="dc-options">
-        ${brand&&term&&checked.filter(v=>!filtered.includes(v)).map(v=>input(key,v.value))}
-        ${head.map(render)}
-        ${tail.length>0&&html`<details class="dc-more-values" ${tail.some(on)&&'open'}>
-          <summary><span>Показать все</span><span>Свернуть</span>${icon('chevron-right',15)}</summary>
-          ${tail.map(render)}</details>`}
-        </div>
-        ${paged&&pages>1&&html`<div class="dc-value-pages">
-          <button type="button" data-part-step="-1" ${page===0&&'disabled'}>Назад</button>
-          <span>${page+1} / ${pages}</span>
-          <button type="button" data-part-step="1" ${page+1>=pages&&'disabled'}>Дальше</button>
-        </div>`}`}
-    </details>`;
+    return {key,label,highlight,shown,type:type||key,list,level:branch?group.level||0:undefined,
+      picked,pickedIcon:branch&&picked?categoryIcon(picked):undefined,slider,brand,term,finder,
+      empty:!!term&&!filtered.length&&!(paged&&checked.some(v=>matchText(v.label).includes(term))),
+      page:paged?page:undefined,pages,hidden:brand&&term?checked.filter(v=>!filtered.includes(v)).map(v=>v.value):[],
+      head:head.map(option),tail:tail.map(option)};
   }
   const sections=groups.map(section).filter(Boolean);
   const extraCount=extras.some(([key])=>params.has(key))||!!(f.pmin||f.pmax);
@@ -182,37 +153,13 @@ function filters(result,{params,chips},kind,stocks,buyer,draft){
   const hidden=['kind','q','qs','fix','vml','wmin','wmax',...(xml?['pmin','pmax']:[]),...C.FILTER_KEYS].filter(k=>!managed.has(k));
   const selectedPath=groups.filter(g=>g.kind==='dept'||g.kind==='section')
     .map(g=>f[g.key]?.[0]).filter(Boolean).join('/');
-  return html`<dialog id="catalog-filters" class="dc-panel dc-filters" open aria-labelledby="dc-filter-title">
-    <div class="dc-between">
-      <h2 id="dc-filter-title">Фильтры</h2>
-      <button type="button" class="dc-close" aria-label="Закрыть фильтры">×</button>
-    </div>
-    <form id="dc-filters" action="/catalog" method="get">
-      <div class="dc-filter-body" data-department="${selectedPath}">
-      ${hidden.map(key=>params.getAll(key).map(value=>input(key,value)))}
-      ${xml&&!sections.length&&emptyFilters({labels:chips.map(c=>c.label),hasProducts:result.total>0})}
-      ${sections.length>6&&html`<input class="dc-find-facet" type="search" autocomplete="off" placeholder="Найти характеристику" aria-label="Найти характеристику">
-        <small role="status" class="dc-find-empty" hidden>Характеристик не найдено</small>`}
-      ${sections}
-      ${!xml&&html`<details class="dc-extra" data-key="extras" ${extraCount&&'open'}>
-        ${heading('Цена, наличие и фото')}
-        <div class="dc-price-fields">${['pmin','pmax'].map((key,i)=>html`<label>${i?'До, ₽':'От, ₽'}
-          <input name="${key}" type="number" inputmode="numeric" min="0" max="9999999" step="1" value="${f[key]||''}"></label>`)}</div>
-        ${extras.map(([key,label,options])=>html`<label>${label}<select name="${key}">
-          <option value="">Все товары</option>
-          ${options.filter(([value])=>key!=='stock'||(buyer?!stores.includes(value):stocks||['yes','no'].includes(value))).map(([value,caption])=>html`<option value="${value}" ${params.get(key)===value&&'selected'}>${caption}</option>`)}
-        </select></label>`)}
-      </details>`}
-      </div>
-      <div class="dc-filter-bottom">
-        <small role="status" hidden></small>
-        <a class="dc-reset" href="${url(paramsOf(kind))}">Сбросить</a>
-        <button class="dc-apply" type="submit" data-total="${result.total}" aria-live="polite">
-          <span>Показать ${productCount(result.total)}</span><span>Применить фильтры</span>
-        </button>
-      </div>
-    </form>
-  </dialog>`;
+  return reactScreen('catalogFacets',{department:selectedPath,sections,labels:chips.map(c=>c.label),
+    hidden:hidden.flatMap(key=>params.getAll(key).map(value=>[key,value])),
+    total:result.total,caption:productCount(result.total),reset:url(paramsOf(kind)),
+    extras:xml?undefined:{enabled:extraCount,min:f.pmin||'',max:f.pmax||'',
+      fields:extras.map(([key,label,options])=>({key,label,value:params.get(key)||'',
+        options:options.filter(([value])=>key!=='stock'||(buyer?!stores.includes(value):stocks||['yes','no'].includes(value)))}))}
+  });
 }
 // Catalogue fragments replace the same buyer header used by full pages.
 const hasShopHeader=({role,profile})=>shopper(role)&&profile?.role===role;
@@ -251,55 +198,14 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
     })
   });
 }
-function expiryInfo(id,expiry){
-  const rows=expiry?.filter(({dates})=>dates.get(id)?.length);
-  if(!rows?.length)return '';
-  return html`<section class="dc-expiry"><h2>Сроки годности</h2>
-    ${rows.map(({name,dates})=>html`<div>
-      ${name&&html`<b>${name}</b>`}
-      ${dates.get(id).map(day=>html`<time datetime="${day}">до ${day.split('-').reverse().join('.')}</time> `)}
-    </div>`)}
-    <small>Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.</small>
-  </section>`;
-}
 function stock(p,stocks,warehouse,expiry){
-  if(warehouse===null)return html`<div class="dc-stock"><small>Выберите город, чтобы увидеть остаток</small></div>`;
+  if(warehouse===null)return {message:'Выберите город, чтобы увидеть остаток',dates:[],single:false,supply:false};
   const balance=balanceFor(stocks,p,warehouse?.id);
   const {state}=balance,counts=warehouse?[balance.count]:balance.counts;
-  return html`<div class="dc-stock">
-    ${counts?html`<dl aria-label="${warehouse?'Наличие в городе':'Остатки по складам'}">${counts.map((n,i)=>html`
-      <dt>${warehouse?.name||storeNames[i]}</dt><dd class="${n>0?'dc-in':''}">${n==null?html`<span aria-label="Нет данных">—</span>`:units.format(n)+' шт.' }</dd>`)}</dl>`:
-      html`<small>${state==='yes'?'В наличии':state==='no'?'Под обеспечение':'Наличие уточняется'}</small>`}
-    ${counts&&state==='unknown'&&html`<small>Наличие уточняется</small>`}
-    ${counts&&state==='no'&&html`<small class="dc-supply">Под обеспечение</small>`}
-    ${expiryInfo(p.id,expiry)}
-  </div>`;
-}
-function pictures(p,href,detail,pic,priority){
-  const photos=gallery(p).map(src=>variant(src,detail));
-  const n=detail&&photos[pic-1]?pic-1:0;
-  const current=photos[n];
-  const sizes=detail?'(max-width: 768px) 92vw, 530px':'(max-width: 600px) 46vw, 240px';
-  const image=current?html`<span class="dc-frame"><img src="${current.src}" srcset="${current.srcset}" sizes="${priority?'':'auto, '}${sizes}"
-      data-original="${current.original}" alt="${title(p)} · ${label(p)}" draggable="false"
-      ${priority?html`loading="eager" fetchpriority="high"`:html`loading="lazy"`} decoding="async" referrerpolicy="no-referrer"></span>`:
-    html`<span>${icon('shopping-bag',30)}Нет фото</span>`;
-  return html`<div class="dc-gallery">
-    ${detail&&current?html`<button type="button" class="dc-photo" aria-label="Увеличить фото" aria-haspopup="dialog">
-      ${image}<span class="dc-enlarge" aria-hidden="true">${icon('search',19)}</span></button>`:
-      detail?html`<div class="dc-photo">${image}</div>`:
-      html`<a class="dc-photo" data-dc-link href="${href}" draggable="false" tabindex="-1">${image}</a>`}
-    ${photos.length>1&&html`
-      <button type="button" class="dc-photo-prev" data-slide="-1" aria-label="Предыдущее фото">${icon('chevron-right',18)}</button>
-      <button type="button" class="dc-photo-next" data-slide="1" aria-label="Следующее фото">${icon('chevron-right',18)}</button>`}
-    <div class="dc-dots" role="group" aria-label="Фотографии товара">
-      ${photos.length>1&&photos.map((photo,i)=>{
-        const attrs=html`data-image="${photo.src}" data-srcset="${photo.srcset}" data-original="${photo.original}" aria-pressed="${String(i===n)}" aria-label="Фото ${i+1}"`;
-        return detail?html`<a role="button" href="${href}&amp;pic=${i+1}" ${attrs}></a>`:
-          html`<button type="button" ${attrs}></button>`;
-      })}
-    </div>
-  </div>`;
+  return {single:!!warehouse,supply:!!counts&&state==='no',
+    rows:counts?.map((n,i)=>({city:warehouse?.name||storeNames[i],quantity:n==null?null:units.format(n)+' шт.',available:n>0})),
+    message:state==='no'?'Под обеспечение':state==='unknown'?'Наличие уточняется':!counts?'В наличии':undefined,
+    dates:expiry?.filter(({dates})=>dates.get(p.id)?.length).map(({name,dates})=>({name,days:dates.get(p.id)}))||[]};
 }
 const cartFor=({buyer,profile,kind})=>buyer&&profile?.shop?.kind===kind?profile.shop:null;
 const {state:priceState,priceFor,orderable}=require('./catalogPrice');
@@ -315,30 +221,23 @@ function productActions(ctx){
     const types=price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
     const dry=types.length>0&&types.every(([,value])=>value==='Сухой');
     const grams=dry&&/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
-    return catalogControls({
+    return {
       id:p.id,detail:ctx.detail,
       amount:price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену',
-      sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent}:undefined,
+      sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent,flag:p.discount.flag}:undefined,
       perKg:grams>0&&Number.isFinite(grams)?rub(Math.round(price*1000/grams)):undefined,
       conditions:price&&!ctx.detail&&p.discount?.conditional?coverage(p.discount):undefined,
       purchase:allow?{
         token,kind,sku:p.sku||'',saved:!!has,cents:price,qty:row?.qty,changed:!!changed,
         box:ctx.detail&&!changed?p.boxSize:undefined
       }:undefined
-    });
+    };
   };
 }
 function categoryUrl(kind,entry){
   const params=paramsOf(kind);
   for(const [key,value] of entry.params)params.append(key,value);
   return url(params);
-}
-function brandLink(kind,brand){
-  if(!brand)return '';
-  const src=require('./catalogBrandLogos').logoFor(brand.label);
-  return html`<a class="dc-brand" data-dc-link href="${categoryUrl(kind,brand)}">
-    ${src&&html`<img src="${src}" alt="" width="88" height="40" decoding="async">`}
-    <span>Все товары ${brand.label}</span>${icon('chevron-right',16)}</a>`;
 }
 function products(ctx,preferSaved=false){
   const {kind,profile,snapshot,detail,priceOf,query,stocks}=ctx;
@@ -355,38 +254,21 @@ function products(ctx,preferSaved=false){
     // Pick a visible pane without changing the shared search results or their order.
     const selected=preferSaved&&packs.length>1?
       packs.find(v=>cart?.lines?.has(v.id))||packs.find(v=>profile.favorites?.includes(v.id))||p:p;
-    return html`<article class="dc-panel dc-card ${detail?'dc-detail':''}"${+p.variant_group>0&&html` data-group="${p.variant_group}"`} data-product="${selected.id}">
-      ${packs.map(item=>{
-        const href=detailLink(item);
-        const eager=item.id===selected.id&&priority>0&&!!cover(item);
-        if(eager)priority--;
-        const attributes=detail?detailRows(snapshot,item):[];
-        return html`<div class="dc-pane" data-item="${item.id}" ${item.id!==selected.id&&'hidden'}>
-          ${pictures(item,href,detail,item.id===selected.id?Number(query.get('pic')):0,eager)}
-          ${detail&&brandLink(kind,ctx.navigation.get(item.id).brand)}
-          ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
-            <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
-          <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}
-            ${detail&&priceOf(item)&&promotions(item)}</div>
-          ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
-          ${actions(item)}
-          ${detail&&html`<div class="dc-description">
-            ${attributes.length>0&&html`<h2>Характеристики</h2><dl>${attributes.map(({label,value,highlight})=>
-              highlight?html`<dt class="dc-highlight">${label}</dt><dd class="dc-highlight">${value}</dd>`:
-                html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>`}
-            ${description(item)&&html`<h2>Описание</h2><p>${description(item)}</p>`}
-          </div>`}
-        </div>`;
-      })}
-      ${packs.length>1?html`<div class="dc-packs" role="group" aria-label="Фасовка">
-        ${packs.map(v=>{
-          const attrs=html`data-pack="${v.id}" aria-pressed="${String(selected.id===v.id)}"`;
-          return detail?html`<a role="button" href="${detailLink(v)}" ${attrs}>${label(v)}
-            ${priceOf(v)&&html`<small>${v.discount?.conditional&&'от '}${rub(priceOf(v))}</small>`}</a>`:
-            html`<button type="button" ${attrs}>${label(v)}</button>`;
-        })}
-      </div>`:!detail&&p.pack&&html`<div class="dc-packs"><span>${p.pack}</span></div>`}
-    </article>`;
+    return {id:selected.id,group:+p.variant_group>0?p.variant_group:undefined,packs:packs.map(item=>{
+      const eager=item.id===selected.id&&priority>0&&!!cover(item);
+      if(eager)priority--;
+      const photos=gallery(item).map(src=>variant(src,detail)).filter(Boolean);
+      const index=detail&&item.id===selected.id?Number(query.get('pic'))-1:0;
+      const brand=detail&&ctx.navigation.get(item.id).brand;
+      const controls=actions(item);
+      return {id:item.id,href:detailLink(item),label:label(item),pack:item.pack,title:title(item),
+        name:productName(item),brand:item.brand,eager,photos,index:photos[index]?index:0,
+        brandLink:brand?{href:categoryUrl(kind,brand),label:brand.label,logo:require('./catalogBrandLogos').logoFor(brand.label)}:undefined,
+        sku:[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · '),
+        price:detail&&priceOf(item)?controls.amount:undefined,offers:detail&&controls.sale?promotions(item):undefined,
+        stock:stock(item,stocks,ctx.warehouse,ctx.expiry),actions:controls,
+        attributes:detail?detailRows(snapshot,item):[],description:detail?description(item):undefined};
+    })};
   };
 }
 function promotions(p){
@@ -401,8 +283,7 @@ function action({snapshot,profile,role,token,id,detail=false}){
   const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail,priceOf:priceFor(role,snapshot)};
   const p=snapshot?.products.find(item=>String(item.id)===id);
   return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"${badgeData(profile,snapshot)}>
-    ${p&&productActions(ctx)(p)}
-    ${p&&detail&&ctx.priceOf(p)&&promotions(p)}
+    ${p&&reactScreen('catalogAction',{actions:productActions(ctx)(p),offers:detail&&ctx.priceOf(p)?promotions(p):undefined})}
   </div>`;
 }
 function detailView(ctx,availability){
@@ -426,26 +307,14 @@ function detailView(ctx,availability){
   }
   const {productNavigation}=require('./catalogSearch');
   const navigation=new Map(packs.map(item=>[item.id,productNavigation(snapshot,item)]));
-  const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from'&&k!=='flag');
-  return html`${searchBox(ctx,query.get('qs')||query.get('q')||'')}
-    <nav class="dc-crumbs" aria-label="Путь к товару">
-      ${!saved&&html`<a class="dc-back" data-dc-link href="${url(params)}">${icon('arrow-left',17)}
-        ${filtered?'К результатам':'Каталог'}</a>`}
-      ${(saved||filtered)&&html`<a class="dc-root" data-dc-link href="${url(paramsOf(kind))}">Каталог</a>`}
-      ${packs.map(item=>html`<span data-crumbs-for="${item.id}" ${p.id!==item.id&&'hidden'}>
-        ${navigation.get(item.id).categories.map(c=>html`${icon('chevron-right',14)}
-          <a data-category data-dc-link href="${categoryUrl(kind,c)}">${c.label}</a>`)}
-      </span>`)}
-    </nav>
-    ${p?products({...ctx,navigation,expiry})({...p,variants:packs}):html`<p class="dc-panel">Эта позиция больше недоступна.</p>`}`;
-}
-function viewButtons(){
-  return html`<div class="dc-views" role="group" aria-label="Вид каталога">
-            <button type="button" class="dc-view-toggle" data-view="grid" aria-pressed="true" aria-label="Показать плиткой">
-              ${icon('layout-grid',19)}<span>Плитка</span></button>
-            <button type="button" class="dc-view-toggle" data-view="list" aria-pressed="false" aria-label="Показать списком">
-              ${icon('list',19)}<span>Список</span></button>
-          </div>`;
+  const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from');
+  const body=reactScreen('catalogDetail',{
+    back:!saved&&{href:url(params),label:filtered?'К результатам':'Каталог'},
+    root:(saved||filtered)&&url(paramsOf(kind)),
+    crumbs:packs.map(item=>({id:item.id,items:navigation.get(item.id).categories.map(c=>({href:categoryUrl(kind,c),label:c.label}))})),
+    product:p&&products({...ctx,navigation,expiry})({...p,variants:packs})
+  });
+  return html`${searchBox(ctx,query.get('qs')||query.get('q')||'')}${body}`;
 }
 function favoritesView(ctx){
   const {snapshot,profile,token,readOnly,kind}=ctx;
@@ -459,24 +328,8 @@ function favoritesView(ctx){
     if(orderable(snapshot,p,kind))visible.push(p);
     else unavailable.push(id);
   }
-  return html`${searchBox(ctx,'')}
-    <section class="dc-main dc-saved">
-      <div class="dc-toolbar">
-        <h1>Избранное</h1><a class="dc-back" data-dc-link href="/catalog">К каталогу</a>
-        ${viewButtons()}
-      </div>
-      <div class="dc-grid">${visible.map(products(ctx))}</div>
-      ${unavailable.length>0&&html`<div class="dc-unavailable">${unavailable.map(id=>html`
-        <form class="ll-event" method="post" action="/profile">
-          <span>Товар недоступен · № ${id}</span>
-          ${!readOnly&&html`${tokenField(token)}${input('id',id)}${input('favoriteState','0')}
-            <button class="quiet" name="action" value="favorite">Убрать из избранного</button>`}
-        </form>`)}</div>`}
-      <div class="dc-panel dc-empty" ${ids.length>0&&'hidden'}>
-        ${icon('heart',32)}<h2>В избранном пока пусто</h2>
-        <p>Нажмите на сердечко у товара, чтобы сохранить нужную фасовку.</p>
-      </div>
-    </section>`;
+  const body=reactScreen('catalogFavorites',{products:visible.map(products(ctx)),unavailable,token:readOnly?undefined:token});
+  return html`${searchBox(ctx,'')}${body}`;
 }
 function pageTitle({snapshot,query,favoritesPage}){
   if(favoritesPage)return 'Избранное';
@@ -488,8 +341,7 @@ function gridPage(ctx,{list,total,f,restricted},page){
   const first=(page-1)*pageSize;
   const next=new URLSearchParams(ctx.query);next.set('page',page+1);
   const preferSaved=ctx.buyer&&ctx.profile&&!restricted&&!f.qs&&!f.q&&f.sort!=='cheap'&&f.sort!=='expensive';
-  return html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx,preferSaved))}</div>
-    ${first+pageSize<total&&html`<a class="dc-more" rel="next" href="${url(next)}">Показать ещё</a>`}`;
+  return {page,products:list.slice(first,first+pageSize).map(products(ctx,preferSaved)),next:first+pageSize<total?url(next):undefined};
 }
 function listView(ctx,mode='list'){
   const {kind,query,snapshot,stocks,buyer}=ctx;
@@ -497,9 +349,9 @@ function listView(ctx,mode='list'){
   const result=require('./catalogSearch').search(snapshot,kind,query,stocks,ctx.warehouseId,{withFacets:mode!=='more'});
   const {total,f}=result;
   const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
-  if(mode==='more')return gridPage(ctx,result,page);
+  if(mode==='more')return reactScreen('catalogGrid',gridPage(ctx,result,page));
   const state=stateOf(kind,query,result);
-  const {params,chips,without}=state;
+  const {chips,without}=state;
   const panel=filters(result,state,kind,stocks,buyer,mode==='filters'?query:null);
   if(mode==='filters')return panel;
   const count=chips.filter(c=>c.key!=='q').length;
@@ -507,42 +359,22 @@ function listView(ctx,mode='list'){
   const prev=new URLSearchParams(query);prev.set('page',page-1);
   const note=f.qs&&f.qs!==f.q;
   const missing=!buyer&&q?snapshot.excluded?.filter(p=>p.sku&&p.sku.toLowerCase()===q.trim().toLowerCase()):null;
-  return html`${searchBox(ctx,q)}
-    <div class="dc-layout">
-      ${panel}
-      <section class="dc-main" aria-label="Результаты поиска">
-        ${note&&html`<p class="dc-note">${f.fix?'Исправили опечатку. ':''}Подобрали фильтры по запросу.
-          <a data-dc-link href="${url(paramsOf(kind,{q,qs:q}))}">Искать только по словам</a></p>`}
-        <div class="dc-toolbar">
-          <button type="button" class="dc-filter-toggle" aria-expanded="false" aria-haspopup="dialog" aria-controls="catalog-filters">
-            ${icon('sliders-horizontal',18)}<span>Фильтры</span>${count>0&&html`<b>${count}</b>`}
-          </button>
-          <label class="dc-sort">${icon('arrow-up-down',17)}
-            <select name="sort" form="dc-filters" aria-label="Сортировка">
-              ${Object.entries(C.SORTS).filter(([key])=>key!=='relevance'||f.q).map(([key,name])=>
-                html`<option value="${key}" ${key===f.sort&&'selected'}>${name}</option>`)}
-            </select>
-          </label>
-          ${viewButtons()}
-          <div class="dc-chips">${chips.map(c=>html`<a data-dc-link href="${without(c)}" aria-label="Убрать фильтр ${c.label}">${c.label} ×</a>`)}</div>
-        </div>
-        ${missing?.length>0&&html`<aside class="dc-panel dc-excluded">
-          ${missing.map(p=>html`<p>Арт. ${p.sku} · ${title(p)} · ${p.pack}
-            ${[p.active===false&&'Товар снят с продажи',p.priced===false&&'Цена не указана',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. ')}</p>`)}
-        </aside>`}
-        ${page>1&&html`<a class="dc-back" data-dc-link href="${url(prev)}" rel="prev">← Предыдущие товары</a>`}
-        ${total?gridPage(ctx,result,page):
-          !missing?.length&&html`<div class="dc-panel dc-empty"><h2>Ничего не нашлось</h2>
-            <p>Попробуйте другой запрос или уберите часть фильтров.</p>
-            <a data-dc-link href="${url(paramsOf(kind))}">Показать все товары</a></div>`}
-      </section>
-    </div>`;
+  const body=reactScreen('catalogResults',{
+    grid:total?gridPage(ctx,result,page):undefined,previous:page>1?url(prev):undefined,reset:url(paramsOf(kind)),
+    note:note?url(paramsOf(kind,{q,qs:q})):undefined,fix:!!f.fix,count,sort:f.sort,
+    sorts:Object.entries(C.SORTS).filter(([key])=>key!=='relevance'||f.q),
+    chips:chips.map(c=>({href:without(c),label:c.label})),
+    missing:(missing||[]).map(p=>'Арт. '+p.sku+' · '+title(p)+' · '+(p.pack||'')+' '+
+      [p.active===false&&'Товар снят с продажи',p.priced===false&&'Цена не указана',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. '))
+  });
+  return html`${searchBox(ctx,q)}<div class="dc-layout">${panel}${body}</div>`;
 }
 function render({snapshot,query=new URLSearchParams(),profile,token,role,availability,mode='list',readOnly,favoritesPage=false}){
   const buyer=shopper(role);
   if(profile?.role!==role)profile=null;
   const kind=buyer?role:query.get('kind')==='owner'?'owner':'breeder';
   query=new URLSearchParams(query);
+  query.delete('flag');
   query.set('kind',kind);
   const warehouse=buyer?(profile?.warehouses?.find(w=>w.id===profile.orderWarehouse)||null):undefined;
   const warehouseId=buyer?(warehouse?.id||''):undefined;
@@ -552,8 +384,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   const returnTo=favoritesPage?'/favorites':url(returnParams);
   const city=buyer&&profile&&mode==='list'&&require('./shopCity').picker(profile,returnTo);
   if(!snapshot)return html`${buyer&&profile&&searchBox({role,kind,profile,token,city,warehouseId,favoritesPage},query.get('q')||'')}
-    <section class="panel"><h2>Загружаем каталог</h2>
-    <p>После получения данных <a href="${returnTo}">обновите страницу</a>.</p></section>`;
+    ${reactScreen('catalogNotices',{loading:returnTo})}`;
   const owner=kind==='owner',state=priceState(snapshot,kind);
   const priceOf=priceFor(kind,snapshot);
   const ctx={role,kind,token,query,snapshot,profile,priceOf,buyer,favoritesPage,city,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
@@ -562,11 +393,8 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   if(mode==='filters'||mode==='more')return listView(ctx,mode);
   const other=new URLSearchParams(query);
   other.set('kind',owner?'breeder':'owner');
-  return html`${!role&&html`<a href="${url(other)}">${owner?'Заводчик':'Владелец'}</a>`}
-    ${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
-    ${state==='unassigned'&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
-    ${state==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
-    ${state==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
+  const notices=reactScreen('catalogNotices',{switchPrice:!role&&{href:url(other),label:owner?'Заводчик':'Владелец'},stale:!!snapshot.stale,state});
+  return html`${notices}
     ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx,availability):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}`;
 }
 function handle(options){

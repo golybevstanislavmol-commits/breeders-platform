@@ -6,6 +6,7 @@
   --accent:var(--blue);
   min-width:0;
 }
+#dc-root { display:contents }
 #delivery-admin [hidden] {display:none!important}
 #delivery-admin label, #delivery-admin label :is(input,select,textarea) {margin-top:0}
 #delivery-admin input[type=checkbox] {min-height:0; padding:0}
@@ -47,3 +48,5 @@
   #delivery-admin .da-calendar>button {min-height:40px}
   #delivery-admin .da-editor {gap:10px}
 }
+
+.dc-quick form {display:grid;gap:8px}

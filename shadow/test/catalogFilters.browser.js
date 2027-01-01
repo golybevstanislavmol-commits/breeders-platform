@@ -836,9 +836,10 @@ test('Точки под фото и отдельная строка цены з�
     items:[{id,sku,pack}],roles:['owner','breeder'],channels:['shop','desk']};
   const prices={'231374':['1976₽','197,6₽/кг','2080₽'],'34100009':['417,98₽','1044,95₽/кг',null],'231282':['147₽',null,null]};
   for(const role of ['owner','breeder','manager','lead','admin'])for(const width of [390,1440]){
-    const page=await open(require('../discountPrice').project(snapshot,[sale],role),role,width);
     const yellow=role==='owner'||role==='lead';
-    if(yellow)await page.goto(origin+'/catalog?flag=yellow');
+    const offer={...sale,flag:yellow?'yellow':'red'};
+    const page=await open(require('../discountPrice').project(snapshot,[offer],role),role,width);
+    if(!yellow)await page.goto(origin+'/catalog?flag=yellow');
     async function check(row,mode){
       const label=[role,width,mode,row.sku].join(' · ');
       const pane=page.locator('.dc-pane[data-item="'+row.id+'"]');

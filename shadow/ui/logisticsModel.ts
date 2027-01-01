@@ -1,4 +1,4 @@
-import type { Point, deliveryLocal } from './LogisticsMap';
+import type { Feature, Point, deliveryLocal } from './LogisticsMap';
 
 export type Schedule = { name: string; warehouse: string; days: number[] };
 export type Zone = Schedule & {
@@ -7,7 +7,7 @@ export type Zone = Schedule & {
   districts?: string[]; omitDistricts?: string[]; polygon: Point[];
   min: number | null; price: number | null; freeFrom: number | null;
 };
-type Segment = { id: string; parent: string; name: string; polygon: Point[] };
+export type Segment = { id: string; parent: string; name: string; polygon: Point[] };
 export type Route = Omit<Zone, 'polygon'> & { polygon: Point[] | null; pending?: boolean };
 export type Config = { enabled: boolean; zones: Zone[]; splits?: Segment[] };
 export type Saved = { config: Config; revision: string };
@@ -26,12 +26,7 @@ export type Areas = {
   restore?: {zoneId: string; id: string};
   remove?: {zoneId: string; ids: string[]; implicit: string[]};
 };
-export type Coverage = {
-  refresh(reset?: boolean): void;
-  name(id: string): string | undefined;
-  matches(rule: string, ids: string[]): boolean;
-};
-type CoverageOptions = {
+export type CoverageOptions = {
   plan: Plan[]; feeLabel: typeof feeLabel; zones(): Route[]; splits(): Segment[];
   editAreas(edit: Areas): boolean; labelReady(): void; open(id: string): void;
   assign(id: string, ids: string[], schedule?: Schedule): boolean;
@@ -41,8 +36,10 @@ type View = {destroy():void};
 declare global {
   interface Window {
     deliveryLocal: typeof deliveryLocal;
-    deliveryCoverage(options: CoverageOptions): Coverage;
     deliveryMap: {
+      geometryError(polygon: Point[]): string | undefined;
+      mount(host: HTMLElement, options: { district: Pick<Feature,'box'|'polygons'>; polygon: Point[];
+        onChange(points: Point[]): void }): View & {preview(polygons: Feature['polygons']): void};
       mount(host: HTMLElement, options: { warehouse: string; polygon: Point[]; onChange(points: Point[]): void }): View;
       preview(host: HTMLElement, options: { polygon: Point[]; point: Point | null; warehouse: string }): View;
     };

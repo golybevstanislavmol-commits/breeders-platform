@@ -4,7 +4,7 @@
 const {randomUUID,randomBytes,createHash,timingSafeEqual}=require('node:crypto');
 const {stamp}=require('./history');
 const roles=require('./roles');
-const {html,tokenField,frame}=require('./view').helpers;
+const {reactScreen,frame}=require('./view').helpers;
 const hash=s=>createHash('sha256').update(s).digest();
 const member=/^customer\.([1-9]\d{0,9})$/;
 const key=id=>'history/access/'+id;
@@ -31,20 +31,11 @@ function create({access,history,profiles}){
   function panel(u,session){
     const row=profiles.get(key(u.id));
     const stale=row?.hash&&(row.stamp!==stamp(u)||row.owner.id!==session.identity.id||row.owner.epoch!==session.identity.epoch);
-    return html`<details class="panel ll-h-access"><summary>Личный вход в ЛигаЛап · ${stale?'доступ устарел':row?.hash?'выдан':'закрыт'}</summary>
-      <p>Для зарегистрированного клиента после проверки личности. Покупатель увидит только заказы, связанные с его профилем. Пароль передайте лично.</p>
-      <form action="/history/access" method="post">
-        ${tokenField(session.token)}
-        <input type="hidden" name="uid" value="${u.id}">
-        <input type="hidden" name="stamp" value="${stamp(u)}">
-        <input type="hidden" name="version" value="${row?.version||'none'}">
-        ${u.role?html`<p>Кабинет · ${roles.title(u.role)}</p><input type="hidden" name="role" value="${u.role}">`:
-          html`<label>Кабинет<select name="role" required>
-          <option value="">Выберите роль</option>${['owner','breeder'].map(r=>html`<option value="${r}" ${r===row?.role&&'selected'}>${roles.title(r)}</option>`)}
-          </select></label>`}
-        <div class="actions"><button name="action" value="issue">${row?.hash?'Заменить пароль':'Выдать пароль'}</button>
-          ${row?.hash&&html`<button name="action" value="revoke" class="quiet" formnovalidate>Отозвать доступ</button>`}</div>
-      </form></details>`;
+    const option=role=>({role,title:roles.title(role)});
+    return reactScreen('personalAccess',{
+      token:session.token,uid:u.id,stamp:stamp(u),open:!!row?.hash,stale:!!stale,version:row?.version||'none',
+      fixed:u.role&&option(u.role),selected:row?.role,options:['owner','breeder'].map(option)
+    });
   }
   function manage({session,b,send,redirect}){
     if(session.admin||session.identity.role!=='admin'||session.role!=='admin')return send(403);
@@ -61,13 +52,9 @@ function create({access,history,profiles}){
     if(b.action!=='issue'||!roles.shopper(b.role)||u.role&&b.role!==u.role)return send(400);
     const password=randomBytes(32).toString('base64url');
     profiles.set(key(u.id),{owner:{id,epoch},version:randomUUID(),stamp:stamp(u),role:b.role,hash:hash(password).toString('hex')});
-    return send(200,frame('Личный вход',html`<h1>Личный вход в ЛигаЛап</h1>
-      <section class="panel"><h2>${u.name} · ${roles.title(b.role)}</h2>
-      <p>Пароль показываем один раз. Передайте его только этому покупателю. Старый пароль больше не действует.</p>
-      <label>Логин<input readonly value="customer.${u.id}" autocomplete="off"></label>
-      <label>Пароль<input readonly value="${password}" autocomplete="off" spellcheck="false"></label>
-      <p>Вход через <a href="/login">/login</a> в другом браузере.</p>
-      <a href="${href}">Вернуться к истории клиента</a></section>`,session.token,false,'admin'));
+    return send(200,frame('Личный вход',reactScreen('issuedAccess',{
+      title:roles.title(b.role),login:'customer.'+u.id,password,account:{name:u.name,href}
+    }),session.token,false,'admin'));
   }
   return {current,login,manage,panel};
 }

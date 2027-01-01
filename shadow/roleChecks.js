@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('./probeFields');
 // Read-only private deployment check. Render locally, never mint a session
 // or return the generated HTML, identities, order numbers or product data.
 const {randomUUID,randomBytes}=require('node:crypto');
@@ -33,7 +34,7 @@ async function isolatedAccess(options,snapshot){
     for(const role of local){
       const b={action:'issue',role,version:'none',token:session.token};
       const html=api.manage({session,post:true,b,send:(code,body)=>code===200?body:''});
-      const password=html.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+      const password=issuedPassword(html);
       if(!password)throw Error('grant');
       const identity=await api.login(loginName(role),password);
       if(identity?.role!==role||!await api.current(identity))throw Error('identity');
@@ -323,7 +324,7 @@ async function cityCheck({snapshot,availability,role,token,pack,options,cities})
     const cityList=body=>{
       const group=body.match(/<form class="shop-city"[^>]*>(.*?)<\/form>/s)?.[1];
       return group&&group.includes('<select name="orderWarehouse"')&&!/<button|Применить/.test(group)&&
-        cities.every(city=>group.includes('<option value="'+city.id+'" '+(w.id===city.id?'selected':'')+'>'+city.name+'</option>'));
+        cities.every(city=>group.includes('<option value="'+city.id+'"'+(w.id===city.id?' selected=""':'')+'>'+city.name+'</option>'));
     };
     if(![detail,favorites].every(body=>cityList(body)&&body.includes('<dt>'+w.name+'</dt>')&&
       body.includes('>'+n.toLocaleString('ru-RU')+' шт.</dd>')&&!body.includes('Остатки по складам')))return false;
@@ -368,7 +369,7 @@ function filterChecks(snapshot){
     const query=new URLSearchParams({kind:role,[key]:option.value});
     const body=views.catalog({role,profile:{role,favorites:[]},token,snapshot:isolated,query});
     result[role]=body.includes('<dialog id="catalog-filters"')&&body.includes('data-key="'+key+'" data-highlight')&&
-      body.includes('data-total="'+option.count+'"')&&body.includes('value="'+option.value+'" checked');
+      body.includes('data-total="'+option.count+'"')&&body.includes('checked="" value="'+option.value+'"');
   }
   const product=search.search(isolated,'owner',{[key]:option.value}).list[0];
   const details=()=>require('./catalogPreferences').detailRows(isolated,product);

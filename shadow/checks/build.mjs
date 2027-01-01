@@ -6,7 +6,7 @@ const { build } = await import('vite');
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entries = ['runtime', 'desk', 'discounts', 'filters', 'staff', 'cart', 'checkout', 'catalog', 'shopHeader',
-  'phone', 'application', 'deskTheme', 'deskSeries', 'deskFilters', 'deskNotes', 'address', 'delivery',
+  'phone', 'application', 'deskDraft', 'deskTheme', 'deskSeries', 'deskFilters', 'deskNotes', 'address', 'delivery',
   'logistics', 'logisticsForms', 'sharing', 'kennel', 'workspace', 'server'];
 // Reuse one browser cache entry across classic deferred scripts (including
 // pages that only allow scripts bearing the per-response CSP nonce).
@@ -43,7 +43,7 @@ for (const name of only ? [only] : entries) {
         return code.replace(end, 'export { toHouse };');
       }
     }] : [],
-    define: { 'process.env.NODE_ENV': JSON.stringify('production'), __LL_V2__: 'true' },
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     build: {
       lib: { entry: 'ui/' + name + '.tsx', formats: ['iife'], name: 'LigaUI', fileName: () => name + '.js' },
       emptyOutDir: !only && name === entries[0],

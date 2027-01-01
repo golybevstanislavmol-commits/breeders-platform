@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 // Synthetic identities, a private in-memory mirror and loopback HTTP only.
 // Intercept order submission before checkout so the tests cannot make writes.
 const test=require('node:test');
@@ -63,7 +64,7 @@ async function fixture(t,desk={}){
   }
   async function issue(session,role,version='none'){
     const page=await visit('/roles',200,session,{action:'issue',role,version});
-    return login('shadow.'+role,page.body.match(/<label>Пароль<input value="([\w-]{43})"/)[1]);
+    return login('shadow.'+role,issuedPassword(page.body));
   }
   const change=async(session,role,subject)=>{
     await visit('/preview',303,session,{role,action:'start',...(subject&&{subject})});
@@ -86,7 +87,7 @@ test('Рабочие, личные и тестовые входы не деля�
   assert.deepEqual(logins,[]);
   const demo=await issue(admin,'breeder');
   const grant=await visit('/history/access',200,admin,{uid:buyer.id,role:buyer.role,action:'issue',version:'none',stamp:stamp(buyer)});
-  const personal=await login('customer.15',grant.body.match(/value="([\w-]{43})" autocomplete="off" spellcheck/)[1]);
+  const personal=await login('customer.15',issuedPassword(grant.body));
   const direct=await login(buyer.phone),second=await login(other.phone);
   for(const [session,name] of [[demo,'Демо'],[personal,'По приглашению'],[direct,'Рабочий'],[second,'Соседний']]){
     await visit('/profile',303,session,{action:'save',name});

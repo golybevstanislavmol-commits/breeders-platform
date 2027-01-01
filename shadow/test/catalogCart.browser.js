@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 
 // node --test test/catalogCart.browser.js
 // A real loopback server and a disposable account. Hold one write before
@@ -40,7 +41,7 @@ async function fixture(t,role,group=false){
   const account=await fetch(origin+'/account',{headers:{cookie}});
   const token=(await account.text()).match(/name="token" value="([^"]+)"/)[1];
   const issue=await post('/roles',{role,token,action:'issue',version:'none'},cookie);
-  const password=(await issue.text()).match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+  const password=issuedPassword(await issue.text());
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']

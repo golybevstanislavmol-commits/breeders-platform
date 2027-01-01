@@ -8,22 +8,21 @@ import type { Stock } from './deskSeries';
 import { editorFor, type Line } from './OrderLines';
 import { Icon, ProductInfo, titleOf, type Product, type ProductContext } from './ProductInfo';
 
-type Suggestion = { type: string; label: string; filter?: unknown; hint?: string };
+type Suggestion = { type: string; label: string; filter?: { key: string; value: string }; hint?: string };
 type Page = {
   items: Product[]; total?: number; next?: number | null;
   suggestions?: Suggestion[]; preview?: { store: string; date: string; items: Stock[] };
 };
 type Search = {
-  fetchPage(offset: number | null): Promise<Page>;
+  fetchPage(offset: number | null, signal: AbortSignal): Promise<Page>;
   choose(s: Suggestion): void;
 };
 type Desk = {
   root: HTMLElement;
   context(): ProductContext;
-  prepare(p: Product): void;
   add(p: Product): void;
   pending(): boolean;
-  cart: ReadonlyMap<number, Line>;
+  cart: Pick<ReadonlyMap<number, Line>, 'get'>;
   searchError(error: unknown): string;
 };
 
@@ -173,11 +172,7 @@ function Results({ desk, search, generation, subscribe, version }: ResultsProps)
   const { data, fetchNextPage, isFetchingNextPage, error, hasNextPage } = useInfiniteQuery({
     queryKey: ['desk-products', generation],
     initialPageParam: null as number | null,
-    queryFn: async ({ pageParam }) => {
-      const page = await search.fetchPage(pageParam);
-      page.items.forEach(desk.prepare);
-      return page;
-    },
+    queryFn: ({ pageParam, signal }) => search.fetchPage(pageParam, signal),
     getNextPageParam: page => page.items.length ? page.next : undefined
   }, query);
   const pages = data?.pages;

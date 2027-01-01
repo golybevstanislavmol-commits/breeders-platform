@@ -78,7 +78,7 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   assert.doesNotMatch(form,/DEL-401|REJECTED|DOOR-SECRET|onec_ref|name="saveRecipient"/);
   assert.match(first.headers.get('content-security-policy'),/connect-src 'self'/);
   assert.match(form,/name="recipientPhone" type="tel"/);
-  for(const asset of ['/deskPhone.js','/deskAddress.js','/v2Address.js','/v2DeskPicker.js','/deliveryCheckout.js','/deskForm.css']){
+  for(const asset of ['/deskPhone.js','/deskAddress.js','/v2Address.js','/v2DeskPicker.js','/v2Ord.css','/deskPrice.js','/deliveryCheckout.js','/deskForm.css']){
     assert.ok(form.includes(asset));
     assert.equal((await visit(asset)).status,200);
   }

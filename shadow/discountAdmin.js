@@ -4,6 +4,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const {html,frame,discountAdmin}=require('./view').helpers;
 const {productCount}=require('./catalogView');
 const {productPicker,productFilters}=require('../src/deskPicker');
+const {flagLabels,flagOf,isFlag}=require('./discountRules.mts');
 const lookup=require('./deskLookup');
 const {ready}=require('./catalog');
 const path='/admin/discounts';
@@ -66,6 +67,7 @@ function changes(previous,c){
   const values=[
     ['Название',x=>x.name],['Скидка',x=>x.percent+'%'],['Начало',x=>date(x.start)],['Окончание',x=>date(x.end)],
     ['Кому',x=>labels(roles,x.roles)],['Где',x=>labels(channels,x.channels)],
+    ['Ярлык в каталоге',x=>flagLabels[flagOf(x.flag)]],
     ['Состояние',x=>x.stoppedAt==null?'Включена':'Выключена']
   ];
   for(const [name,format] of values)add(name,format(c),previous&&format(previous));
@@ -87,7 +89,7 @@ function editor(c,index){
     return current&&stamp(current)===stamp(p)?choice(current):{...item(p),stamp:stamp(p),missing:true};
   });
   const {id,name,percent,start,end,enabled}=c;
-  return {picker,filters,roles,channels,draft:{id,name,percent,start,end,enabled,
+  return {picker,filters,roles,channels,draft:{id,name,percent,start,end,enabled,flag:flagOf(c.flag),
     roles:c.roles,channels:c.channels,choices:JSON.stringify(choices)}};
 }
 function groups(campaigns,now){
@@ -99,7 +101,7 @@ function groups(campaigns,now){
     const stopped=c.stoppedAt!=null,ended=c.end<=now;
     const group=ended?finished:stopped?disabled:now<c.start?planned:active;
     group.campaigns.push({
-      id:c.id,name:c.name,percent:c.percent,status:group.status,
+      id:c.id,name:c.name,percent:c.percent,flag:flagOf(c.flag),status:group.status,
       tone:group===active?'ready':stopped?'warn':'syncing',
       action:ended?null:stopped?'enable':'stop',
       period:date(c.start)+' — '+date(c.end)+' МСК',count:productCount(c.items.length),
@@ -128,7 +130,7 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
   }
   if(!post)return page(200);
   const fields=['token','action','revision','id'];
-  if(b.action==='save')fields.push('items','name','percent','start','end','enabled',...Object.keys(roles),...Object.keys(channels));
+  if(b.action==='save')fields.push('items','name','percent','start','end','enabled','flag',...Object.keys(roles),...Object.keys(channels));
   if(!['new','edit','save','enable','stop'].includes(b.action)||Object.keys(b).some(k=>!fields.includes(k)))return send(400);
   if(b.revision!==String(revision))return page(409,'Скидки уже изменились. Проверьте актуальные условия и повторите действие.');
   const old=campaigns.find(c=>c.id===b.id);
@@ -142,16 +144,17 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
     const products=index(),items=parseItems(b.items,products);
     if(!items)return page(409,'Список товаров или фасовка изменились. Откройте подбор заново.');
     const input={name:typeof b.name==='string'?b.name.trim():'',id:old?.id||'',start:b.start,end:b.end,percent:b.percent,
-      enabled:b.enabled==='1',items,roles:selected(roles,b),channels:selected(channels,b)};
+      flag:b.flag===undefined?flagOf(old?.flag):b.flag,enabled:b.enabled==='1',items,roles:selected(roles,b),channels:selected(channels,b)};
     const reject=msg=>page(422,msg,input,products);
     const start=timestamp(b.start),end=timestamp(b.end);
+    if(!isFlag(input.flag))return reject('Выберите цвет ярлыка или «Без ярлыка».');
     if(!input.name||input.name.length>100||/[\p{Cc}\p{Cf}]/u.test(input.name))return reject('Укажите название до 100 символов.');
     if(!/^[1-9]\d?$/.test(b.percent))return reject('Укажите целый процент от 1 до 99.');
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end<=now)
       return reject('Проверьте даты и время. Окончание должно быть позже начала и текущего времени.');
     if(!input.roles.length||!input.channels.length)return reject('Укажите, кому и где доступна скидка.');
     if(!items.length)return reject('Выберите хотя бы один товар.');
-    next={id:old?.id||randomUUID(),name:input.name,start,end,percent:Number(b.percent),roles:input.roles,
+    next={id:old?.id||randomUUID(),name:input.name,start,end,percent:Number(b.percent),flag:input.flag,roles:input.roles,
       channels:input.channels,items,stoppedAt:input.enabled?null:old?.stoppedAt??now};
     event=old?'Условия изменены':'Скидка создана';
   }else{
@@ -171,7 +174,9 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
     const role=require('./roles').title(actor?.role||session.role);
     const author=[role,authorName||actor?.name||actor?.id&&'№ '+actor.id].filter(Boolean).join(' · ');
     next.history=[{at:now,event,author,changes:edits},...old?.history||[]];
-    store.profiles.set(key,{revision:revision+1,campaigns:[next,...campaigns.filter(c=>c!==old)]});
+    // An edit to the label alone must not reorder equal-priority offers.
+    const updated=old?campaigns.map(c=>c===old?next:c):[next,...campaigns];
+    store.profiles.set(key,{revision:revision+1,campaigns:updated});
   }
   session.discountSaved=edits.length?event:'Условия не изменились';
   return redirect(path);

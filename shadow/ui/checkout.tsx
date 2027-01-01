@@ -11,7 +11,10 @@ type Choice = Address & {hasHouse: boolean};
 type Fields = NonNullable<ReturnType<Window['checkoutAddress']>>;
 type OneLine = NonNullable<ReturnType<Window['deskAddress']>>;
 type Quote = {price: number | null; caption: string; ready: boolean};
-type Calculator = {sync(active: boolean, goods: number): Quote; destroy(): void};
+type Calculator = {
+  sync(active: boolean, goods: number): Quote; destroy(): void; reload(): void;
+  selectedDate(): string; restoreDate(value: string): void;
+};
 type Refresh = () => void;
 type Common = {
   deskPhone?: {bind(form: Form): void};

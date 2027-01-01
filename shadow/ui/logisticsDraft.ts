@@ -1,7 +1,8 @@
 import { createEditor, type Editor } from './logisticsEditor';
-import { byId as $, feeLabel, type Areas, type Config, type Coverage, type Ring,
+import { byId as $, feeLabel, type Areas, type Config, type Ring,
   type Route, type Saved, type Schedule, type Settings, type Zone } from './logisticsModel';
 import { enter } from './motion';
+import { createCoverage, type Coverage } from './logisticsCoverageModel';
 
 export type Tab = 'coverage' | 'zones' | 'summary' | 'check';
 type Entry = {data: Zone; editor?: Editor};
@@ -176,7 +177,7 @@ export function createDraft(root: HTMLElement, update:Update, navigate:Navigatio
   }
   function start() {
     reset();
-    coverage = window.deliveryCoverage({
+    coverage = createCoverage({
       plan:settings.regionalPlan, feeLabel, zones:entries, splits:()=>splits, editAreas, open,
       labelReady() {
         for (const item of zones) item.editor?.renderDistricts();
@@ -207,7 +208,7 @@ export function createDraft(root: HTMLElement, update:Update, navigate:Navigatio
         refresh();
         return true;
       }
-    });
+    }, update);
     const controller = new AbortController();
     const { signal } = controller;
     window.addEventListener('beforeunload', event=>{

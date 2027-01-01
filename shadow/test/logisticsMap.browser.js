@@ -40,7 +40,10 @@ test('Логистика на ПК и телефоне работает с ло�
     send:(status,body)=>({status,body})});
   const page=await invoke('/admin/delivery');
   const body=require('../uiAssets').workspace(page.body,nonce);
-  assert.doesNotMatch(body,/deliveryAdmin\.js/);
+  assert.doesNotMatch(body,/delivery(?:Admin|Coverage|SplitEditor|Atlas)\.js/);
+  for (const suffix of ['Admin','Coverage','SplitEditor','Atlas'])
+    assert.equal(assets.has('/delivery'+suffix+'.js'),false);
+  assert.equal(body.split('id="dc-root"').length,2);
   assert.equal(body.split('src="/logisticsMapLocal.js"').length,2);
   assert.doesNotMatch(body,/never-render|delivery-yandex-map|<script[^>]+https?:/);
   assert.equal((body.match(/href="\/admin\/delivery\/runs"/g)||[]).length,1);
@@ -95,6 +98,13 @@ test('Логистика на ПК и телефоне работает с ло�
   assert.ok(await p.locator('#dc-result, .dc-result').count()>900);
   await checkWidth();
   await snap('desktop');
+  await p.selectOption('#dc-region','Московская область');
+  assert.ok(await p.locator('#dc-list .dc-result').count()>1);
+  await p.click('#dc-day [data-day="2"]');
+  await p.click('#dc-bulk');
+  assert.equal(await p.locator('#dc-chosen button').count(),await p.locator('#dc-list .dc-result').count());
+  await p.click('#dc-clear');
+  await p.click('#dc-day [data-day="0"]');
   await p.click('[data-ring=mk-mkad]');
   await p.click('#dc-clear');
   await p.locator('#dc-map canvas').click();
@@ -146,6 +156,25 @@ test('Логистика на ПК и телефоне работает с ло�
   await p.evaluate(()=>scrollTo(0,0));
   await snap('mobile');
   await checkWidth();
+  // Select a saved split, edit the route and rejoin it on mobile. Resetting the
+  // draft has to restore both the geometry and price with no write.
+  const part=saved[0].json.config.splits[0].id;
+  const partButton=p.locator('.dc-result[data-id="'+part+'"]');
+  await partButton.tap();
+  const quick=p.locator('.dc-quick').filter({has:p.locator('input[name=days][value="3"]:checked')}).first();
+  await quick.locator('summary').tap();
+  await quick.locator('[name=price]').fill('190.50');
+  await quick.locator('[name=active]').check();
+  await quick.locator('button[type=submit]').tap();
+  await p.waitForFunction(()=>document.querySelector('#dc-links').textContent.includes('190,5'));
+  await checkWidth();
+  await p.getByRole('button',{name:'Объединить с остатком'}).tap();
+  await partButton.waitFor({state:'detached'});
+  await p.tap('#da-reset');
+  await partButton.tap();
+  assert.doesNotMatch(await p.locator('#dc-links').innerText(),/190,5/);
+  assert.equal(saved.length,1);
+  await p.tap('#dc-clear');
   await tab('zones');
   await p.click('#da-new');
   await p.fill('#da-zone .da-editor:not([hidden]) [name=name]','Новый маршрут');

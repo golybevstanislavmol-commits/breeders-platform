@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 // Only loopback HTTP, synthetic customers and a private, disposable SQLite file.
 const test=require('node:test');
 const assert=require('node:assert/strict');
@@ -63,7 +64,7 @@ async function fixture(t){
   }
   async function issue(root,role,version='none'){
     const {body}=await visit('/roles',200,root,{role,action:'issue',version});
-    const password=body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+    const password=issuedPassword(body);
     return ()=>login('shadow.'+role,password);
   }
   const add=(session,kind,id=11)=>visit('/cart/add',303,session,{kind,id});
@@ -346,7 +347,7 @@ test('Приглашение и рабочий вход одного покуп�
   const [buyer]=customers;
   const grant=await visit('/history/access',200,await login('root'),{action:'issue',version:'none',
     uid:buyer.id,role:buyer.role,stamp:require('../history').stamp(buyer)});
-  const password=grant.body.match(/<label>Пароль<input readonly value="([\w-]{43})"/)[1];
+  const password=issuedPassword(grant.body);
   const personal=()=>login('customer.'+buyer.id,password);
   await add(await personal(),'breeder');
   await check(await login(buyer.phone),{});

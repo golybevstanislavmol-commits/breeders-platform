@@ -74,7 +74,7 @@ function Login({ screen, icon }: { screen: LoginProps; icon: ReactNode }) {
   </section>;
 }
 
-function Token({ value }: { value: string }) {
+export function Token({ value }: { value: string }) {
   return <input type="hidden" name="token" value={value} />;
 }
 

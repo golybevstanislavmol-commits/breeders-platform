@@ -34,7 +34,6 @@ const time = v => {
   const at=new Date(v);
   return Number.isFinite(at.getTime())?clock.format(at):'—';
 };
-const tokenField = token => html`<input type="hidden" name="token" value="${token}">`;
 const orderPath = id => /^[0-9]+$/.test(String(id)) ? '/orders/'+id : null;
 const buyerOf = ({order,related}) => {
   const d = order.details || {}, saved = related?.buyer || {};
@@ -46,25 +45,20 @@ const buyerOf = ({order,related}) => {
 const roles=require('./roles');
 const paths=require('./icons');
 const screens=require('./dist/server.cjs');
-const withIcons=render=>props=>new Markup(render({...props,paths}));
-const filterAdmin=withIcons(screens.filterAdmin);
-const discountAdmin=withIcons(screens.discountAdmin);
-const staffTasks=props=>new Markup(screens.staffTasks(props));
-const emptyFilters=withIcons(screens.emptyFilters);
-const customerHistory=withIcons(screens.customerHistory);
-const staffHeaders=withIcons(screens.staffHeaders);
-const staffOrderRow=withIcons(screens.staffOrderRow);
-const productThumb=withIcons(screens.productThumb);
-const staffList=withIcons(screens.staffList);
-const historyControls=withIcons(screens.historyControls);
-const catalogControls=withIcons(screens.catalogControls);
-const catalogSearch=withIcons(screens.catalogSearch);
-const catalogSuggestions=withIcons(screens.catalogSuggestions);
-const accountScreen=withIcons(screens.account);
-function icon(key,size=20){
-  if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
-  return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
-}
+const reactScreen=(name,props)=>new Markup(screens[name]({...props,paths}));
+const screen=name=>props=>reactScreen(name,props);
+const filterAdmin=screen('filterAdmin');
+const discountAdmin=screen('discountAdmin');
+const staffTasks=screen('staffTasks');
+const customerHistory=screen('customerHistory');
+const staffHeaders=screen('staffHeaders');
+const staffOrderRow=screen('staffOrderRow');
+const productThumb=screen('productThumb');
+const staffList=screen('staffList');
+const historyControls=screen('historyControls');
+const catalogSearch=screen('catalogSearch');
+const catalogSuggestions=screen('catalogSuggestions');
+const accountScreen=screen('account');
 function header(role,active,counts,tools){
   const outside=!!counts?.tools&&!tools;
   const href=!role?'/':roles.shopper(role)&&!counts?.home?'/catalog':undefined;
@@ -109,14 +103,9 @@ function frame(title, content, token, canCreate=false, role, counts, active=acti
   });
 }
 
-function modeBadge(training) {
-  if (training===true) return html`<span class="data-mode tag warn" data-mode="training">Данные для ознакомления</span>`;
-  return '';
-}
-
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-const accessScreen=withIcons(screens.access);
+const accessScreen=screen('access');
 const applicationPicker=(name,value)=>new Markup(screens.applicationPicker(name,value||''));
 function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false,smsAccess=false}={}) {
   const retry=error&&identifier&&typeof identifier==='string'&&identifier.length<=80?identifier:undefined;
@@ -132,11 +121,9 @@ function chooser(working=false){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
     manager:'Создание заказа и работа с клиентами',applicant:'Заявка на вступление в клуб',
     breeder:'Питомник и покупки для него',owner:'Питомец, календарь ухода и покупки'};
-  return frame('Кабинеты',html`<h1>Кабинеты</h1>
-    ${working?html`<p><a href="/login">Войти по телефону или логину сотрудника</a>. Ваш кабинет определится автоматически.</p>`:
-      html`<p>Для каждого кабинета нужен свой логин. Доступ выдаёт администратор.</p>`}
-    <div class="role-grid">${roles.names.map(key=>html`<a class="panel role-card" href="/roles/${key}">
-      <b>${roles.title(key)}</b><small>${about[key]}</small><span>Войти →</span></a>`)}</div>`);
+  return frame('Кабинеты',reactScreen('roleChooser',{
+    working,roles:roles.names.map(role=>({role,title:roles.title(role),description:about[role]}))
+  }));
 }
 
 function orderStage(order){
@@ -155,40 +142,28 @@ function documentState(row){
     'Сумма действующих строк требует сверки.';
   return 'Сумма документа 1С равна нулю. '+reason+(doc.posted?'':' Документ не проведён.');
 }
-function auditBadge(row) {
-  if (row.removed) return html`<span class="tag danger">Отсутствует на сайте</span>`;
-  if (row.pending) return html`<span class="tag syncing">Ожидается сверка</span>`;
-  if (row.failed) return html`<span class="tag danger">${row.ut ? 'Данные 1С устарели':'Ошибка чтения 1С'}</span>`;
-  if (require('./replay/evidence').invoiceReason(row)==='amount')return html`<span class="tag warn">Сверить счёт</span>`;
-  if (row.different) return html`<span class="tag warn">Расхождение</span>`;
-  if (!row.ut) return html`<span class="tag">Нет сверки</span>`;
-  return html`<span class="tag ready">Сумма совпадает</span>`;
+function badgeProps(row) {
+  if(row.removed)return {tone:'danger',text:'Отсутствует на сайте'};
+  if(row.pending)return {tone:'syncing',text:'Ожидается сверка'};
+  if(row.failed)return {tone:'danger',text:row.ut?'Данные 1С устарели':'Ошибка чтения 1С'};
+  if(require('./replay/evidence').invoiceReason(row)==='amount')return {tone:'warn',text:'Сверить счёт'};
+  if(row.different)return {tone:'warn',text:'Расхождение'};
+  if(!row.ut)return {text:'Нет сверки'};
+  return {tone:'ready',text:'Сумма совпадает'};
 }
-function source(name, state) {
-  const tone = {ready:'ready',error:'danger',syncing:'syncing',waiting:''};
-  return html`<span class="tag ${Object.hasOwn(tone,state) ? tone[state] : ''}">${name} · ${label(sourceNames,state)}</span>`;
+const auditBadge=row=>reactScreen('auditBadge',badgeProps(row));
+function source(name,state){
+  const tone={ready:'ready',error:'danger',syncing:'syncing',waiting:''};
+  return {tone:Object.hasOwn(tone,state)?tone[state]:'',text:name+' · '+label(sourceNames,state)};
 }
-function orderLink(row,manager,diagnostics) {
-  const create=manager&&require('./v2Checkout').pathFor(row);
-  const path = orderPath(row.id), buyer = buyerOf(row);
-  if(manager){
-    const client=require('./v2Checkout').buyerOf(row)||buyer;
-    return html`<li class="buyer-row"><div><strong>${client.name||'Без имени'}</strong>
-      <small>${client.phone}</small></div>
-      ${path&&html`<a href="${path}">Заказ № ${row.id}<small>${time(row.order.created_at)}</small></a>`}
-      ${create?html`<a class="manager-create" href="${create}">Создать заказ для клиента</a>`:
-        html`<small>Нет доступного профиля покупателя</small>`}</li>`;
-  }
-  return html`<li>${path && html`<a href="${path}" class="order-row">
-    <span class="ref">Заказ № ${row.id}<small>${time(row.order.created_at)}</small></span>
-    <span>${buyer.name || 'Без имени'}<small>${buyer.phone}</small></span>
-    <span>${orderStage(row.order)}<small>${row.draft ? 'Есть черновик изменений' : label(methods,row.order.details?.method)}</small></span>
-    <span class="amount">${rub(netCents(row.order))}</span>
-    <span>${diagnostics&&auditBadge(row)}</span>
-    <span class="updated">${time(row.changedAt)}<small>Версия ${row.revision}</small></span>
-  </a>`}</li>`;
+function orderRow(row,manager,diagnostics){
+  if(row.origin==='archive')return require('./historyView').rowProps(row);
+  const client=manager&&require('./v2Checkout').buyerOf(row)||buyerOf(row);
+  const basic={path:orderPath(row.id),name:client.name||'Без имени',phone:client.phone,number:row.id,date:time(row.order.created_at)};
+  if(manager)return {...basic,buyer:true,create:require('./v2Checkout').pathFor(row)};
+  return {...basic,status:orderStage(row.order),detail:row.draft?'Есть черновик изменений':label(methods,row.order.details?.method),
+    amount:rub(netCents(row.order)),badge:diagnostics?badgeProps(row):undefined,changed:time(row.changedAt),revision:row.revision};
 }
-
 function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,trials,role,phoneNonce,unified,archiveWaiting}) {
   const empty = q ? 'По этому запросу заказы не найдены.' :
     status.source==='waiting' ? 'Заказы появятся после подключения базы данных.' :
@@ -197,60 +172,32 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
   const pages = Math.ceil(total/pageSize);
   const title=manager?'Создать заказ':'Заказы';
   const diagnostics=role==='admin'||!role&&status.training===true;
-  const context=manager&&html`<input type="hidden" name="manager" value="1">`;
-  const navigate = (title, target) => html`<form action="/search" method="post">
-      ${tokenField(token)}${context}<input type="hidden" name="q" value="${q}">
-      <button class="quiet" name="page" value="${target}">${title}</button></form>`;
-  return frame(title,html`
-    <div class="heading archive-head"><div><h1>${title}</h1>
-      ${manager?html`<p>Выберите клиента по его прошлому заказу.</p>`:
-        html`${modeBadge(status.training)}<p>${status.syncedAt ? 'Последняя синхронизация · '+time(status.syncedAt) : 'Данные ещё не загружены'}</p>`}</div>
-      ${!manager&&roles.staff(role)&&html`<a class="new-order" href="/manager/v2-orders">Создать заказ</a>`}
-      ${!manager&&(!role||role==='admin')&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM · 27 задач</a>${source('Заказы',status.source)}${source('1С',status.onec)}</div>`}
-    </div>
-    ${status.source==='error' && status.syncedAt && html`<p role="alert">Обновить заказы не удалось. Показаны данные последней успешной синхронизации.</p>`}
-    ${diagnostics&&status.failed > 0 && html`<p role="alert">Не удалось обновить документы 1С. Число затронутых заказов · ${status.failed}. Сведения по ним могут быть неполными или устаревшими.</p>`}
-    ${trials?.length>0&&html`<details class="panel"><summary>Черновики заказов и заявок · последние ${trials.length}</summary>
-      ${trials.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${r.draft?'Заявка без цен':rub(cents(r.total))} · ${time(r.created)}</a></p>`)}</details>`}
-    ${!manager&&diagnostics&&html`<section class="stats" aria-label="Сводка">
-      <div>Заказов<strong>${unified?.total??status.count}</strong></div><div>Изменений<strong>${status.changes}</strong></div>
-      <div>Расхождений<strong class="${status.different ? 'alert' : ''}">${status.different}</strong></div>
-    </section>`}
-    ${unified&&require('./historyView').controls(unified,role)}
-    ${archiveWaiting&&html`<p role="status">Обновляем историю. Пока доступны не все заказы.</p>`}
-    <section aria-label="Список заказов" class="panel grid">
-      <form method="post" action="/search" class="search" role="search" autocomplete="off">
-        ${tokenField(token)}${context}<input type="hidden" name="page" value="1">
-        ${manager&&html`<label for="query">Найти клиента</label>`}
-        <input id="query" name="q" type="search" data-phone="search" maxlength="120" value="${q}" aria-label="${manager?'Найти клиента':'Поиск заказов'}"
-          placeholder="${manager?'Имя, телефон или № заказа':'Номер, имя, телефон или адрес'}">
-        <button>Найти</button>${q && html`<a href="${manager?'/manager/v2-orders':'/'}">Сбросить</a>`}
-      </form>
-      ${phoneMask(phoneNonce)}
-      ${q && html`<p class="found">Найдено · ${total}</p>`}
-      ${rows.length ? html`${!manager&&html`<div class="order-row labels">
-        <span>Заказ</span><span>Покупатель</span><span>Статус</span><span class="amount">Сумма</span><span>Проверка</span><span>Подробности</span>
-      </div>`}<ul class="orders">${rows.map(row=>row.origin==='archive'?require('./historyView').row(row):orderLink(row,manager&&status.training===false,diagnostics))}</ul>` : html`<p class="empty">${empty}</p>`}
-      ${pages>1 && html`<nav class="pager" aria-label="Страницы">
-        ${page>1 && navigate('Назад',page-1)}<span>${page} из ${pages}</span>${page<pages && navigate('Далее',page+1)}
-      </nav>`}
-    </section>`,token,!manager&&status.training===false,role);
+  const content=reactScreen('orderRegister',{
+    title,manager,training:status.training===true,sync:status.syncedAt?'Последняя синхронизация · '+time(status.syncedAt):'Данные ещё не загружены',
+    create:!manager&&roles.staff(role),sources:!manager&&(!role||role==='admin')?[source('Заказы',status.source),source('1С',status.onec)]:undefined,
+    stale:status.source==='error'&&!!status.syncedAt,failed:diagnostics?status.failed:0,
+    trials:trials?.map(r=>({href:'/manager/v2-orders/'+r.id,label:r.buyer+' · '+(r.draft?'Заявка без цен':rub(cents(r.total)))+' · '+time(r.created)})),
+    stats:!manager&&diagnostics?{count:unified?.total??status.count,changes:status.changes,different:status.different}:undefined,
+    history:unified&&require('./historyView').controlsProps(unified,role),waiting:!!archiveWaiting,
+    rows:rows.map(row=>orderRow(row,manager&&status.training===false,diagnostics)),page,pages,token,phoneNonce,q,total,empty
+  });
+  return frame(title,content,token,!manager&&status.training===false,role);
 }
 
 function fields(pairs) {
-  return html`<dl>${pairs.filter(([,v]) => !missing(v)).map(([k,v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+  return pairs.filter(([,value])=>!missing(value)).map(([name,value])=>[name,String(value)]);
 }
 function settlement(row) {
   const r = row.related || {}, u = r.ut_payment;
   const attempts = items(r.payments);
   if (!attempts.length && r.payment) attempts.push(r.payment);
-  return html`${fields([['Зачтено в 1С',number(u?.paid) ? rub(u.paid) : null],
-      ['Остаток в 1С',number(u?.due) ? rub(u.due) : null]])}
-    ${attempts.map(p => html`<div class="entry">${fields([['Платёж',p.bank_number],['Состояние',p.bank_state || p.state],
-      ['Сумма',rub(p.amount_kopecks)],['Возвращено',number(p.refunded_kopecks) ? rub(p.refunded_kopecks) : null],
-      ['Дата оплаты',p.paid_at && time(p.paid_at)]])}</div>`)}
-    ${items(r.points).map(p => html`<div class="entry">Баллы · ${p.amount} <small>${time(p.created_at)} · ${p.comment || p.reason}</small></div>`)}
-  `;
+  return reactScreen('orderSettlement',{
+    totals:fields([['Зачтено в 1С',number(u?.paid)?rub(u.paid):null],['Остаток в 1С',number(u?.due)?rub(u.due):null]]),
+    payments:attempts.map(p=>fields([['Платёж',p.bank_number],['Состояние',p.bank_state||p.state],
+      ['Сумма',rub(p.amount_kopecks)],['Возвращено',number(p.refunded_kopecks)?rub(p.refunded_kopecks):null],
+      ['Дата оплаты',p.paid_at&&time(p.paid_at)]])),
+    points:items(r.points).map(p=>({amount:p.amount,note:time(p.created_at)+' · '+(p.comment||p.reason||'')}))
+  });
 }
 function comparison(row,source=false) {
   const {order:o,related:r} = row;
@@ -258,69 +205,47 @@ function comparison(row,source=false) {
   const {invoiceReason,reasons}=require('./replay/evidence');
   const problem=!row.pending&&invoiceReason(row);
   const net = netCents(o);
-  return html`<section class="panel" id="reconcile"><div class="heading"><h2>${source?'Сверка исходного заказа с 1С':'Сверка с 1С'}</h2></div>
-    ${fields([['Заказ в УТ',ut?.number || r?.ut?.number],[source?'Исходная сумма заказа':'Итого с учётом баллов и доставки',rub(net)],
-      ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed && net != null && number(ut?.totalCents) ? rub(ut.totalCents-net) : null],
-      ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]])}
-    ${problem&&html`<p role="alert">${reasons[problem]}. До сверки с бухгалтерией не запрашивайте оплату.</p>`}
-    ${amounts(o)?.provisional && html`<p>Стоимость доставки пока неизвестна. Итог предварительный.</p>`}
-    ${!v2(o)&&!row.failed&&amounts(o)?.fee>0&&amounts(o)?.goods===ut?.totalCents&&html`<p>Сумма документа совпадает с суммой товаров. На сайте доставка учтена отдельно.</p>`}
-    ${row.failed && html`<p role="alert">${ut ? 'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.' : 'Не удалось прочитать документ 1С. Сверка пока недоступна.'}</p>`}
-    ${row.pending&&html`<p>Заказ обновился. Ждём повторного чтения документа 1С.</p>`}
-    ${!row.pending && !row.failed && !ut && html`<p>${r?.ut?.ref ? 'Документ 1С ещё не прочитан.' : 'У заказа пока нет связи с документом 1С.'}</p>`}
-    ${ut && html`<p>${ut.deleted ? 'Документ помечен на удаление' : ut.posted ? 'Документ проведён' : 'Документ не проведён'}</p>`}
-    ${items(ut?.items).length > 0 && html`<details class="entry">
-      <summary>Строки документа 1С · ${ut.items.length}</summary>
-      ${items(ut.items).map(i => html`<div class="entry">
-        <b>Строка ${i.line} · ${rub(i.amountCents)}</b>${i.cancelled && ' · Отменена'}
-        <small>Упаковок · ${i.packs} · Единиц · ${i.quantity}</small>
-        <small>Товар · ${i.product}</small>
-        ${i.warehouse && html`<small>Склад · ${i.warehouse}</small>`}
-        ${i.series && html`<small>Серия · ${i.series}</small>`}
-      </div>`)}
-    </details>`}
-    ${items(ut?.invoices).map(i => html`<div class="entry">Счёт № ${i.number} · ${rub(i.totalCents)}
-      <small>${i.annulled || i.deleted ? 'Аннулирован' : i.posted ? 'Проведён' : 'Не проведён'}</small></div>`)}
-  </section>`;
+  const total=amounts(o);
+  return {title:source?'Сверка исходного заказа с 1С':'Сверка с 1С',
+    fields:fields([['Заказ в УТ',ut?.number||r?.ut?.number],[source?'Исходная сумма заказа':'Итого с учётом баллов и доставки',rub(net)],
+      ['Документ 1С',rub(ut?.totalCents)],['Разница (1С − сайт)',!row.failed&&net!=null&&number(ut?.totalCents)?rub(ut.totalCents-net):null],
+      ['Статус в УТ',ut?.status],['Отгрузка',ut?.shippingDate?.slice(0,10)],['Версия 1С',ut?.version]]),
+    alerts:[problem&&reasons[problem]+'. До сверки с бухгалтерией не запрашивайте оплату.',
+      row.failed&&(ut?'Обновить документ 1С не удалось. Суммы и статусы приведены по последней сохранённой копии.':
+        'Не удалось прочитать документ 1С. Сверка пока недоступна.')].filter(Boolean),
+    messages:[total?.provisional&&'Стоимость доставки пока неизвестна. Итог предварительный.',
+      !v2(o)&&!row.failed&&total?.fee>0&&total.goods===ut?.totalCents&&'Сумма документа совпадает с суммой товаров. На сайте доставка учтена отдельно.',
+      row.pending&&'Заказ обновился. Ждём повторного чтения документа 1С.',
+      !row.pending&&!row.failed&&!ut&&(r?.ut?.ref?'Документ 1С ещё не прочитан.':'У заказа пока нет связи с документом 1С.'),
+      ut&&(ut.deleted?'Документ помечен на удаление':ut.posted?'Документ проведён':'Документ не проведён')].filter(Boolean),
+    lines:items(ut?.items).map(i=>({line:i.line,sum:rub(i.amountCents),cancelled:!!i.cancelled,packs:i.packs,quantity:i.quantity,
+      product:i.product,warehouse:i.warehouse,series:i.series})),
+    invoices:items(ut?.invoices).map(i=>({number:i.number,total:rub(i.totalCents),
+      status:i.annulled||i.deleted?'Аннулирован':i.posted?'Проведён':'Не проведён'}))
+  };
 }
 function experiment(row,token,error) {
-  const path = orderPath(row.id), value = row.draft || row.order;
-  const options = ['new','confirmed','shipped','delivered','cancelled'];
-  return html`<section class="panel experiment"><h2>Черновик изменений</h2>
-    <p>Черновик не меняет заказ и документы 1С. При обновлении заказа черновик сбросится.</p>
-    ${row.draft && html`<div class="result"><b>Сохранённые изменения</b>
-      ${fields([['Статус',label(statusNames,value.status)],['Сумма',rub(cents(value.total))],['Заметка',value.note]])}</div>`}
-    ${error && html`<p role="alert">${error}</p>`}
-    ${row.removed || !path ? html`<p>Изменения недоступны.</p>` : html`<form method="post" action="${path}/draft" autocomplete="off">
-      ${tokenField(token)}<input type="hidden" name="revision" value="${row.revision}">
-      <label>Статус<select name="status" required>
-        ${!options.includes(value.status) && html`<option value="">Выберите статус</option>`}
-        ${options.map(s => html`<option value="${s}"${value.status===s && html` selected`}>${statusNames[s]}</option>`)}
-      </select></label>
-      <label>${v2(row.order)?'Итог в рублях после списания баллов':'Сумма товаров в рублях до списания баллов'}<input name="total" inputmode="decimal" maxlength="13" pattern="[0-9]{1,10}([.,][0-9]{1,2})?" required value="${value.total}"></label>
-      <label>Заметка<textarea rows="3" maxlength="500" name="note">${row.draft?.note}</textarea></label>
-      <div class="actions"><button name="action" value="save">Сохранить черновик</button>
-        ${row.draft && html`<button class="quiet" name="action" value="clear" formnovalidate>Сбросить</button>`}
-      </div></form>`}
-  </section>`;
+  const path=orderPath(row.id),value=row.draft||row.order;
+  const options=['new','confirmed','shipped','delivered','cancelled'].map(key=>[key,statusNames[key]]);
+  if(!options.some(([s])=>s===value.status))options.unshift(['','Выберите статус']);
+  return {error,token,options,status:value.status,total:value.total,note:row.draft?.note,revision:row.revision,
+    action:!row.removed&&path?path+'/draft':undefined,
+    saved:row.draft&&fields([['Статус',label(statusNames,value.status)],['Сумма',rub(cents(value.total))],['Заметка',value.note]]),
+    label:v2(row.order)?'Итог в рублях после списания баллов':'Сумма товаров в рублях до списания баллов'};
 }
 function log(row,history) {
-  const changes = items(row.events).sort((a,b) => Date.parse(b.created) - Date.parse(a.created));
-  const versions = items(history).sort((a,b) => b.revision-a.revision);
-  return html`
-    ${changes.map(e => html`<article class="entry"><b>${time(e.created)}</b> · ${e.actor_name || (e.source==='onec'?'1С':'Сайт')}
-      ${e.status && html`<p>${e.from_status && e.from_status!==e.status ? label(statusNames,e.from_status)+' → ' : ''}${label(statusNames,e.status)}</p>`}
-      ${e.note && html`<p>${e.note}</p>`}
-      ${items(e.changes).map(c => html`<div><b>${c.label}</b><small>${missing(c.from)?'—':c.from} → ${missing(c.to)?'—':c.to}</small></div>`)}
-    </article>`)}
-    ${versions.length>0 && html`<h3>Предыдущие версии копии</h3>`}${versions.map(h => html`<details class="entry">
-      <summary>Версия ${h.revision} · ${time(h.changedAt)} · ${h.removed?'Отсутствует на сайте':label(statusNames,h.order.status)}</summary>
-      ${fields([['После баллов',rub(netCents(h.order))],['Баллы',h.order.points_used],['Покупатель',buyerOf(h).name],
+  const changes=items(row.events).sort((a,b)=>Date.parse(b.created)-Date.parse(a.created));
+  const versions=items(history).sort((a,b)=>b.revision-a.revision);
+  return reactScreen('priorChanges',{
+    changes:changes.map(e=>({at:time(e.created),actor:e.actor_name||(e.source==='onec'?'1С':'Сайт'),note:e.note,
+      status:e.status&&(e.from_status&&e.from_status!==e.status?label(statusNames,e.from_status)+' → ':'')+label(statusNames,e.status),
+      fields:items(e.changes).map(c=>[c.label,(missing(c.from)?'—':c.from)+' → '+(missing(c.to)?'—':c.to)])})),
+    versions:versions.map(h=>({title:'Версия '+h.revision+' · '+time(h.changedAt)+' · '+(h.removed?'Отсутствует на сайте':label(statusNames,h.order.status)),
+      fields:fields([['После баллов',rub(netCents(h.order))],['Баллы',h.order.points_used],['Покупатель',buyerOf(h).name],
         ['Телефон',buyerOf(h).phone],['Адрес',h.order.address],['Статус склада',h.order.warehouse_status],
-        ['Документ 1С',h.ut?.number],['Сумма 1С',rub(h.ut?.totalCents)],['Статус 1С',h.ut?.status]])}
-      ${items(h.order.items).map(i => html`<p>${i.name || i.sku} · ${i.qty} × ${rub(cents(i.price))}</p>`)}
-    </details>`)}
-  `;
+        ['Документ 1С',h.ut?.number],['Сумма 1С',rub(h.ut?.totalCents)],['Статус 1С',h.ut?.status]]),
+      items:items(h.order.items).map(i=>(i.name||i.sku||'')+' · '+i.qty+' × '+rub(cents(i.price)))}))
+  });
 }
 function invoicePanel(row,history,diagnostic){
   const d=require('./replay/discrepancy').discrepancy(row,history,diagnostic);
@@ -333,28 +258,20 @@ function invoicePanel(row,history,diagnostic){
     unresolved:'По доступным версиям нельзя установить, какой документ изменили первым.'
   };
   const x=d.detail;
-  return html`<section class="panel ll-invoice" id="invoice"><h2>Счёт и заказ в 1С</h2>
-    <div class="ll-mast"><div><small>Разница в суммах</small><strong>${rub(Math.abs(d.delta))}</strong></div>${icon("git-compare-arrows",30)}</div>
-    <p class="alert">Счёт на ${rub(Math.abs(d.delta))} ${d.delta>0?'больше':'меньше'} заказа.</p>
-    ${fields([['Сайт с учётом доставки и баллов',rub(d.site)],['Заказ '+(d.number||'1С'),rub(d.order)],
+  return {amount:rub(Math.abs(d.delta)),greater:d.delta>0,explanation:explain[d.reason],
+    fields:fields([['Сайт с учётом доставки и баллов',rub(d.site)],['Заказ '+(d.number||'1С'),rub(d.order)],
       ['Счёт '+(d.invoice||'1С'),rub(d.bill)],['Активные строки',rub(d.active)],
-      ['Оплачено по расчётам 1С',rub(d.paid)],['Остаток по расчётам 1С',rub(d.due)]])}
-    <p>${explain[d.reason]}</p>
-    ${d.notice?.[2]!=null&&html`<p class="${d.notice[2]!==d.order?'alert':''}">Указание курьеру при сверке · ${rub(d.notice[2])}.${d.notice[2]!==d.order?' Сумма отличается от заказа. Перед сбором нужна проверка.':''}</p>`}
-    ${d.changed&&!d.traced&&html`<p>По записи журнала точный состав изменения не установлен.</p>`}
-    ${d.traced&&html`<h3>Из чего сложилась разница</h3>${d.changed.items.map(([a,b,from,to,sku])=>
-      html`<p>${sku?'Артикул '+sku:'Строка товара'} · ${a===b?a+' шт.':a+' → '+b+' шт.'} · ${rub(from)} → ${rub(to)} · изменение на ${rub(to-from)}</p>`)}
-      <p>Изменения строк в сумме совпадают с разницей между документами.</p>`}
-    ${x?.sales?.state==='verified'?html`<p>По строкам этого заказа в найденных реализациях · ${rub(x.sales.totalCents)}</p>
-      ${x.sales.documents.map(s=>html`<p>Реализация № ${s.number} от ${s.date.slice(0,10)} · ${rub(s.amountCents)}</p>`)}`:
-      html`<p>Сумма по реализациям не подтверждена.</p>`}
-    ${d.changed&&html`<p>${time(d.changed.at)} · Товары ${rub(d.changed.goods[0])} → ${rub(d.changed.goods[1])}</p>`}
-    ${d.cancelled.map(([line,qty,value])=>html`<p>Отменено · строка ${line} · ${qty} уп. · ${rub(value)}</p>`)}
-    ${x?.state==='verified'?fields([['График заказа',rub(x.orderScheduleCents)],['График счёта',rub(x.invoiceScheduleCents)],
-      ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):
-      html`<p>Сверка обоих графиков пока не подтверждена.</p>`}
-    <p>Счёт сам по себе не подтверждает оплату. До выяснения расхождения не запрашивайте оплату повторно.</p>
-  </section>`;
+      ['Оплачено по расчётам 1С',rub(d.paid)],['Остаток по расчётам 1С',rub(d.due)]]),
+    notice:d.notice?.[2]!=null?rub(d.notice[2]):undefined,warning:d.notice?.[2]!==d.order,untraced:!!d.changed&&!d.traced,
+    differences:d.traced?d.changed.items.map(([a,b,from,to,sku])=>(sku?'Артикул '+sku:'Строка товара')+' · '+
+      (a===b?a+' шт.':a+' → '+b+' шт.')+' · '+rub(from)+' → '+rub(to)+' · изменение на '+rub(to-from)):[],
+    sales:x?.sales?.state==='verified'?['По строкам этого заказа в найденных реализациях · '+rub(x.sales.totalCents),
+      ...x.sales.documents.map(s=>'Реализация № '+s.number+' от '+s.date.slice(0,10)+' · '+rub(s.amountCents))]:undefined,
+    changes:[d.changed&&time(d.changed.at)+' · Товары '+rub(d.changed.goods[0])+' → '+rub(d.changed.goods[1]),
+      ...d.cancelled.map(([line,qty,value])=>'Отменено · строка '+line+' · '+qty+' уп. · '+rub(value))].filter(Boolean),
+    schedule:x?.state==='verified'?fields([['График заказа',rub(x.orderScheduleCents)],['График счёта',rub(x.invoiceScheduleCents)],
+      ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):undefined
+  };
 }
 function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry}) {
   const info=staffEntry||require('./staffOrder').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
@@ -364,17 +281,11 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
   const hidden=row.related?.buyer?.stopped||row.related?.buyer?.unavailable;
   const card=require('./orderCard'),d=o.details||{},a=amounts(o),buyer=buyerOf(row);
   const repeat=edit?.canRepeat??require('./orderActions').canRepeat(o.items);
-  const actions=html`${create&&html`<a href="${create}">Создать заказ для клиента</a>
-    ${uid&&html`<a href="/history/u${uid}">История клиента</a>`}
-    ${role==='admin'&&html`<form method="post" action="/preview">${tokenField(token)}
-      <input type="hidden" name="q" value="№ ${row.id}">
-      <button class="quiet" name="action" value="search">Посмотреть кабинет клиента</button></form>`}
-    ${repeat&&card.repeat(row.id)}`}`;
-  const notices=html`
-    ${row.removed && html`<p role="alert">Заказ недоступен. Показана последняя сохранённая копия.</p>`}
-    ${admin&&documentState(row)&&html`<p role="alert">${documentState(row)} Проверьте документ перед обработкой.</p>`}
-  `;
-  const meta=html`${modeBadge(row.training)}${!restricted&&row.revision!=null&&html`<small>Версия ${edit?.local?edit.version:row.revision} · ${time(edit?.history?.[0]?.at||row.changedAt)}</small>`}`;
+  const actions=create&&reactScreen('orderLinks',{create,profile:uid&&'/history/u'+uid,
+    preview:role==='admin'&&{token,query:'№ '+row.id},repeat:repeat&&card.repeatUrl(row.id)});
+  const notices=reactScreen('orderNotices',{removed:!!row.removed,warning:admin&&documentState(row)});
+  const meta=reactScreen('orderMeta',{training:row.training===true,version:!restricted&&row.revision!=null?
+    'Версия '+(edit?.local?edit.version:row.revision)+' · '+time(edit?.history?.[0]?.at||row.changedAt):undefined});
   const other=d.recipientOther||d.for_other,seeDetails=!hidden&&(!restricted||edit?.modifiedContent);
   const body=card.render({...info,phone:buyer.phone||info.phone,address:o.address||d.address||info.address,
     manager:info.manager||d.managerName,date:info.date||o.created_at},{
@@ -388,22 +299,12 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
       ['Маршрут',!hidden&&(d.route||d.delivery?.route)],['Заметка менеджера',!hidden&&!restricted&&o.manager_note]],
     goods:a?.goods,fee:a?.fee,price:[['Списано баллов',Number(o.points_used)?o.points_used:null],
       ['В том числе повторный выезд',number(d.redeliveryCents)?rub(d.redeliveryCents):null]],
-    settlement:!restricted&&settlement(row),below:!restricted&&html`
-      ${invoicePanel(original,history,diagnostic)}
-      <details class="panel oc-diagnostics" ${(original.different||original.failed||original.pending)&&'open'}>
-        <summary>Сверка с 1С</summary>
-        ${comparison(original,edit?.local)}
-      </details>
-      ${row.training===true&&!edit&&experiment(row,token,error)}`
+    settlement:!restricted&&settlement(row),below:!restricted&&reactScreen('orderReview',{
+      bill:invoicePanel(original,history,diagnostic),open:!!(original.different||original.failed||original.pending),
+      review:comparison(original,edit?.local),draft:row.training===true&&!edit&&experiment(row,token,error)
+    })
   });
   return frame('Карточка заказа',body,token,row.training===false,role);
-}
-function registerSummary(a){
-  const info=require('./replay/archiveReview').stats(a);
-  if(!info)return '';
-  return html`<p>Частичная оплата в архиве · ${info.partial}. Переплата · ${info.extra}. Требуют разбора корректировок или сторно · ${info.adjustment}.</p>
-    ${info.batches>0&&html`<p>Проверка документов 1С · ${info.done} из ${info.batches} групп. Движения проверены по ${info.read} заказам, остатки подтверждены по ${info.checked}.</p>
-      ${info.failed>0&&html`<p role="alert">Не завершено групп · ${info.failed}.</p>`}`}`;
 }
 const trials={
   'SKU-01':'Цена применяется в заданной группе. Если цены нет, итог заказа определит менеджер.',
@@ -422,68 +323,56 @@ function archiveTask(a,id,t){
   const v=a?.review,x=t.trial;
   const movements=(v?.movements||[]).filter(m=>id==='PAY-04'?m.state==='partial'||m.multiple:
     id==='PAY-06'?m.state==='extra'||m.multiple:id.startsWith('RET-')&&(m.returnDocument||m.adjustment));
-  return html`${id==='SKU-01'&&(v?.prices||[]).map(p=>html`<p>${p.number} · строк с действующим видом цены в справочнике 1С · ${p.confirmed} из ${p.lines}. Привязка к группе V2 требует отдельного подтверждения.</p>`)}
-    ${movements.slice(0,3).map(m=>html`<p>${m.number} · ${m.returnDocument?'Возврат в движениях 1С. Приёмка и выплата проверяются отдельно.':m.adjustment?'Корректировка в движениях 1С. Причина требует проверки.':
-      html`Сумма ${rub(m.totalCents)}, зачтено ${rub(m.paidCents)}, ${m.dueCents<0?'переплата':'остаток'} ${rub(Math.abs(m.dueCents))}. Платёжных документов · ${m.operations.length}. Это не подтверждает отдельные списания банка.`}</p>`)}
-    ${x&&html`<h3>Пример расчёта · ${x.number}</h3>
-      <p>Заказ на ${rub(x.totalCents)}.${id==='SKU-01'?' Цена единицы в архиве · '+rub(x.priceCents)+'.':''}
-      ${id.startsWith('RET-')?' Строка · '+x.qty+' шт. на '+rub(x.amountCents)+'.':''}</p>
-      <p>Условия смоделированы в копии. ${trials[id]}</p>`}`;
+  return {notes:[
+    ...(id==='SKU-01'?v?.prices||[]:[]).map(p=>p.number+' · строк с действующим видом цены в справочнике 1С · '+p.confirmed+' из '+p.lines+
+      '. Привязка к группе V2 требует отдельного подтверждения.'),
+    ...movements.slice(0,3).map(m=>m.number+' · '+(m.returnDocument?'Возврат в движениях 1С. Приёмка и выплата проверяются отдельно.':
+      m.adjustment?'Корректировка в движениях 1С. Причина требует проверки.':
+      'Сумма '+rub(m.totalCents)+', зачтено '+rub(m.paidCents)+', '+(m.dueCents<0?'переплата':'остаток')+' '+rub(Math.abs(m.dueCents))+
+      '. Платёжных документов · '+m.operations.length+'. Это не подтверждает отдельные списания банка.'))
+  ],trial:x&&{number:x.number,conditions:trials[id],description:'Заказ на '+rub(x.totalCents)+'.'+
+    (id==='SKU-01'?' Цена единицы в архиве · '+rub(x.priceCents)+'.':'')+
+    (id.startsWith('RET-')?' Строка · '+x.qty+' шт. на '+rub(x.amountCents)+'.':'')}};
 }
 function historyPanel(h){
-  if(!h)return '';
-  const a=h.archive;
-  return html`<section class="panel" id="history"><h2>История 11 задач</h2>
-    <p>Предыдущих версий · ${h.versions}. Событий сайта · ${h.events}. Попыток оплаты · ${h.attempts}.</p>
-    ${a?.available?html`<p>Архив 1С на ${time(a.at)} · заказов ${a.scanned}, с расчётами ${a.settlements}. Для проверки отобрано ${a.sample.length}.</p>`:
-      html`<p>${a?.failed?'Ошибка чтения архива 1С.':'В этом источнике нет доступного архива 1С.'}</p>`}
-    ${(h.errors>0||h.priorInvalid>0)&&html`<p role="alert">Ошибок проверки · ${h.errors}. Не разобрано версий · ${h.priorInvalid}.</p>`}
-    ${registerSummary(a)}
-    <p>Раскройте задачу, чтобы увидеть примеры. Подсказки помогают искать документы. Результат моделирования не подтверждает, что событие произошло.</p>
-    ${h.disputes.map(d=>html`<p><a href="${orderPath(d.id)}">Заказ № ${d.id}</a> · ${rub(d.order)}, счёт · ${rub(d.bill)}. Разница · ${rub(d.delta)}.</p>`)}
-  </section>`;
+  if(!h)return;
+  const a=h.archive,info=require('./replay/archiveReview').stats(a);
+  return {paragraphs:[
+    'Предыдущих версий · '+h.versions+'. Событий сайта · '+h.events+'. Попыток оплаты · '+h.attempts+'.',
+    a?.available?'Архив 1С на '+time(a.at)+' · заказов '+a.scanned+', с расчётами '+a.settlements+'. Для проверки отобрано '+a.sample.length+'.':
+      a?.failed?'Ошибка чтения архива 1С.':'В этом источнике нет доступного архива 1С.',
+    info&&'Частичная оплата в архиве · '+info.partial+'. Переплата · '+info.extra+'. Требуют разбора корректировок или сторно · '+info.adjustment+'.',
+    info?.batches>0&&'Проверка документов 1С · '+info.done+' из '+info.batches+' групп. Движения проверены по '+info.read+' заказам, остатки подтверждены по '+info.checked+'.'
+  ].filter(Boolean),warnings:[
+    (h.errors>0||h.priorInvalid>0)&&'Ошибок проверки · '+h.errors+'. Не разобрано версий · '+h.priorInvalid+'.',
+    info?.batches>0&&info.failed>0&&'Не завершено групп · '+info.failed+'.'
+  ].filter(Boolean),disputes:h.disputes.map(d=>({href:orderPath(d.id),text:'Заказ № '+d.id,
+    note:rub(d.order)+', счёт · '+rub(d.bill)+'. Разница · '+rub(d.delta)+'.'}))};
 }
 function historyTask(h,id){
   const t=h?.tasks[id];
-  if(!t)return '';
+  if(!t)return;
   const labels=require('./replay/history').historyLabels,a=h.archive;
-  const example=x=>html`<p><a href="${orderPath(x.id)}">№ ${x.id}</a> · версия ${x.revision} · ${labels[x.code]}</p>`;
-  return html`<h3>Заказы и их история</h3>
-    <p>Заказов с фактами · ${t.facts}. Из них с расхождениями · ${t.conflicts}. Подсказок · ${t.cues}.</p>
-    ${t.examples.length>0&&html`<b>Факты сайта</b>${t.examples.map(example)}`}
-    ${t.candidates.length>0&&html`<b>Требуют подтверждения</b>${t.candidates.map(example)}`}
-    ${a?.matched?.[id]>0&&html`<p>Подтверждено в архиве 1С · ${a.matched[id]} · ${a.numbers[id].join(', ')}</p>`}
-    ${a?.hints?.[id]?.count>0&&html`<p>Подсказки архива · ${a.hints[id].count} · ${a.hints[id].numbers.join(', ')}</p>`}
-    ${archiveTask(a,id,t)}
-    <p>Проверки прошлых версий · ${t.priorRuns}. На архивных заказах · ${t.archiveRuns}.</p>`;
-}
-function financialDifferences(diffs=[],links){
-  if(!diffs.length)return '';
-  const current=diffs.filter(d=>!d.cancelled),cancelled=diffs.filter(d=>d.cancelled);
-  const rows=items=>items.map(v=>html`<p>${links([v.id])} · Сайт ${rub(v.site)} · Заказ 1С ${rub(v.total)} · Счёт ${rub(v.bill)}
-    ${Object.hasOwn(v,'printed')&&html` · Указание курьеру ${rub(v.printed)}`}</p>`);
-  return html`<article class="integration"><h3>Суммы для сверки</h3>
-    <p>До запроса оплаты сверьте поступления и актуальную сумму. Прочерк означает, что однозначной суммы нет.</p>
-    ${current.length>0&&html`<h4>Действующие заказы · ${current.length}</h4>${rows(current)}`}
-    ${cancelled.length>0&&html`<h4>Отменённые заказы · ${cancelled.length}</h4>
-      <p>Деньги по этим заказам собирать нельзя. Если сумма осталась в указании курьеру, проверьте отмену доставки.</p>
-      ${rows(cancelled)}`}
-  </article>`;
+  const example=x=>({href:orderPath(x.id),text:'№ '+x.id,note:'версия '+x.revision+' · '+labels[x.code]});
+  const archive=archiveTask(a,id,t);
+  return {summary:'Заказов с фактами · '+t.facts+'. Из них с расхождениями · '+t.conflicts+'. Подсказок · '+t.cues+'.',
+    examples:t.examples.map(example),candidates:t.candidates.map(example),
+    notes:[a?.matched?.[id]>0&&'Подтверждено в архиве 1С · '+a.matched[id]+' · '+a.numbers[id].join(', '),
+      a?.hints?.[id]?.count>0&&'Подсказки архива · '+a.hints[id].count+' · '+a.hints[id].numbers.join(', '),
+      ...archive.notes].filter(Boolean),trial:archive.trial,
+    prior:'Проверки прошлых версий · '+t.priorRuns+'. На архивных заказах · '+t.archiveRuns+'.'};
 }
 function stockComparison(data,changes=[]){
   const label=require('../src/warehouseLabel');
   const {productUrl}=require('./catalogView');
   const grouped=Map.groupBy(changes,change=>change.id);
-  return html`<p>Копия каталога · ${time(data.catalogAt)}. Снимок остатков на витрине · ${data.latest?time(data.latest):'нет данных'}.</p>
-    ${(data.missing>0||data.partial>0)&&html`<p>Если по складу нет данных, на витрине показываем 0. В сверке такой ноль не учитываем.</p>`}
-    ${changes.length>0&&html`<details><summary>Изменения по складам · ${changes.length}</summary>
-      <p>Количество упаковок в копии каталога и на витрине. Снимки сделаны в разное время. Изменения могут быть связаны с продажами и поставками.</p>
-      ${Array.from(grouped.values(),rows=>{
-        const [p]=rows;
-        return html`<p>${p.sku?html`<a href="${productUrl('breeder',p.id)}">Арт. ${p.sku} ${p.pack}</a>`:html`Фасовка № ${p.id}`}
-          ${rows.map(v=>html`<br>${label(v.warehouse)} · ${v.before} → ${v.after} шт.`)}</p>`;
-      })}
-    </details>`}`;
+  return {summary:'Копия каталога · '+time(data.catalogAt)+'. Снимок остатков на витрине · '+(data.latest?time(data.latest):'нет данных')+'.',
+    missing:data.missing>0||data.partial>0,count:changes.length,
+    groups:Array.from(grouped.values(),rows=>{
+      const [p]=rows;
+      return {product:p.sku?'Арт. '+p.sku+' '+(p.pack||''):'Фасовка № '+p.id,href:p.sku?productUrl('breeder',p.id):undefined,
+        changes:rows.map(v=>label(v.warehouse)+' · '+v.before+' → '+v.after+' шт.')};
+    })};
 }
 function integrationPanel(r,links){
   if(!r.integrations)return '';
@@ -501,93 +390,57 @@ function integrationPanel(r,links){
     E08:[['selected','В выборке'],['assigned','Точка указана'],['confirmed','Подтверждены адрес и привязка'],['missing','Без назначенной точки'],['stale','Нужна новая версия документа']],
     E12:[['sampled','Фасовок в заказах'],['fresh','Есть данные последнего обновления'],['partial','Из них только по части складов'],['missing','Нет данных ни по одному складу'],['invalidCopy','Неполные данные в копии каталога']]
   };
-  return html`<section class="panel" id="integrations"><h2>Проверка интеграций</h2>
-    <p>Заказы сайта · ${r.scanned}. В каждой строке своя выборка. Проверяются копии и данные чтения 1С. Новые платежи, сообщения и изменения документов не отправляются.</p>
-    <details class="panel"><summary>Пять сценариев · данные прежнего сайта</summary>
-      <p>В этом отчёте доступны только исходные данные.</p>
-      ${C03&&html`<p>C03 · Подтверждённых дополнительных телефонов · ${C03.extra}. Проверенных групп с дополнительным номером · ${C03.reviewed}. Группа сама по себе не даёт права на просмотр.</p>`}
-      ${C08&&html`<p>C08 · Заявок на наборы · ${C08.requests}. Связаны с заказом · ${C08.linked}. Без документа выдача неизвестна.</p>`}
-      ${S10&&html`<p>S10 · Акций · ${S10.offers}. Включены · ${S10.enabled}. С отдельным подарком · ${S10.gifts}. Неизвестный тип · ${S10.unknown}.</p>`}
-      ${E03&&html`<p>E03 · Частичных зачётов с остатком · ${E03.partial}. С признаками, исключающими смену оплаты · ${E03.held}. Для разрешения смены требуется проверка каждого поступления.</p>`}
-      ${E11&&html`<p>E11 · Адресов в книгах · ${E11.addresses}. С городом, улицей и цифрами в адресе · ${E11.populated}. Существование дома не проверялось.</p>`}
-    </details>
-    ${financialDifferences(r.integrations.diffs,links)}
-    ${m.errors>0&&html`<p role="alert">Некоторые проверки не завершились · ${m.errors}</p>`}
-    ${Object.entries(labels).map(([id,[title,info]])=>{
+  const diffs=r.integrations.diffs||[];
+  const financial=v=>({links:links([v.id]),comparison:'Сайт '+rub(v.site)+' · Заказ 1С '+rub(v.total)+' · Счёт '+rub(v.bill)+
+    (Object.hasOwn(v,'printed')?' · Указание курьеру '+rub(v.printed):'')});
+  return {errors:m.errors,current:diffs.filter(v=>!v.cancelled).map(financial),cancelled:diffs.filter(v=>v.cancelled).map(financial),
+    scenarios:[
+      C03&&`C03 · Подтверждённых дополнительных телефонов · ${C03.extra}. Проверенных групп с дополнительным номером · ${C03.reviewed}. Группа сама по себе не даёт права на просмотр.`,
+      C08&&`C08 · Заявок на наборы · ${C08.requests}. Связаны с заказом · ${C08.linked}. Без документа выдача неизвестна.`,
+      S10&&`S10 · Акций · ${S10.offers}. Включены · ${S10.enabled}. С отдельным подарком · ${S10.gifts}. Неизвестный тип · ${S10.unknown}.`,
+      E03&&`E03 · Частичных зачётов с остатком · ${E03.partial}. С признаками, исключающими смену оплаты · ${E03.held}. Для разрешения смены требуется проверка каждого поступления.`,
+      E11&&`E11 · Адресов в книгах · ${E11.addresses}. С городом, улицей и цифрами в адресе · ${E11.populated}. Существование дома не проверялось.`
+    ].filter(Boolean),
+    checks:Object.entries(labels).map(([id,[title,info]])=>{
       const data=m.cards[id],row=r.integrations.cards[id],s=data.direct;
-      return html`<article class="integration" data-integration="${id}">
-        <h3>${id} · ${title}</h3><p>${info}</p>
-        <p><b>${data.checked?html`${id==='E12'?'Проверено фасовок':'Проверено заказов'} · ${data.checked}`:
-          data.readError?'Проверка не завершена':'Нет данных для проверки'}</b>
-          ${data.review>0&&html` · <strong class="alert">Требуют сверки · ${data.review}</strong>`}</p>
-        <p>${desc[id].map(([key,name])=>html`<span>${name} · ${data[key]||0}</span>`)}</p>
-        ${id==='E12'&&stockComparison(data,r.integrations.changes)}
-        ${s&&html`<p>Сверка с копией каталога. Регистры 1С · ${s.registers}. Товаров в выборке · ${s.products}. Сверено пар товара и склада · ${s.pairs}.
-          Совпадений · ${s.matched}. Отличий · ${s.different}. Недостаточно данных · ${s.unknown}. Время снимков может различаться.</p>`}
-        ${['E06','E08','E12'].includes(id)&&html`<p>${data.at?'Прямое чтение 1С · '+time(data.at):data.readError?'Прямое чтение не удалось':'Прямое чтение ожидается при наличии связей с 1С'}</p>`}
-        ${row.alerts.length>0&&html`<p>Проверить · ${links(row.alerts)}</p>`}
-        ${row.ids.some(n=>!row.alerts.includes(n))&&html`<p>Примеры · ${links([...new Set(row.ids)].filter(n=>!row.alerts.includes(n)))}</p>`}
-      </article>`;
-    })}</section>`;
+      return {id,title,info,review:data.review,
+        progress:data.checked?(id==='E12'?'Проверено фасовок':'Проверено заказов')+' · '+data.checked:
+          data.readError?'Проверка не завершена':'Нет данных для проверки',
+        metrics:desc[id].map(([key,name])=>name+' · '+(data[key]||0)),
+        stock:id==='E12'?stockComparison(data,r.integrations.changes):undefined,
+        direct:s&&`Сверка с копией каталога. Регистры 1С · ${s.registers}. Товаров в выборке · ${s.products}. Сверено пар товара и склада · ${s.pairs}. Совпадений · ${s.matched}. Отличий · ${s.different}. Недостаточно данных · ${s.unknown}. Время снимков может различаться.`,
+        reading:['E06','E08','E12'].includes(id)&&(data.at?'Прямое чтение 1С · '+time(data.at):data.readError?'Прямое чтение не удалось':'Прямое чтение ожидается при наличии связей с 1С'),
+        alerts:links(row.alerts),examples:links([...new Set(row.ids)].filter(n=>!row.alerts.includes(n)))};
+    })};
 }
-function cjm({report:r,status,token,role,stock,snapshot}){
-  const tasks=require('./replay/tasks');
-  const title='Сверка CJM · 27 задач';
-  const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
-  const refused=/^HTTP[45]\d{2}$/.test(stock?.last)?stock.last.slice(4):null;
-  const intro=html`<div class="heading"><h1>${title}</h1>${modeBadge(status.training)}</div>
-    ${role==='admin'&&(stock||snapshot)&&html`<section aria-label="Источники данных">
-      <h2>Источники данных</h2>
-      <p>Остатки и серии · ${stock?.at?time(stock.at)+' МСК':'нет снимка'}
-        ${refused?html`<strong role="alert">Чтение регистров 1С отклонено (HTTP ${refused})</strong>`:
-          !stock?.fresh&&html`<strong role="alert">Обновление не подтверждено</strong>`}</p>
-      <p>Оптовый прайс · ${snapshot?.pricesAt?time(snapshot.pricesAt)+' МСК':'дата обновления в 1С не подтверждена'}</p>
-      <p>Характеристики XML · ${snapshot?.xmlAt?time(snapshot.xmlAt)+' МСК':'дата неизвестна'}
-        ${snapshot?.xmlSource==='seed'&&' · встроенная копия'}
-        ${snapshot?.xmlSource==='cache'&&' · сохранённая копия'}</p>
-    </section>`}`;
-  if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false,role);
+function reportProps(r,status){
+  const tasks=require('./replay/tasks'),{reasons}=require('./replay/evidence');
+  const links=(ids=[])=>ids.filter(orderPath).map(id=>({href:orderPath(id),text:'№ '+id}));
   const all=Object.entries(r.tasks);
-  const examples=all.filter(([,v])=>v.observed>0).length;
-  const issues=all.filter(([,v])=>v.conflicts>0).length;
-  return frame(title,html`${intro}
-    <p>Срез сайта · ${time(r.stamp)} · Документы 1С прочитаны для ${r.read} из ${r.scanned} заказов.</p>
-    ${(!status.readOnly||!status.matched||r.stamp!==status.syncedAt)&&html`<p role="alert">Сверка устарела. Показан предыдущий срез.</p>`}
-    ${integrationPanel(r,links)}
-    <section class="stats" aria-label="Итоги сверки">
-      <div>Заказов в срезе<strong>${r.scanned}</strong></div>
-      <div>Задач с фактами<strong>${examples} из ${all.length}</strong></div>
-      <div>Задач с расхождениями<strong class="${issues?'alert':''}">${issues}</strong></div>
-    </section>
-    <p>В столбце «Факты» указано число заказов с подходящими данными. В столбце «Проверки» указано число проверенных копий. Расчёт не подтверждает оплату, доставку сообщения или проведение документа.</p>
-    ${r.errors>0&&html`<p role="alert">Есть ошибки выполнения. Затронутые проверки требуют повтора.</p>`}
-    ${r.invalid>0&&html`<p role="alert">Не удалось восстановить состав или сумму у ${r.invalid} заказов. ${links(r.invalidRows)}</p>`}
-    ${r.issues.blocked>0&&html`<section class="panel"><h2>Проверить перед оплатой</h2>
-      <p>Заказов с возможной блокировкой · ${r.issues.blocked}. Повторно прочитано из 1С · ${r.issues.rechecked}.</p>
-      ${Object.entries(r.issues.reasons).map(([name,n])=>html`<p>${require('./replay/evidence').reasons[name]} · ${n}</p>`)}
-      <p>Сверка показывает возможные блокировки. Она не меняет статус оплаты и документы 1С.</p>
-    </section>`}
-    ${historyPanel(r.research)}
-    <section class="panel cjm">
-      <div class="cjm-line labels"><span>Задача</span><span>Факты</span><span>Проверки</span><span>Расхождения</span></div>
-      ${all.map(([id,t])=>{
-        const [name,meaning]=tasks[id],ex=r.examples[id];
-        return html`<details class="cjm-row" data-task="${id}">
-          <summary><span class="cjm-line">
-            <span>${id} · ${name}</span><span><small>Факты</small>${t.observed}</span>
-            <span><small>Проверки</small>${t.runs}</span>
-            <span class="${t.conflicts||t.errors?'alert':''}"><small>Расхождения</small>${t.errors?'Ошибка':t.conflicts||(!t.observed?'—':'0')}</span>
-          </span></summary>
-          <p>${meaning}</p>${historyTask(r.research,id)}
-          ${!t.observed&&html`<p>Подходящих фактов в срезе нет.</p>`}
-          ${ex.issues.length>0&&html`<p>Проверить вручную · ${links(ex.issues)}</p>`}
-          ${ex.seen.length>0&&html`<p>Примеры · ${links(ex.seen)}</p>`}
-          ${id==='CUT-02'&&html`<p>${r.matched?'Число заказов и сумма совпадают.':'Не удалось подтвердить итоги среза.'}</p>`}
-          ${id==='CUT-04'&&html`<p>${r.recovered?'Восстановлено ключей без повторов · '+r.keys:'Восстановление не подтверждено.'}</p>`}
-        </details>`
-      })}
-    </section>
-    <p>Состояние заказов могло измениться с момента сверки.</p>`,token,status.training===false,role);
+  return {stamp:time(r.stamp),read:r.read,scanned:r.scanned,stale:!status.readOnly||!status.matched||r.stamp!==status.syncedAt,
+    integrations:integrationPanel(r,links),examples:all.filter(([,v])=>v.observed>0).length,issues:all.filter(([,v])=>v.conflicts>0).length,
+    errors:r.errors,invalid:r.invalid,invalidRows:links(r.invalidRows),history:historyPanel(r.research),
+    blocked:r.issues.blocked>0?{count:r.issues.blocked,rechecked:r.issues.rechecked,
+      reasons:Object.entries(r.issues.reasons).map(([name,n])=>reasons[name]+' · '+n)}:undefined,
+    tasks:all.map(([id,t])=>{
+      const [name,meaning]=tasks[id],ex=r.examples[id];
+      return {id,name,meaning,observed:t.observed,runs:t.runs,alert:!!(t.conflicts||t.errors),
+        result:t.errors?'Ошибка':t.conflicts||(!t.observed?'—':'0'),history:historyTask(r.research,id),
+        issues:links(ex.issues),seen:links(ex.seen),note:id==='CUT-02'?(r.matched?'Число заказов и сумма совпадают.':'Не удалось подтвердить итоги среза.'):
+          id==='CUT-04'?(r.recovered?'Восстановлено ключей без повторов · '+r.keys:'Восстановление не подтверждено.'):undefined};
+    })};
+}
+function cjm({report,status,token,role,stock,snapshot}){
+  const title='Сверка CJM · 27 задач';
+  const refused=/^HTTP[45]\d{2}$/.test(stock?.last)?stock.last.slice(4):null;
+  const sources=role==='admin'&&(stock||snapshot)&&{
+    stock:stock?.at?time(stock.at)+' МСК':'нет снимка',
+    warning:refused?'Чтение регистров 1С отклонено (HTTP '+refused+')':!stock?.fresh?'Обновление не подтверждено':undefined,
+    price:snapshot?.pricesAt?time(snapshot.pricesAt)+' МСК':'дата обновления в 1С не подтверждена',
+    xml:(snapshot?.xmlAt?time(snapshot.xmlAt)+' МСК':'дата неизвестна')+
+      (snapshot?.xmlSource==='seed'?' · встроенная копия':snapshot?.xmlSource==='cache'?' · сохранённая копия':'')};
+  return frame(title,reactScreen('checks',{title,training:status.training===true,sources,report:report&&reportProps(report,status)}),
+    token,status.training===false,role);
 }
 function currentSection(title,active,role){
   if(title.startsWith('Задачи'))return 'tasks';
@@ -598,14 +451,13 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,filterAdmin,discountAdmin,staffTasks,emptyFilters,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');
   const content=storefront.render(options);
   const embedded=storefront.hasShopHeader(options);
-  const yellow=options.query?.get('flag')==='yellow';
-  return frame(storefront.pageTitle(options),html`<div id="ll-catalog"${yellow&&html` data-flag="yellow"`}>${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
+  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${require('./uiAssets').entry('/uiRuntime.js',catalogNonce)}

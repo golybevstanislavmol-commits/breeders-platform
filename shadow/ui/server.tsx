@@ -7,7 +7,9 @@ export { customerHistory, staffHeaders, staffOrderRow, productThumb } from './Cu
 export { staffList, historyControls } from './StaffList';
 export { discountAdmin } from './DiscountAdmin';
 export { staffTasks } from './StaffTasks';
-export { catalogControls } from './CatalogControls';
+export { catalogAction, catalogDetail } from './CatalogCards';
+export { catalogFavorites, catalogGrid, catalogResults, catalogNotices } from './CatalogListing';
+export * from './CabinetScreens';
 
 // Only the V2 server supplies these fragments. They come from the existing
 // escaping template helpers. Never pass a database field as a fragment.
@@ -67,17 +69,7 @@ export function catalogSearch({ kind, q, paths }: { kind: string; q: string; pat
   </div>);
 }
 
-export function emptyFilters({ labels, hasProducts, paths }: {
-  labels: string[]; hasProducts: boolean; paths: Icons;
-}) {
-  return renderToStaticMarkup(<div className="dc-filter-empty" role="status">
-    <Icon name="sliders-horizontal" size={25} paths={paths} />
-    <strong>{hasProducts ? 'Нет доступных фильтров' : 'Товаров не найдено'}</strong>
-    {labels.length > 0 && <div>{labels.map((label, i) => <span key={i}>{label}</span>)}</div>}
-    <p>{labels.length ? 'Нажмите «Сбросить», чтобы выбрать фильтры по всему каталогу.'
-      : 'В каталоге пока нет доступных характеристик для фильтрации.'}</p>
-  </div>);
-}
+export { catalogFacets } from './CatalogFacets';
 
 type Suggestions = {
   paths: Icons; all: string; city?: string;
@@ -181,3 +173,19 @@ export function applicationPicker(name: FieldName, initial: string) {
   // use the local browser directory only after hydration.
   return renderToString(<ApplicationPicker name={name} initial={initial} entries={[]} />);
 }
+
+export { shopScreen } from './ShopScreen';
+
+export { deskDefaults } from './OrdersSettings';
+export { paymentPage, paymentPanel } from './Payment';
+export { historyProfile, historyReport } from './History';
+export { historyActions, historyCompare, historyExtra, historyMessage, historyReview } from './HistoryReview';
+
+export { orderRegister, registerRow, auditBadge } from './OrderRegister';
+
+export { deskScreen } from './DeskScreens';
+export { logisticsScreen } from './LogisticsScreens';
+
+export * from './OrderReview';
+
+export { checks } from './Checks';

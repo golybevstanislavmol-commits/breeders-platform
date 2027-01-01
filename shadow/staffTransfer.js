@@ -61,12 +61,7 @@ async function disable(db,{id,actor,to,subjects}){
   return counts;
 }
 
-function links(id,{clients,tasks,covers}){
-  const {html}=require('./view').helpers;
-  return html`<nav class="actions" aria-label="Клиенты и задачи сотрудника">
-    <a href="/clients?employee=${id}">Закреплённые клиенты · ${clients}</a>
-    <a href="/tasks?employee=${id}#contacts">Открытые задачи · ${tasks}</a>
-    <a href="/tasks?employee=${id}#coverage">Замещения · ${covers}</a>
-  </nav>`;
+function links(id,totals){
+  return require('./view').helpers.reactScreen('transferLinks',{id,totals});
 }
 module.exports={summary,disable,links};

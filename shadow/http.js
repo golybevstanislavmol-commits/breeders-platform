@@ -89,7 +89,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   const maxAge=sessions.ttl/1000;
   // Only static code, styles and public map data are fingerprinted. Login, orders,
   // cart, catalog responses and session refreshes always remain private.
-  const files=new Map([...brandAssets,...v2.assets,...logistics?.assets||[],
+  const files=new Map([...brandAssets,...v2.assets,...legacyCheckout?.assets||[],...logistics?.assets||[],
     ['/purchases.css',{body:purchases,type:'text/css'}],
     ['/style.css',{body:css,type:'text/css'}]]);
   const versions=new Map();
@@ -339,9 +339,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         return redirect(destination);
       }
       function existing(){
-        return send(200,views.frame('Вступление в клуб',views.html`<section class="panel cab-application">
-          <h1>Вход в клуб</h1><p>Если у вас уже есть кабинет, войдите с прежним паролем и проверьте статус анкеты.</p>
-          <a href="/login">К странице входа</a></section>`));
+        return send(200,views.frame('Вступление в клуб',views.helpers.reactScreen('applicationNotice',{})));
       }
       function failure(e,status){
         if(signin){
@@ -350,8 +348,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
             accessView.entry({token:csrf,nonce:scriptNonce(),phone:require('./deskPhone').normalize(b?.phone),error}));
         }
         const message=e.public?e.message:'Не удалось обработать заявку. Попробуйте позже.';
-        return send(e.public?e.status||status:503,views.frame('Заявка',views.html`<section class="panel cab-application">
-          <p role="alert">${message}</p><a href="/application">Вернуться к анкете</a></section>`));
+        return send(e.public?e.status||status:503,views.frame('Заявка',views.helpers.reactScreen('applicationNotice',{error:message})));
       }
       async function submit(data,notification){
         const revision=notification?.revision();

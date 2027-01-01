@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 
 // node --test test/shopJourney.browser.js
 // The real HTTP handlers, cart store and trial checkout run on loopback.
@@ -59,7 +60,7 @@ async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
       const session={identity:owner,role:'admin',token:randomUUID()};
       const b={role,action:'issue',version:store.profiles.get(role)?.version||'none'};
       const html=api.manage({session,b,post:true,send:(code,body)=>{assert.equal(code,200);return body}});
-      password=html.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+      password=issuedPassword(html);
     }
     const context=await browser.newContext({viewport:{width:mobile?390:1440,height:844},isMobile:mobile,hasTouch:mobile});
     t.after(()=>context.close());
@@ -1110,7 +1111,7 @@ test('Скидки в каталоге, карточке и корзине. Пр
     percent:17,items:[{id:3,sku:'FOOD-3',pack:'10 кг'}]};
   for(const [role,mobile] of [['owner',true],['breeder',false],['owner',false]])await t.test(
     role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
-      store.profiles.set('catalog/discounts/v1',{revision:1,campaigns:[{...campaign,id:randomUUID(),percent:10},campaign]});
+      store.profiles.set('catalog/discounts/v1',{revision:1,campaigns:[{...campaign,id:randomUUID(),percent:10,flag:'red'},campaign]});
       const {page,press,errors}=await login(t,role,mobile);
       const card=page.locator('[data-item="3"] .dc-cost');
       if(role==='breeder'){
@@ -1120,18 +1121,20 @@ test('Скидки в каталоге, карточке и корзине. Пр
       }
       assert.equal(await money(card.locator('strong')),'249₽');
       assert.equal(await money(card.locator('del')),'300₽');
-      assert.equal(await money(page.locator('[data-item="3"] .dc-saving')),'−17%');
+      assert.equal(await page.locator('[data-item="3"] .dc-saving').count(),0);
       assert.equal(await card.locator('.dc-saving').count(),0);
       await page.goto(origin+'/catalog?flag=yellow');
       const tile=page.locator('.dc-grid [data-item="3"]');
       const heart=tile.locator('.dc-favorite button');
       if(await heart.getAttribute('aria-pressed')==='false')await press(heart);
       await tile.locator('.dc-favorite [name="favoriteState"][value="0"]').waitFor({state:'attached'});
-      assert.equal(await money(tile.locator('.dc-saving')),'−17%');
+      assert.equal(await tile.locator('.dc-saving').count(),0);
+      assert.equal(await money(tile.locator('del')),'300₽');
       await press(page.locator('.ll-nav [data-section=favorites]'));
       await page.waitForURL(origin+'/favorites');
       await page.locator('.dc-saved [data-item="3"]').waitFor();
-      assert.equal(await money(tile.locator('.dc-saving')),'−17%');
+      assert.equal(await tile.locator('.dc-saving').count(),0);
+      assert.equal(await money(tile.locator('del')),'300₽');
       await press(tile.locator('h2 a'));
       await page.locator('.dc-detail').waitFor();
       const pane=page.locator('.dc-pane:not([hidden])');

@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
@@ -85,7 +86,7 @@ test('Шесть изолированных логинов. Доступы вы�
     let auth=root;
     if(role!=='admin'){
       const result=await visit('/roles',200,issue(role),root.cookie);
-      const password=result.body.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+      const password=issuedPassword(result.body);
       assert.ok(password);
       const credentials={phone:roles.loginName(role),password};
       secrets.set(role,credentials);
@@ -105,7 +106,7 @@ test('Шесть изолированных логинов. Доступы вы�
     await check('/shop-city',403);
     if(!roles.shopper(role))await check('/shop-city',403,change);
     else{
-      assert.match(account,/<option value="Варшавка" selected>Москва/);
+      assert.match(account,/<option value="Варшавка" selected="">Москва/);
       assert.match(account,/src="\/shopCityClient\.js\?v=\d+"/);
       await check('/shop-city',403,{...change,token:'wrong'});
       await check('/shop-city',422,{...change,orderWarehouse:'Москва'});
@@ -237,7 +238,7 @@ test('Шесть изолированных логинов. Доступы вы�
   const loginInvite=await visit('/login',303,{...secrets.get('applicant'),resume:invite});
   assert.equal(loginInvite.to,invite);
   const formInvite=(await visit(invite,200,null,loginInvite.cookie)).body;
-  assert.match(formInvite,/name="kind" value="owner" type="radio" required checked/);
+  assert.match(formInvite,/<input(?=[^>]*name="kind")(?=[^>]*value="owner")(?=[^>]*type="radio")(?=[^>]*required)[^>]*checked/i);
   assert.match(formInvite,/class="cab-kennel"/);
   await visit('/application',303,{token:applicant.token,action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'},applicant.cookie);
   const inbox=await visit('/applications',200,null,manager.cookie);
@@ -250,7 +251,7 @@ test('Шесть изолированных логинов. Доступы вы�
   await visit('/catalog',403,null,applicant.cookie);
   const current=()=>store.profiles.get('manager').version;
   const replace=issue('manager',current());
-  const newPass=(await visit('/roles',200,replace,root.cookie)).body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+  const newPass=issuedPassword((await visit('/roles',200,replace,root.cookie)).body);
   await visit('/roles',409,replace,root.cookie);
   await visit('/orders/17',403,null,manager.cookie);
   await visit('/login',401,secrets.get('manager'));

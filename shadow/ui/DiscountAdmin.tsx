@@ -1,3 +1,4 @@
+import { flagLabels, type Flag } from '../discountRules.mts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Icon, type Icons } from './Icon';
 
@@ -5,11 +6,11 @@ type Request = { path: string; token: string; revision: number };
 type Options = Record<string, string>;
 type Draft = {
   id: string; name: string; percent: number | string; start: string; end: string;
-  enabled: boolean; roles: string[]; channels: string[]; choices: string;
+  flag: Flag; enabled: boolean; roles: string[]; channels: string[]; choices: string;
 };
 type Campaign = {
   id: string; name: string; percent: number; period: string; scope: string; count: string;
-  status: string; tone: 'ready' | 'warn' | 'syncing'; action: 'enable' | 'stop' | null;
+  flag: Flag; status: string; tone: 'ready' | 'warn' | 'syncing'; action: 'enable' | 'stop' | null;
   history: { event: string; author: string; at: string; changes: string[] }[];
 };
 type EditorProps = {
@@ -55,6 +56,16 @@ function Editor({ path, token, revision, draft, roles, channels, picker, filters
             defaultValue={draft.percent} required />
         </label>
       </div>
+      <fieldset className="da-flags">
+        <legend>Ярлык в каталоге</legend>
+        <div>
+          {Object.entries(flagLabels).map(([value, label]) => <label key={value}>
+            <input type="radio" name="flag" value={value} defaultChecked={draft.flag === value} />
+            {value !== 'none' && <span aria-hidden="true" data-flag={value} />}
+            {label}
+          </label>)}
+        </div>
+      </fieldset>
       <div className="da-dates">
         <label>Начало, МСК<input type="datetime-local" name="start" defaultValue={draft.start} required /></label>
         <label>Окончание, МСК<input type="datetime-local" name="end" defaultValue={draft.end} required /></label>
@@ -85,7 +96,7 @@ function Editor({ path, token, revision, draft, roles, channels, picker, filters
 function Card({ campaign: c, token, revision, path }: Request & { campaign: Campaign }) {
   return <article className="panel da-card">
     <div className="heading">
-      <h3>{c.name} <b>−{c.percent}%</b></h3>
+      <h3>{c.name} <b data-flag={c.flag === 'none' ? undefined : c.flag}>−{c.percent}%</b></h3>
       <span className={'tag ' + c.tone}>{c.status}</span>
     </div>
     <p>{c.period}</p>

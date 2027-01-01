@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
@@ -65,7 +66,7 @@ test('Настройки меняет только сам администрат
   await go(path,400,cookie,{...save,role:'admin'});
   for(const role of ['manager','lead','owner','breeder','applicant']){
     const issue=await go('/roles',200,cookie,{role,token,action:'issue',version:'none'});
-    const password=issue.body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+    const password=issuedPassword(issue.body);
     const user=await go('/login',303,'',{phone:'shadow.'+role,password,role});
     await go(path,403,user.cookie);
     const userToken=(await go('/account',200,user.cookie)).token;

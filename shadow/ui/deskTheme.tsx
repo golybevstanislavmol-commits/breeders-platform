@@ -172,9 +172,7 @@ function Place({ desk, value }: { desk: Desk; value: string }) {
 // quote, cart, address, buyer or warehouse updates the same summary.
 function read(desk: Desk) {
   const { cart, points, warehouse } = desk;
-  const total = get('amount'), subtotal = get('cost');
-  if (!get('add-products').hidden && !total.hidden && total.textContent !== subtotal.textContent)
-    total.textContent = subtotal.textContent;
+  const total = get('amount');
   const selected = get('selected').querySelector<HTMLElement>('[data-buyer-city]');
   const point = points.find(radio => radio.checked);
   const place = point ? [point.dataset.place, point.dataset.hours, point.closest('label')?.querySelector('.df-pickup-note')?.textContent]
@@ -208,14 +206,14 @@ function Review({ desk }: { desk: Desk }) {
   const { check, review, summary, form, cart, find } = desk;
   const [state, setState] = useState(() => read(desk));
   useLayoutEffect(() => {
-    const totals = new MutationObserver(() => setState(read(desk)));
-    totals.observe(get('amount'), { childList: true });
+    const totals = () => setState(read(desk));
+    form.addEventListener('desk:summary', totals);
     const visible = new IntersectionObserver(([entry]) => {
       review.classList.toggle('desk-at-total', !!entry?.isIntersecting);
     }, { rootMargin: '0px 0px -76px 0px' });
     visible.observe(summary);
-    return () => { totals.disconnect(); visible.disconnect(); };
-  }, [desk, summary, review]);
+    return () => { form.removeEventListener('desk:summary', totals); visible.disconnect(); };
+  }, [desk, summary, review, form]);
   useLayoutEffect(() => {
     review.hidden = state.empty;
     check.hidden = state.empty || state.draft;

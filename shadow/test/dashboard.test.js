@@ -16,9 +16,9 @@ test('Выбор в клубе только заполняет анкету и �
   assert.match(go('/club').body,/Я заводчик/);
   assert.equal(go('/club',{kind:'admin'}).code,422);
   assert.equal(go('/club',{kind:'breeder'}).to,'/application');
-  assert.match(form(),/value="breeder" type="radio" required checked/);
+  assert.match(form(),/<input(?=[^>]*name="kind")(?=[^>]*value="breeder")(?=[^>]*type="radio")(?=[^>]*required)[^>]*checked/i);
   assert.equal(go('/club',{kind:'owner'}).to,'/application');
-  assert.match(form(),/value="owner" type="radio" required checked/);
+  assert.match(form(),/<input(?=[^>]*name="kind")(?=[^>]*value="owner")(?=[^>]*type="radio")(?=[^>]*required)[^>]*checked/i);
   assert.equal(profile.role,'applicant');
   assert.equal(go('/profile').code,403);
 });

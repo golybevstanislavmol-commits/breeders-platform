@@ -1,6 +1,5 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
-const {html}=require('../src/html');
 const {form}=require('../src/deskForm');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const price=require('../public/deskPrice');
@@ -50,12 +49,12 @@ function editDraft(session,b){
     return {ok:true};
   }
   const parsed=b.op==='draft'&&require('../src/orderDraft').parse(b);
-  if(!parsed)return {error:'Проверьте поля черновика.'};
+  if(!parsed)return {error:'Проверьте поля черновика.',invalidDraft:true};
   if(entry.seq>=Number(b.seq))return {savedAt:entry.draft.savedAt};
   const {manager='',address=''}=JSON.parse(b.draft);
   if(typeof manager!=='string'||manager&&!/^\d{1,15}:\d{1,15}$/.test(manager)||
     typeof address!=='string'||address.length>520||/[\0\ud800-\udfff]/u.test(address))
-    return {error:'Проверьте поля черновика.'};
+    return {error:'Проверьте поля черновика.',invalidDraft:true};
   if(!entry.actor)parsed.fields.order_manager=manager;
   if(entry.fixed?.payment)delete parsed.fields.payment;
   if(entry.fixed?.method)delete parsed.fields.method;
@@ -103,16 +102,8 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
     shadow:{...options,working,pinned,changing,priceEdit,autosave,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(html`<div class="desk-title" data-filter-highlights="${(options.filterHighlights||[]).join(' ')}"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
-    <a href="${changing?repeat.href:base}">${changing?'К заказу':'Начать заново'}</a></div>
-    <section class="desk-check" id="desk-check" hidden aria-live="polite">
-      <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>
-    </section>
-    <script src="/uiRuntime.js" defer></script>
-    ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
-    <div class="desk-review" hidden><div><small></small><strong></strong></div>
-      <button type="button">Проверить</button></div>
-    <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token,working);
+  return frame(form({base,token:session.token,key,cfg,managers,actorId,client,repeat}),session.role,session.token,working,
+    {changing:!!changing,href:changing?repeat.href:base,highlights:(options.filterHighlights||[]).join(' ')});
 }
 function compose(snapshot,b,draft,discounts,kind,agreed){
   let lines;

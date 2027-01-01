@@ -136,4 +136,5 @@ function mount(form: HTMLFormElement, edit: HTMLInputElement | boolean) {
   };
 }
 
+declare global { interface Window { deskNotes: typeof mount } }
 Object.assign(window, {deskNotes: mount});

@@ -123,7 +123,7 @@ test('V2. Просмотр заказов отдела и персональны
       assert.ok(!rendered.includes(details.managerRef));
       assert.ok(!rendered.includes(seriesKey));
       assert.ok(rendered.includes(link));
-      assert.match(rendered,/data-tbank-copy>Копировать ссылку/);
+      assert.match(rendered,/data-tbank-copy="">Копировать ссылку/);
       assert.match(rendered,/nonce="payment-nonce" src="\/paymentClient.js/);
     }
   });

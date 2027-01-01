@@ -1,7 +1,6 @@
 'use strict';
 
 const {readFileSync}=require('node:fs');
-const {html}=require('../src/html');
 const checkoutForm=require('../src/checkout');
 const pickup=require('../src/pickup');
 const pickupView=require('../src/pickupView');
@@ -61,42 +60,9 @@ function render({token,checkout,zones,revision,error,values}){
     row.enabled=values['pickup_enabled_'+i]==='1';
     for(const key of Object.keys(pickup.limits))row[key]=values['pickup_'+key+'_'+i]??row[key];
   });
-  const routed=zones?.enabled;
-  return String(html`<link rel="stylesheet" href="/logisticsPickup.css?v=1">
-    <section class="ll-pickup">
-      <h1>Курьер и самовывоз</h1>
-      ${error&&html`<p role="alert">${error}</p>`}
-      <form class="co-admin" action="/admin/checkout" method="post">
-        <input type="hidden" name="token" value="${token}">
-        <input type="hidden" name="revision" value="${revision}">
-        <section class="panel ll-courier" aria-labelledby="courier-title">
-          <div class="pickup-heading">
-            <h2 id="courier-title">Доставка курьером</h2>
-            <label class="pickup-toggle"><input type="checkbox" name="courier" value="1" aria-label="Доставка курьером" ${courier&&'checked'}>
-              <span class="co-tgl" aria-hidden="true"></span>
-              <span class="pickup-on">Включена</span><span class="pickup-off">Выключена</span>
-            </label>
-          </div>
-          <label>Подсказка под адресом<input name="courier_note" maxlength="300" value="${field('courier_note')}" placeholder="Что важно знать покупателю"></label>
-          ${routed&&html`<p>Стоимость и даты определяются по маршруту. Общие условия начнут действовать, если отключить расчёт по зонам.</p>`}
-          <details ${(!routed||error)&&'open'}>
-            <summary>Общие условия доставки</summary>
-            <div class="co-grid">
-              <label>Стоимость, ₽<input type="number" inputmode="numeric" name="courier_price" min="0" max="9999999999" value="${field('courier_price')}">
-                <small>Оставьте пустым или укажите 0 для бесплатной доставки.</small></label>
-              <label>Бесплатно от суммы, ₽<input type="number" inputmode="numeric" name="free_from" min="0" max="9999999999" value="${field('free_from')}">
-                <small>Без порога оставьте поле пустым.</small></label>
-              <label>Интервалы доставки<textarea name="slots" rows="4">${field('slots')}</textarea>
-                <small>По одному в строке. До 30 интервалов по 40 символов.</small></label>
-              <label>На сколько дней вперёд можно выбрать дату
-                <input name="days" type="number" inputmode="numeric" min="0" max="14" required value="${field('days')}">
-                <small>От 1 до 14 дней с завтрашнего дня по Москве. Укажите 0, чтобы скрыть выбор даты у покупателя.</small></label>
-            </div>
-          </details>
-        </section>
-        ${pickupView.settings(cfg)}
-      </form>
-    </section>`);
+  return require('./view').helpers.reactScreen('logisticsScreen',{screen:'pickup',courier,routed:!!zones?.enabled,
+    token,revision,error,fields:Object.fromEntries(courierFields.map(key=>[key,field(key)??''])),
+    pickup:{content:String(pickupView.settings(cfg))}}).content;
 }
 
 module.exports={render,update,assets};

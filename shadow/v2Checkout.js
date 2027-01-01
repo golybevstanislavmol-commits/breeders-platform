@@ -4,21 +4,18 @@ const base='/manager/v2-orders';
 const {html,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','deskDraft.js',
-  'style.css','club.css','deskForm.css','deliveryCheckout.css','v2Address.js','deskPrice.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
+const assets=new Map(['deskLots.css','style.css','club.css','deskForm.css','deliveryCheckout.css'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
-    type:file.endsWith('.css')?'text/css':'text/javascript'}]));
+    type:'text/css'}]));
 
 const ui = require('./uiAssets');
 assets.set('/uiRuntime.js', {type:'text/javascript', body:ui.read('runtime')});
 assets.set('/deskForm.js', {type:'text/javascript', body:ui.read('desk')});
+assets.set('/deskDraft.js', {type:'text/javascript', body:ui.read('deskDraft')});
 assets.set('/deskFilters.js', {type:'text/javascript', body:ui.read('deskFilters')});
 assets.set('/deskNotes.js', {type:'text/javascript', body:ui.read('deskNotes')});
 assets.set('/deskAddress.js', {type:'text/javascript', body:ui.read('address')});
 assets.set('/deliveryCheckout.js', {type:'text/javascript', body:ui.read('delivery')});
-
-// Use the same integer arithmetic in the manager picker and on the server.
-assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPrice').reduce.toString()+';\n';
 
 // The shared planner and the sole V2 controller run in a private closure.
 assets.set('/deskLots.js',{type:'text/javascript',body:`(() => {
@@ -61,45 +58,42 @@ function pathFor(row){
   const buyer=buyerOf(row);
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
-function layout(content,role,token){
+const screen=props=>require('./view').helpers.reactScreen('deskScreen',props);
+function layout(content,role){
   const {header,favicon,html:fragment}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
-  // The shared template also serves the old site. V2 already registers the
-  // phone conflict check with the React buyer picker. The shared address
-  // and single-line entry fields now mount from a single React script.
-  const form=String(html`${content}`)
-    .replace(/<script defer src="\/checkoutAddress\.js\?v=\d+"><\/script>/g,'')
-    .replace(/<script src="\/deskBuyerLookup\.js\?v=\d+" defer><\/script>/g,'');
   return require('./dist/server.cjs').layout({
     title:'Заказ менеджера',active:'create',pageClass:'iam shadow-desk',mainClass:'iam-page wrap',
-    head:fragment`${favicon}<link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
-      <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
-      <link rel="stylesheet" href="/deskTheme.css?v=3">`,
-    header:shell?header(role,'create'):fragment`<a class="desk-back" href="/">К заказам</a>`,
-    content:{content:form},footer:require('./privacy').footer()
+    head:fragment`${favicon}${screen({screen:'styles'})}`,
+    header:shell?header(role,'create'):screen({screen:'back'}),
+    content,footer:require('./privacy').footer()
   });
 }
-function frame(content,role,token,working=false){
-  return layout(working?content:html`<p class="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>${content}`,role,token);
+function frame(content,role,token,working=false,editor){
+  // The shared template also serves the old site. V2 already registers the
+  // phone conflict check and price parser with the React buyer picker. The
+  // address and single-line entry fields mount from a single React script.
+  const form=String(html`${content}`)
+    .replace(/<script defer src="\/checkoutAddress\.js\?v=\d+"><\/script>/g,'')
+    .replace(/<script src="\/(?:deskBuyerLookup|deskPrice)\.js\?v=\d+" defer><\/script>/g,'');
+  return layout(screen({screen:'form',form:{content:form},working,editor}),role);
 }
 function receipt(order,role,token,edit,index,snapshot){
-  if(order.draft)return layout(html`<section class="panel"><h1 class="h1">Черновик заявки сохранён</h1>
-    <p>Заказ не передан в обработку.</p>
-    <p>${order.buyer} · ${order.phone}</p><p>Цены рассчитаются после одобрения клиента.</p>
-    ${order.items.map(i=>html`<p>${i.name} · ${i.pack} · арт. ${i.sku} · ${i.qty} шт.</p>`)}
-    <a href="${base}/new?repeat=${order.id}">Оформить после одобрения</a> · <a href="${base}">Создать заказ</a></section>`,role,token);
+  if(order.draft)return layout(screen({screen:'pending',buyer:order.buyer,phone:order.phone,items:order.items,
+    base,repeat:base+'/new?repeat='+order.id}),role);
   return draftReceipt(order,role,token,edit,index,snapshot);
 }
 function draftReceipt(order,role,token,edit,index,snapshot){
-  const {html,frame}=require('./view').helpers,card=require('./orderCard');
+  const {frame}=require('./view').helpers,card=require('./orderCard');
   const entry=require('./staffHistory').draftEntry(index,order),d=entry.row.order.details;
   const p=require('./staffOrder').project(entry,index),hidden=!!entry.row.related.buyer.unavailable;
   const canRepeat=edit?.canRepeat??require('./orderActions').canRepeat(order.items);
-  const actions=html`${!hidden&&order.buyerSubject&&html`${!edit&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a>`}
-    ${canRepeat&&card.repeat(order.id)}`}<a href="${base}">Создать ещё заказ</a>`;
-  const notices=html`<p>Заказ не передан в обработку.</p>
-    ${order.version>1&&!order.shopPricing&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
-    ${role==='admin'&&d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}`;
+  const available=!hidden&&!!order.buyerSubject;
+  const actions=screen({screen:'actions',base,edit:available&&!edit?base+'/new?edit='+order.id:undefined,
+    repeat:available&&canRepeat?card.repeatUrl(order.id):undefined});
+  const notices=screen({screen:'notices',version:order.version,
+    previous:order.version>1&&!order.shopPricing?rub(order.previousTotal):undefined,
+    routing:role==='admin'?d.routingNotice:undefined});
   const body=card.render({...p,address:d.address||p.address},{
     title:order.shopPricing?'Заказ № '+require('./priceOrders').number(order):'Черновик заказа сохранён',staff:true,admin:role==='admin',snapshot,actions,notices,edit:!hidden&&edit,token,unavailable:hidden,
     items:order.items.map(i=>({...i,seriesText:i.stockUnknown?'Остаток не проверен':d.orderWarehouse&&

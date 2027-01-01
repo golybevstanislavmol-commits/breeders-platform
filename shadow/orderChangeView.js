@@ -1,5 +1,5 @@
 'use strict';
-const {html,rub,time,tokenField}=require('./view').helpers;
+const {html,rub,time,reactScreen}=require('./view').helpers;
 const {base}=require('./v2Checkout');
 const {identifier,proof}=require('./orderChanges');
 function reasonFor(s,admin){
@@ -11,40 +11,31 @@ function reasonFor(s,admin){
   if(s.canEdit)return 'Способ оплаты пока изменить нельзя.';
   return 'Изменение заказа пока недоступно.';
 }
-function actions(s,token,admin=false){
-  if(!s||!token)return '';
+function controls(s,token,admin=false){
+  if(!s||!token)return null;
   const editable=s.canEdit||s.canPay;
   const reason=reasonFor(s,admin);
-  if(!editable&&!reason)return '';
+  if(!editable&&!reason)return null;
   const trial=s.source==='trial'&&!s.record?.shopPricing,key=identifier(s);
   const due=s.due??Math.round(s.record?.total*100)-(s.paid||0);
-  return html`<section class="oc" aria-label="Изменение заказа">
-    ${editable&&html`<div class="oc-actions">
-      ${s.canEdit&&html`<a class="oc-button" href="${base}/new?edit=${key}">${require('./priceOrders').pending(s.record)?'Назначить цены':trial?'Изменить черновик':'Изменить заказ'}</a>`}
-      ${s.canPay&&html`<details class="oc-payment">
-        <summary class="oc-button">Изменить оплату</summary>
-        <form method="post" action="${base}/payment-method">
-          ${tokenField(token)}
-          <input type="hidden" name="order" value="${key}">
-          <input type="hidden" name="proof" value="${proof(s)}">
-          <fieldset><legend>Способ оплаты ${s.paid?'остатка ':''}· ${rub(due)}</legend>
-            ${s.paid>0&&html`<p>Уже оплачено · ${rub(s.paid)}. Сумма заказа сохранится.</p>`}
-            ${s.options.map(p=>html`<label><input type="radio" name="payment" required value="${p.key}"> ${p.label}</label>`)}
-          </fieldset>
-          <button type="submit">Сохранить</button>
-        </form>
-      </details>`}
-    </div>`}
-    ${admin&&s.source==='site'&&(editable||s.local)&&html`<small>Изменения сохранятся в Shadow. Документы 1С и платежи останутся без изменений.</small>`}
-    ${reason&&html`<small>${reason}</small>`}
-  </section>`;
+  return {
+    edit:s.canEdit?{href:base+'/new?edit='+key,label:require('./priceOrders').pending(s.record)?'Назначить цены':trial?'Изменить черновик':'Изменить заказ'}:undefined,
+    payment:s.canPay?{path:base+'/payment-method',token,order:key,proof:proof(s),due:rub(due),
+      paid:s.paid>0?rub(s.paid):undefined,options:s.options.map(({key,label})=>({key,label}))}:undefined,
+    local:!!(admin&&s.source==='site'&&(editable||s.local)),reason
+  };
+}
+function changes(state,prior){
+  const history=state?.history||[];
+  if(!history.length&&!prior)return null;
+  return {history:history.map(h=>({at:time(h.at),actor:h.actor,label:h.label})),prior:prior?html`${prior}`:null};
+}
+function actions(s,token,admin){
+  const data=controls(s,token,admin);
+  return data?reactScreen('orderControls',data):'';
 }
 function timeline(state,prior){
-  const history=state?.history||[];
-  if(!history.length&&!prior)return '';
-  return html`<details class="panel oc-log"><summary>История изменений${history.length&&!prior?' · '+history.length:''}</summary>
-    ${history.map(h=>html`<div class="entry"><small>${time(h.at)} · ${h.actor}</small><p>${h.label}</p></div>`)}
-    ${prior}
-  </details>`;
+  const data=changes(state,prior);
+  return data?reactScreen('orderTimeline',data):'';
 }
-module.exports={actions,timeline};
+module.exports={controls,changes,actions,timeline};

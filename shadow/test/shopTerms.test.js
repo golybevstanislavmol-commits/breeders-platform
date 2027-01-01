@@ -94,7 +94,7 @@ test('Комментарий покупателя хранится в заказ
   for(const role of ['breeder','owner']){
     const shop=await fixture({role});
     assert.equal(shop.form.body.match(/name="comment"/g)?.length,1);
-    assert.match(shop.form.body,/Комментарий к заказу<textarea name="comment"[^>]*maxlength="500"/);
+    assert.match(shop.form.body,/Комментарий к заказу<textarea name="comment"[^>]*maxlength="500"/i);
     const invalid=await shop.submit({...delivery,comment:'я'.repeat(501)});
     assert.equal(invalid.status,422);
     assert.match(invalid.body,/до 500 символов/);

@@ -40,7 +40,7 @@ function FirstProduct({ item }: { item: FirstItem }) {
   </div>;
 }
 
-function RepeatOrderLink({ link, paths }: { link: RepeatLink; paths: Icons }) {
+export function RepeatOrderLink({ link, paths }: { link: RepeatLink; paths: Icons }) {
   return <a className="ll-again" href={link.href} aria-label={`Повторить заказ № ${link.number}`}>
     <Icon paths={paths} name="rotate-ccw" size={18} /> Повторить
   </a>;

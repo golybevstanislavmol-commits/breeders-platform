@@ -33,9 +33,9 @@ test('Вид цены сохраняется при поиске, смене ф�
   const main=pane(owner,11).match(/<img [^>]+>/)[0];
   const prefix=main.match(/src="(\/catalog-photo\/[0-9a-f]{32}\/)970\.webp"/)[1];
   const srcset=[360,500,800,970].map(w=>prefix+w+'.webp '+w+'w').join(', ');
-  assert.ok(main.includes('srcset="'+srcset+'"'));
+  assert.ok(main.includes('srcSet="'+srcset+'"'));
   assert.ok(main.includes('data-original="'+b+'" alt="Лига · Корм с индейкой · 10 кг"'));
-  assert.match(main,/loading="eager" fetchpriority="high"/);
+  assert.match(main,/loading="eager" fetchPriority="high"/);
   assert.match(pane(owner,12),/loading="lazy"/);
   assert.equal(owner.match(/loading="eager"/g).length,1);
   assert.equal(owner.match(/loading="lazy"/g).length,1);
@@ -46,7 +46,7 @@ test('Вид цены сохраняется при поиске, смене ф�
   assert.ok(dot.includes('data-original="'+b+'" aria-pressed="true"'));
   assert.doesNotMatch(owner,/<img [^>]*src="https?:/);
   assert.equal(owner.match(/<img [^>]*src="\/catalog-photo\//g).length,2);
-  assert.equal(owner.match(/referrerpolicy="no-referrer"/g).length,2);
+  assert.equal(owner.match(/<img [^>]*referrerPolicy="no-referrer"/gi).length,2);
   const changed=view('kind=owner&id=12&pic=2');
   assert.match(changed,/Уточнить цену/);
   assert.match(changed,/data-item="11" hidden/);
@@ -211,7 +211,7 @@ test('Пропуски и недостоверные значения не ст�
 
 test('Под обеспечение видно на нулевом остатке в фильтре, карточке и выдаче, отдельно от неизвестного наличия',()=>{
   const page=view('stock=no',snapshot,availability);
-  assert.match(page,/value="no" selected>Под обеспечение/);
+  assert.match(page,/value="no" selected="">Под обеспечение/);
   assert.deepEqual(shown(page),[12]);
   assert.match(page,/class="dc-supply">Под обеспечение/);
   assert.match(view('id=12',snapshot,availability),/class="dc-supply">Под обеспечение/);

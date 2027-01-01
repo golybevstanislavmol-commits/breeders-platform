@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {openStore}=require('../store');
@@ -47,7 +48,7 @@ async function fixture(t){
   const admin=await enter('root','test');
   async function issue(person){
     const page=await visit('/history/access',200,admin,{uid:person.id,role:person.role,stamp:stamp(person),action:'issue',version:'none'});
-    return enter('customer.'+person.id,page.body.match(/value="([\w-]{43})" autocomplete="off" spellcheck/)[1]);
+    return enter('customer.'+person.id,issuedPassword(page.body));
   }
   return {origin,store,snapshot,desk,history,u,other,admin,visit,issue,enter};
 }
@@ -60,7 +61,7 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match((await visit('/account',200,admin)).body,/Всего заказов · 3/);
   const customer=await issue(u),second=await issue(other);
   const testAccount=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
-  const manager=await enter('shadow.manager',testAccount.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
+  const manager=await enter('shadow.manager',issuedPassword(testAccount.body));
   const personalOrders=(await visit('/',200,manager)).body;
   assert.match(personalOrders,/value="mine" selected="">Мои заказы/);
   assert.match(personalOrders,/Выберите менеджера 1С/);
@@ -227,7 +228,7 @@ test('Статистика продаж открывается только гл
   assert.equal(adminLogin.to,path);
   for(const role of ['manager','lead','breeder','owner','applicant']){
     const created=await visit('/roles',200,admin,{role,version:'none',action:'issue'});
-    const password=created.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1];
+    const password=issuedPassword(created.body);
     const fields={phone:'shadow.'+role,password,resume:path};
     const s=await visit('/login',303,null,fields);
     assert.equal(s.to===path,role==='lead');
@@ -366,7 +367,7 @@ test('Клиенты · все профили, поиск по номеру, п�
   await visit('/clients',403,shopper,{q:'100'});
   for(const role of ['manager','lead','admin']){
     const grant=role!=='admin'&&await visit('/roles',200,admin,{role,action:'issue',version:'none'});
-    const s=grant?await enter('shadow.'+role,grant.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]):admin;
+    const s=grant?await enter('shadow.'+role,issuedPassword(grant.body)):admin;
     const listing=(await visit('/clients',200,s)).body;
     assert.match(listing,/aria-current="page" data-section="clients"/);
     assert.match(listing,/href="\/history\/u17"/);
@@ -422,7 +423,7 @@ test('Повтор без проведённых покупок сохраняе
   service.client=async key=>key===subject?card:key==='u15'?{subject:key,...u}:null;
   service.resolveBuyer=async key=>key===subject?{subject,pending:card.pending,buyer:{name,phone:card.phone}}:null;
   const access=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
-  const manager=await enter('shadow.manager',access.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
+  const manager=await enter('shadow.manager',issuedPassword(access.body));
   const path='/manager/v2-orders/new',link=path+'?repeat=a51&subject='+subject;
   for(const s of [manager,admin]){
     const page=(await visit('/history/a51',200,s)).body;

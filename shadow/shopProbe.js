@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('./probeFields');
 // Authenticated journeys through the Shadow HTTP handlers in disposable sessions.
 // Only the catalogue, warehouses, stock snapshot and pickup list are shared.
 const http=require('node:http');
@@ -99,7 +100,7 @@ async function check({desk,status,catalog}){
         await visit('login','/login',{phone:identity.id,password:adminSecret,role:'admin',resume:'/preview'},'/preview');
         const choices=await visit('choices','/preview');
         const token=choices.match(/name="token" value="([\w-]{43})"/)?.[1];
-        ensure(token&&choices.includes('name="role" value="'+kind+'"'));
+        ensure(token&&new RegExp('<button(?=[^>]*name="role")(?=[^>]*value="'+kind+'")[^>]*>').test(choices));
         await visit('switch','/preview',{token,role:kind,action:'start'},'/account');
         const home=await visit('home','/account');
         ensure(home.includes('data-home="'+kind+'"')&&home.includes('class="ll-preview-bar"'));
@@ -115,7 +116,7 @@ async function check({desk,status,catalog}){
         ensure(!listing.includes('class="dc-expiry"')&&block?.includes('Сроки годности')&&
           block.includes('Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.')&&
           !/<(input|button|select|a)\b/.test(block)&&block.split('<time ').length===dates.length+1&&
-          dates.every(day=>block.includes('<time datetime="'+day+'">до '+day.split('-').reverse().join('.')+'</time>')));
+          dates.every(day=>block.includes('<time dateTime="'+day+'">до '+day.split('-').reverse().join('.')+'</time>')));
         expiry.checked++;
       }
       let unit=pack[kind];
@@ -267,7 +268,7 @@ async function check({desk,status,catalog}){
       const session={role:'admin',identity,token:secret()};
       const issued=accounts.manage({session,post:true,b:{role:kind,token:session.token,action:'issue',version:'none'},
         send:(code,html)=>code===200?html:''});
-      const password=issued.match(/<label>Пароль<input value="([\w-]{43})"/)?.[1];
+      const password=issuedPassword(issued);
       ensure(password);
       const mobile=await journey(kind,true,password),desktop=await journey(kind,false,password);
       await journey(kind,true,password,true);

@@ -3,7 +3,7 @@
 // A read-only projection of the imported orders and the independent V2 ledger.
 // Never recalculate routes using today's rules or read the local draft journal.
 const {createHash}=require('node:crypto');
-const {html}=require('../src/html');
+const {raw}=require('../src/html');
 const {packSize}=require('../src/catalog');
 const warehouseLabel=require('../src/warehouseLabel');
 const {validDay,requestedDay,groupOrders,productId,renderRuns}=require('../src/delivery/runs');
@@ -32,17 +32,12 @@ const code=value=>value?createHash('sha256').update(value).digest('hex').slice(0
 function selectors(calendar,options){
   const query=new URLSearchParams(),counts=new Map();
   const fields=['warehouse','route'].map(key=>{
-    const warehouse=key==='warehouse';
     const choices=new Map();
     for(const row of calendar)if(row.n)choices.set(code(row[key]),row[key]||'Не назначен');
     const selected=options[key];
     if(selected)query.set(key,choices.has(selected)?selected:'unavailable');
-    return html`<label>${warehouse?'Склад':'Маршрут'}
-      <select name="${key}">
-        <option value="">${warehouse?'Все склады':'Все маршруты'}</option>
-        ${selected&&!choices.has(selected)&&html`<option disabled selected>Больше недоступен</option>`}
-        ${[...choices].sort((a,b)=>a[1].localeCompare(b[1],'ru')).map(([id,label])=>html`<option value="${id}" ${id===selected&&'selected'}>${label}</option>`)}
-      </select></label>`;
+    return {name:key,selected:query.get(key)||'',unavailable:query.get(key)==='unavailable',
+      choices:[...choices].sort((a,b)=>a[1].localeCompare(b[1],'ru'))};
   });
   const matches=row=>[...query].every(([key,id])=>code(row[key])===id);
   for(const row of calendar){
@@ -113,16 +108,18 @@ async function load(options,show=false){
   return {day,days,groups:groupOrders(rows,weights,estimate).filter(matches),calendar,filters:fields,filterQuery};
 }
 
+// Only the slots supplied by Shadow differ from the shared run report.
+// The report still owns all grouping, weight and settlement presentation.
+const slot=props=>raw(require('./view').helpers.reactScreen('logisticsScreen',props).content);
 function orderLink(order){
-  if(!order.number)return html`<a href="/orders/${order.id}"><b>Заказ № ${order.id}</b></a>`;
-  const label=html`<b>Заказ ${order.number}</b>`;
-  return order.locator?html`<a href="/v2/orders/${order.locator}">${label}</a>`:label;
+  return slot({screen:'order',label:order.number||'№ '+order.id,
+    href:!order.number?'/orders/'+order.id:order.locator?'/v2/orders/'+order.locator:undefined});
 }
 
 async function render(options){
   const data=await load(options,true);
-  return String(renderRuns(data,{title:html`<h1>Заказы по рейсам</h1>`,orderLink,noInlineStyle:true,
-    filters:data.filters,filterQuery:data.filterQuery,
+  return String(renderRuns(data,{title:slot({screen:'title'}),orderLink,noInlineStyle:true,
+    filters:slot({screen:'selectors',filters:data.filters}),filterQuery:data.filterQuery,
     goodsNote:'Указана стоимость товаров без доставки.',
     weightNote:'Если вес с упаковкой неизвестен, даём оценку по фасовке в граммах или килограммах.'}));
 }

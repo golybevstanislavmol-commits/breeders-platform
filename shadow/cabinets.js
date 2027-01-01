@@ -1,6 +1,6 @@
 'use strict';
 
-const {html,frame,time,rub,statusNames,icon,phoneMask,tokenField,accessScreen,applicationPicker}=require('./view').helpers;
+const {html,frame,time,rub,statusNames,phoneMask,accessScreen,reactScreen}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const staff=require('./staffList');
@@ -70,132 +70,44 @@ function trials(records,viewer){
     if(!groups.has(key))groups.set(key,{orders:0,drafts:0});
     groups.get(key)[row.draft?'drafts':'orders']++;
   }
-  return html`<section class="panel"><h2>Черновики заказов и заявок</h2>
-    ${rows.length?html`<p>Последние записи · ${rows.length}. Не учитываются в продажах.</p>
-      <table class="cab-table"><thead><tr><th>Роль</th><th>Заказы</th><th>Заявки</th></tr></thead>
-      <tbody>${Array.from(groups,([role,g])=>html`<tr><th scope="row">${role}</th><td>${g.orders}</td><td>${g.drafts}</td></tr>`)}</tbody></table>`:
-      html`<p>Черновиков пока нет.</p>`}
-  </section>`;
+  return {total:rows.length,groups:Array.from(groups,([role,g])=>({role,...g}))};
 }
 function team({store,status,session,send,index,partial,trials:records}){
-  if(!roles.allowed(session.role,'/team',false))return send(403);
-  const {counts,recent,total,active,issues}=summary(store,index,records,session.role);
-  const warnings=cancelled=>{
-    const group=issues.filter(item=>item.cancelled===cancelled);
-    if(!group.length)return '';
-    return html`<section class="panel"><h2>${cancelled?'После отмены':'Требуют проверки'} · ${group.length}</h2>
-      ${cancelled&&html`<p>Проверьте закрытие документов. Оплату не запрашивайте.</p>`}
-      <ul class="cab-issues">${group.map(item=>html`<li><a href="${item.path}">
-        <strong>Заказ № ${item.number}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
-      </a></li>`)}</ul></section>`;
-  };
-  return send(200,frame('Заказы отдела',html`<div class="cab-team">
-    <div class="heading"><div><h1>Заказы отдела</h1>
-      <p>${roles.title(session.role)} · ${status.syncedAt?'Обновлено '+time(status.syncedAt):'Ожидаем первую загрузку'}</p></div>
-      <a class="cab-create" href="/manager/v2-orders">Создать заказ</a></div>
-    ${status.source==='error'&&html`<p role="alert">Не удалось обновить заказы. ${total?'Показана последняя копия.':'Повторите проверку позже.'}</p>`}
-    ${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}
-    <section class="stats" aria-label="Заказы">
-      <div>Всего<strong>${total}</strong></div><div>В работе<strong>${active}</strong></div>
-      <div>Доставлены<strong>${counts.delivered}</strong></div>
-    </section>
-    ${session.role==='admin'&&[warnings(false),warnings(true)]}
-    <div class="cab-columns"><section class="panel"><h2>Заказы по статусам</h2>
-      <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
-    </section>${trials(records||store.trials(),session.role)}</div>
-    <section class="panel"><div class="heading"><h2>Последние заказы</h2>${session.role==='lead'&&html`<a href="/?scope=all">Все заказы</a>`}</div>
-      ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path}">
-        <strong>${r.number?'№ '+r.number:'Без номера'}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
-      </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}
-    </section>
-  </div>`,session.token,false,session.role));
+  const {role,token}=session;
+  if(!roles.allowed(role,'/team',false))return send(403);
+  const {counts,recent,total,active,issues}=summary(store,index,records,role);
+  return send(200,frame('Заказы отдела',reactScreen('teamScreen',{
+    title:roles.title(role),syncedAt:status.syncedAt&&time(status.syncedAt),error:status.source==='error',
+    partial,total,active,delivered:counts.delivered,lead:role==='lead',
+    issues:role==='admin'?issues:[],recent:recent.map(r=>({...r,at:time(r.at)})),
+    counts:Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>({label:labels[k],count:counts[k]})),
+    trials:trials(records||store.trials(),role)
+  }),token,false,role));
 }
 
 const kinds={breeder:'Заводчик',owner:'Владелец'};
 const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки'};
 const fields=['city','kennel','breeds'];
 const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
-const titles={city:'Город',kennel:'Питомник',breeds:'Породы'};
 // Textareas post CRLF while the directory stores single-line notes.
 const note=v=>typeof v==='string'?v.replace(/[\r\n\t]+/g,' ').trim():'';
 const invalidNote=v=>v.length>500||/[\p{Cc}\p{Cf}]/u.test(v);
-function choice(name,title,values,current){
-  return html`<fieldset class="ll-choice"><legend>${title}</legend><div>
-    ${Object.entries(values).map(([k,v])=>html`<label>
-      <input name="${name}" value="${k}" type="radio" required ${k===current&&'checked'}>
-      <span>${v}</span></label>`)}
-  </div></fieldset>`;
+// Keep the staff and applicant projections explicit. Neither the applicant's
+// notification email nor any credentials belong in a review or role preview.
+function profileData(row,live){
+  const {id,status,kind,city,kennel,breeds,reviewer}=row;
+  return {id,status,kind,city,kennel,breeds,kindTitle:kinds[kind],petTitle:pets[row.pet],
+    reviewer:reviewer&&roles.title(reviewer),verified:!!row.verified_at,
+    comment:row.comment||clarifications[row.reason]||clarifications.general,
+    ...live&&{name:row.name,phone:row.phone,question:row.question}};
 }
-function applicationDetails(submitted,sessionOnly=false,live=false){
-  const [style,status]=sessionOnly?['','Черновик']:{
-    pending:['syncing','На рассмотрении'],approved:['ready','Одобрена'],
-    clarify:['warn','Нужно уточнение'],rejected:['danger','Отклонена']
-  }[submitted.status];
-  return html`<div class="heading"><h2>Анкета</h2><span class="tag ${style}" role="status">${status}</span></div>
-    ${!sessionOnly&&!live&&html`<ol class="ll-steps">
-      <li>${icon('circle-check')} Анкета получена</li>
-      <li>${icon(submitted.status==='pending'?'clock-3':'circle-check')} Проверка менеджером</li>
-      <li>${icon(submitted.status==='pending'?'file-text':'circle-check')} Решение по заявке</li>
-    </ol>`}
-    ${live&&submitted.status==='pending'&&submitted.verified_at&&html`<p>Телефон подтверждён. Каталог и покупки откроются после активации аккаунта главным менеджером.</p>`}
-    ${profileDetails(submitted,live?'applicant':'preview')}
-    ${submitted.status==='rejected'&&html`<p class="ll-hint">${submitted.comment||clarifications[submitted.reason]||clarifications.general}</p>`}
-    ${!sessionOnly&&!live&&html`<p>Решение по заявке не меняет права доступа и условия заказов.</p>`}`;
-}
-
-function profileDetails(row,audience){
-  const live=audience!=='preview';
-  return html`<dl>${audience==='applicant'&&html`<dt>Имя</dt><dd>${row.name}</dd>`}
-    ${live&&html`<dt>Телефон</dt><dd><a href="tel:${row.phone}">${row.phone}</a></dd>`}
-    <dt>Роль</dt><dd>${kinds[row.kind]}</dd><dt>Питомцы</dt><dd>${pets[row.pet]}</dd>
-    ${fields.filter(k=>row[k]).map(k=>html`<dt>${titles[k]}</dt><dd>${row[k]}</dd>`)}
-    ${row.reviewer&&html`<dt>Решение принял</dt><dd>${roles.title(row.reviewer)}</dd>`}
-  </dl>${live&&row.question&&html`<p class="cab-question"><strong>Комментарий</strong>${row.question}</p>`}`;
-}
-
-function requestCard(row,token){
-  const {managers=[],match}=row;
-  const fixed=match?.managerId&&match.manager;
-  const subject=/^[uc][1-9]\d{0,9}$/.test(match?.subject)&&match.subject;
-  const key=html`${tokenField(token)}<input type="hidden" name="id" value="${row.id}">`;
-  const late=Date.parse(row.due_at)<Date.now();
-  return html`<article class="panel cab-request">
-    <div class="heading"><h2>${row.name}</h2>
-      ${row.due_at&&html`<span class="tag ${late?'danger':'syncing'}">${late?'Просрочено':'Рассмотреть до'} ${time(row.due_at)}</span>`}
-    </div>
-    ${row.created_at&&html`<small>Получена ${time(row.created_at)}</small>`}
-    <div class="cab-columns"><div>${profileDetails(row,'staff')}
-      ${match&&html`<aside class="ll-hint">
-        <strong>${match.ambiguous?'Нужно проверить совпадения':'Клиент с таким номером'}</strong>
-        ${subject&&html`<p><a href="/history/${subject}">${match.name||'Карточка клиента'}</a>
-          ${Number.isInteger(match.orders)&&html` · Заказов ${match.orders}`}</p>`}
-        ${match.manager&&html`<p>Ответственный · ${match.manager}</p>`}
-        ${match.ambiguous&&html`<p>Для активации нужно уточнить, кому принадлежит номер. Передайте совпадения администратору.</p>`}
-      </aside>`}
-    </div><div>
-      <p class="tag ${row.verified_at?'ready':'warn'}">${row.verified_at?'Телефон подтверждён по СМС':'Ожидаем подтверждения телефона'}</p>
-      ${row.verified_at&&!match?.ambiguous&&html`<form method="post" action="/applications" class="cab-activate">${key}
-        ${fixed?html`<input type="hidden" name="manager" value="${match.managerId}"><p>Клиент останется у своего менеджера.</p>`:
-          html`<label>Ответственный менеджер<select name="manager" required>
-            <option value="">Выберите сотрудника</option>
-            ${managers.map(m=>html`<option value="${m.id}" ${m.id===row.manager&&'selected'}>${m.self?'Оставить себе · ':''}${m.name}</option>`)}
-          </select></label>`}
-        ${subject&&html`<label class="cab-consent"><input name="confirmMatch" required type="checkbox" value="yes">
-          Данные сверены. Связать с найденной карточкой и её историей</label>`}
-        <button name="action" value="approve">${fixed?'Активировать аккаунт':'Активировать и назначить'}</button>
-      </form>`}
-      <details class="cab-decision"><summary>Уточнить данные или отклонить</summary>
-        <form method="post" action="/applications">${key}
-          <label>Вопрос или причина отказа
-            <small>Текст увидит клиент в кабинете.</small>
-            <textarea name="comment" maxlength="500" required rows="3"></textarea>
-          </label>
-          <div class="actions"><button class="quiet" name="action" value="clarify">Уточнить данные</button>
-            <button class="quiet cab-decline" name="action" value="reject">Отклонить</button></div>
-        </form>
-      </details>
-    </div></div>
-  </article>`;
+function requestData(row){
+  const {match,managers=[]}=row;
+  return {...profileData(row,true),created:row.created_at&&time(row.created_at),due:row.due_at&&time(row.due_at),
+    late:Date.parse(row.due_at)<Date.now(),manager:row.manager,
+    managers:managers.map(({id,name,self})=>({id,name,self})),
+    match:match&&{ambiguous:match.ambiguous,manager:match.manager,fixed:match.manager&&match.managerId,
+      subject:/^[uc][1-9]\d{0,9}$/.test(match.subject)?match.subject:undefined,name:match.name,orders:match.orders}};
 }
 
 function reviewLive({session,post,b,send,redirect,intake,current,page=1}){
@@ -214,22 +126,16 @@ function reviewLive({session,post,b,send,redirect,intake,current,page=1}){
       if(!current())return send(403);
       if(approve&&!/^[uc][1-9]\d{0,9}$/.test(result?.subject))return send(409);
       return redirect(approve?'/tasks':'/applications');
-    }).catch(e=>current()?send(e.public?409:503,frame('Проверка заявки',html`<div class="cab-application">
-      <h1>Проверка заявки</h1><p role="alert">${e.public?e.message:'Не удалось проверить заявку. Повторите попытку.'}</p>
-      <a href="/applications">Вернуться к заявкам</a></div>`,session.token,true,session.role)):send(403));
+    }).catch(e=>current()?send(e.public?409:503,frame('Проверка заявки',reactScreen('applicationError',{
+      error:e.public?e.message:'Не удалось проверить заявку. Повторите попытку.'
+    }),session.token,true,session.role)):send(403));
   }
   return intake.list(session,page).then(({rows,total,pages})=>{
     if(!current())return send(403);
     if(page>1&&!rows.length)return redirect('/applications');
-    return send(200,frame('Заявки на вступление',html`<div class="cab-application cab-queue">
-      <div class="heading"><h1>Новые клиенты</h1><span class="tag syncing">На рассмотрении · ${total}</span></div>
-      ${rows.length?rows.map(row=>requestCard(row,session.token)):html`<p>Новых заявок пока нет.</p>`}
-      ${pages>1&&html`<nav class="actions" aria-label="Страницы заявок">
-        ${page>1&&html`<a href="/applications?page=${page-1}">Назад</a>`}
-        <span>Страница ${page} из ${pages}</span>
-        ${page<pages&&html`<a href="/applications?page=${page+1}">Следующие заявки</a>`}
-      </nav>`}
-    </div>`,session.token,true,session.role));
+    return send(200,frame('Заявки на вступление',reactScreen('applicationQueue',{
+      rows:rows.map(requestData),token:session.token,total,page,pages
+    }),session.token,true,session.role));
   })
     .catch(()=>send(503,'Не удалось загрузить заявки. Обновите страницу.','text/plain'));
 }
@@ -249,23 +155,9 @@ function reviewApplication({session,post,b,send,redirect,applicationBox,intake,c
       ...(b.action==='reject'?{reason:b.reason||'general'}:{})});
     return redirect('/applications');
   }
-  const render=rows=>send(200,frame('Заявки на вступление',html`<div class="cab-application">
-    <h1>Заявки на вступление</h1>
-    ${!rows.length&&html`<p>Новых заявок пока нет.</p>`}
-    ${rows.map(submitted=>html`<section class="panel">
-      ${applicationDetails(submitted)}
-      ${submitted.status==='pending'&&html`<form method="post" action="/applications">
-        ${tokenField(session.token)}
-        <input type="hidden" name="id" value="${submitted.id}">
-        <button name="action" value="approve">Одобрить</button>
-        <label>Что нужно уточнить при возврате?
-          <select name="reason">${Object.entries(clarifications).filter(([k])=>k!=='kennel'||submitted.kind==='breeder')
-            .map(([k,v])=>html`<option value="${k}">${v}</option>`)}</select></label>
-        <button class="quiet" name="action" value="reject">Вернуть на уточнение</button>
-      </form>`}
-    </section>`)}
-  </div>`,session.token,true,session.role));
-  return render(submitted?[submitted]:[]);
+  return send(200,frame('Заявки на вступление',reactScreen('applicationReview',{
+    row:submitted&&profileData(submitted,false),token:session.token,clarifications
+  }),session.token,true,session.role));
 }
 
 const smsTime=new Intl.DateTimeFormat('ru-RU',{timeStyle:'medium',timeZone:'Europe/Moscow'});
@@ -284,22 +176,13 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
   if(!anonymous&&session.role!=='applicant')return send(403);
   const submitted=applicationBox.get();
   const sessionOnly=applicationBox.sessionOnly;
-  const token=tokenField(session.token);
+  const {token}=session;
   // Older applications may have been sent before confirmation by SMS was available.
   if(profile&&submitted&&!submitted.verified_at&&['pending','clarify'].includes(submitted.status)){
     if(post)return send(409,'Сначала подтвердите номер телефона.','text/plain');
-    return send(200,frame('Моя заявка',html`<div class="cab-application">
-      <h1>Моя заявка</h1>
-      <section class="panel">
-        <h2>Подтвердите телефон</h2>
-        <p>После подтверждения номера по СМС менеджер сможет рассмотреть анкету. Каталог откроется после активации аккаунта.</p>
-        ${profileDetails(submitted,'applicant')}
-        <form method="post" action="/application">${token}
-          ${privacy.checkbox()}
-          <div class="actions"><button name="action" value="sendSms">Получить код по СМС</button></div>
-        </form>
-      </section>
-    </div>`,session.token,false,session.role));
+    return send(200,frame('Моя заявка',reactScreen('applicationConfirmation',{
+      row:profileData(submitted,true),token,consent:privacy.consent
+    }),session.token,false,session.role));
   }
   const needsSms=!!submit&&!submitted&&!verifiedPhone;
   // Never display a private notification address in staff review.
@@ -360,58 +243,19 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       return redirect('/application');
     }
   }
-  const details=submitted&&!correcting&&html`<section class="panel">
-    ${applicationDetails(submitted,sessionOnly,!!submit)}
-    ${!sessionOnly&&!submit&&submitted.status==='pending'&&html`<p>Решение появится на этой странице.</p>`}
-    ${!submit&&html`<form method="post" action="/application">${token}<div class="actions">
-      <button class="quiet" name="action" value="reset">Сбросить и заполнить заново</button></div></form>`}
-  </section>`;
   const submitLabel=sessionOnly?'Сохранить черновик':needsSms?'Получить код по СМС':
     correcting?'Отправить повторно':editing?'Сохранить изменения':'Подать заявку';
-  const editor=(!details||editing)&&html`
-      <form class="panel" method="post" action="/application" autocomplete="off">${token}
-        ${error&&html`<p role="alert">${error}</p>`}
-        ${editable&&html`<input type="hidden" name="correction" value="${submitted.id}">`}
-        ${fixed?html`${!editing&&html`<p>Роль · ${kinds[fixed]}</p>`}<input type="hidden" name="kind" value="${fixed}">`:choice('kind','Кто вы?',kinds,data.kind)}
-        ${submit&&(!editing||!lockedName)&&html`<label>Имя и фамилия<input type="text" ${lockedName?'readonly':html`name="name" required autocomplete="name"`}
-          value="${name}" maxlength="120"></label>`}
-        ${submit&&!editing&&html`<label>${verifiedPhone?'Телефон подтверждён':'Телефон'}<input type="tel" ${anonymous&&!verifiedPhone?html`name="phone" data-phone="number" inputmode="tel" placeholder="+7 (999) 000-00-00" autocomplete="tel" required`:'readonly'}
-          value="${phone}"></label>`}
-        ${anonymous&&html`<label>Пароль для входа
-          <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" ${!verifiedPhone&&'required'}>
-          <small>${verifiedPhone?'Необязательно. Можно входить по СМС.':'От 8 символов. После регистрации вы сможете войти по телефону и паролю.'}</small>
-        </label>`}
-        ${fixed!=='owner'&&html`<label class="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
-          <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>`}
-        <div class="cab-picker">
-          <label id="city-label" for="application-city">Город</label>
-          <div data-application-picker>${applicationPicker('city',data.city)}</div>
-        </div>
-        ${choice('pet','Питомцы',pets,data.pet)}
-        <div class="cab-picker">
-          <label id="breeds-label" for="application-breeds">Породы</label>
-          <small id="breeds-hint">Можно указать несколько пород или добавить свою</small>
-          <div data-application-picker>${applicationPicker('breeds',data.breeds)}</div>
-        </div>
-        ${notificationEmail.field(email)}
-        ${submit&&html`<label>Комментарий <small>Необязательно</small>
-          <textarea name="question" rows="2" maxlength="500">${question}</textarea>
-        </label>`}
-        ${submit&&privacy.checkbox()}
-        <div class="actions"><button name="action" value="submit">${submitLabel}</button></div>
-      </form>`;
-  return send(error?422:200,frame('Вступление в клуб',html`<div class="cab-application">
-    <h1>${submitted?"Моя заявка":"Вступление в клуб"}</h1>
-    ${sessionOnly&&html`<p>Черновик доступен до выхода из кабинета. Анкета не отправляется менеджеру.</p>`}
-    ${correcting&&html`<p role="status" class="ll-hint">${submit?'Нужно уточнение':'Отклонена'} · ${roles.title(submitted.reviewer)}.
-      ${submitted.comment||clarifications[submitted.reason]||clarifications.general} Исправьте анкету и отправьте её повторно.</p>`}
-    ${details||(needsSms?html`<p>Заполните анкету и подтвердите телефон кодом из СМС. Каталог и покупки откроются после активации аккаунта главным менеджером.</p>
-      ${anonymous&&html`<p>Уже есть кабинет? <a href="/login">Войти</a></p>`}`:html`<p>Укажите город, вид питомца и породу.</p>`)}
-    ${editing?html`<details class="panel cab-edit" ${error&&'open'}>
-      <summary>Изменить анкету или оставить комментарий</summary>${editor}</details>`:editor}
-    ${anonymous&&phoneMask(phoneNonce)}
-    ${editor&&phoneNonce&&html`<script src="/applicationChoices.js" nonce="${phoneNonce}" defer></script>`}
-  </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
+  const editor=(!submitted||editable)?{
+    token,data,kinds,pets,fixed,correction:editable?submitted.id:undefined,editing,error,name,phone,
+    lockedName:!!lockedName,verifiedPhone:!!verifiedPhone,anonymous:!!anonymous,
+    email:notificationEmail.fieldProps(email),question,consent:submit?privacy.consent:undefined,submitLabel
+  }:undefined;
+  const screen=reactScreen('applicationPage',{
+    token,row:submitted&&profileData(submitted,!!submit),sessionOnly:!!sessionOnly,live:!!submit,correcting,needsSms,editor
+  });
+  return send(error?422:200,frame('Вступление в клуб',html`${screen}${anonymous&&phoneMask(phoneNonce)}
+    ${editor&&phoneNonce&&require('./uiAssets').entry('/applicationChoices.js',phoneNonce)}`,
+    anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 
 module.exports={feed,summary,amountOf,team,application,reviewApplication,smsChallenge};

@@ -1,7 +1,6 @@
 'use strict';
 const {createHash}=require('node:crypto');
 const {readFileSync}=require('node:fs');
-const {html,raw}=require('../src/html');
 const {normalize}=require('../src/delivery/config');
 const {validDay}=require('../src/delivery/runs');
 const {read}=require('./deskTerms');
@@ -34,12 +33,10 @@ function matches(path,post=false){
 function page(path,content,token,nonce){
   const [active,label]=tabs.find(([p])=>path.split('?')[0]===p);
   const scope=createHash('sha256').update(token).digest('hex').slice(0,24);
-  const body=html`<link rel="stylesheet" href="/logistics.css?v=1">
-    <div class="ll-logistics" data-scope="${scope}"><nav aria-label="Логистика">${tabs.map(([href,name])=>html`
-      <a href="${href}" ${active===href&&html`aria-current="page"`}>${name}</a>`)}</nav>
-    ${active===main&&html`<h1>Логистика</h1>`}${raw(content)}</div>
-    ${active!==main&&nonce&&html`<script src="/logisticsForms.js" nonce="${nonce}" defer></script>`}`;
-  return require('./view').logisticsFrame(label,String(body),token);
+  const view=require('./view');
+  const body=view.helpers.reactScreen('logisticsScreen',{screen:'page',scope,active,tabs,main:active===main,nonce,
+    content:{content}});
+  return view.logisticsFrame(label,body.content,token);
 }
 async function settings(db){
   const state=await read(db);

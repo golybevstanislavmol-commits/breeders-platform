@@ -63,7 +63,7 @@ function create({access,profiles,expire}){
     if(session.role!=='admin'||session.identity.role!=='admin')return send(403);
     const owner=principal(session.identity);
     if(!profiles||!owner.id||owner.epoch==null)return send(503);
-    const {frame,html}=require('./view').helpers;
+    const {frame,reactScreen}=require('./view').helpers;
     if(post){
       if(!local.includes(b.role)||!['issue','revoke'].includes(b.action)||
           Object.keys(b).some(k=>!allowedFields.has(k)))return send(400);
@@ -75,35 +75,17 @@ function create({access,profiles,expire}){
         application:prior?.application||null});
       expire(b.role);
       if(!password)return redirect('/roles');
-      return send(200,frame('Пароль выдан',html`<section class="panel">
-        <h1>${roles.title(b.role)}</h1>
-        <p>Сохраните пароль сейчас. После закрытия страницы можно будет только выпустить новый.</p>
-        <label>Логин<input value="${roles.loginName(b.role)}" readonly autocomplete="off"></label>
-        <label>Пароль<input value="${password}" readonly autocomplete="off" spellcheck="false"></label>
-        <p>Вход по адресу <code>/roles/${b.role}</code>. Откройте его в другом профиле браузера или выйдите из кабинета администратора.</p>
-        <p><a href="/roles">К управлению доступом</a></p>
-      </section>`,session.token,true,'admin'));
+      return send(200,frame('Пароль выдан',reactScreen('issuedAccess',{
+        title:roles.title(b.role),login:roles.loginName(b.role),password,account:{role:b.role}
+      }),session.token,true,'admin'));
     }
-    return send(200,frame('Управление доступом',html`<h1>Управление доступом</h1>
-      <p><a href="/preview">Войти в кабинет без смены пароля</a></p>
-      <p>У каждого кабинета свой логин. Смена или отзыв пароля завершит все сеансы этого логина.</p>
-      <p>У менеджеров есть доступ к заказам и контактам клиентов. Выдавайте пароли только доверенным сотрудникам.</p>
-      <div class="role-grid">${local.map(role=>{
-        const row=read(role,owner);
-        return html`<section class="panel">
-          <h2>${roles.title(role)}</h2><p><code>${roles.loginName(role)}</code></p>
-          <p>${row?.hash?'Доступ открыт':'Доступ закрыт'}</p>
-          <form method="post" action="/roles">
-            <input type="hidden" name="token" value="${session.token}">
-            <input type="hidden" name="role" value="${role}">
-            <input type="hidden" name="version" value="${row?.version||'none'}">
-            <div class="actions">
-              <button name="action" value="issue">${row?.hash?'Заменить пароль':'Выдать пароль'}</button>
-              ${row?.hash&&html`<button class="quiet" name="action" value="revoke">Отозвать доступ</button>`}
-            </div>
-          </form>
-        </section>`;
-      })}</div>`,session.token,true,'admin'));
+    const accounts=local.map(role=>{
+      const row=read(role,owner);
+      return {role,title:roles.title(role),login:roles.loginName(role),open:!!row?.hash,version:row?.version||'none'};
+    });
+    return send(200,frame('Управление доступом',reactScreen('accountAccess',{
+      token:session.token,accounts
+    }),session.token,true,'admin'));
   }
   return {login,current,applicationBox,manage};
 }

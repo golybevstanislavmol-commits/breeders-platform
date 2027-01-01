@@ -1,20 +1,17 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { useMutation } from '@tanstack/react-query';
+import { query } from './query';
+import { ShopQuantity, type QuantityFields } from './ShopQuantity';
 
 type Action = 'save' | 'remove' | 'undo' | 'accept';
 type Status = { saving?: boolean; error?: string; blocked?: boolean };
-type Step = {
+type Step = QuantityFields & {
   host: HTMLElement;
   form: HTMLFormElement;
   id: string;
   confirmed: string;
-  min: string;
-  max: string;
-  step: string;
-  label: string;
-  less: string;
-  more: string;
 };
 
 function field(form: HTMLFormElement, name: string) {
@@ -78,7 +75,8 @@ function applyResponse(cart: HTMLElement, next: HTMLElement) {
 
 // Serialize writes, coalescing only unsent edits of the same form. Never retry
 // a write after a lost response: the server may already have accepted it.
-function createQueue(cart: HTMLElement, commit: (steps: Step[]) => void, status: (value: Status) => void) {
+function createQueue(cart: HTMLElement, post: (body: URLSearchParams) => Promise<Response>,
+  commit: (steps: Step[]) => void, status: (value: Status) => void) {
   const pending = new Map<HTMLFormElement, Action>();
   let running: Promise<boolean> | undefined;
   let timer: number | undefined;
@@ -101,10 +99,7 @@ function createQueue(cart: HTMLElement, commit: (steps: Step[]) => void, status:
         data.set('action', action);
         const removing = action === 'remove' || action === 'save' && data.get('qty') === '0';
         if (removing || action === 'undo') form.inert = true;
-        const response = await fetch('/cart', {
-          method: 'POST', body: data, headers: { 'X-LL-Cart': 'update' },
-          redirect: 'error', credentials: 'same-origin', keepalive: true
-        });
+        const response = await post(data);
         const template = document.createElement('template');
         template.innerHTML = await response.text();
         const next = template.content.firstElementChild;
@@ -208,25 +203,28 @@ function Quantity({ row, queue, blocked }: { row: Step; queue: ReturnType<typeof
     flushSync(() => setDraft(String(value + delta)));
     queue.enqueue(row.form, 'save');
   }
-  return <>
-    <button type="button" name="action" value="less" aria-label={row.less}
-      disabled={!(value > Number(row.min))} onClick={() => adjust(-1)}>−</button>
-    <input ref={input} name="qty" type="number" min={row.min} max={row.max} step={row.step}
-      inputMode="numeric" aria-label={row.label} value={raw} required
-      onInput={event => {
-        setDraft(event.currentTarget.value);
-        queue.enqueue(row.form, 'save', true);
-      }}
-      onBlur={event => { if (!row.form.contains(event.relatedTarget)) queue.blur(row.form); }} />
-    <button type="button" name="action" value="more" aria-label={row.more}
-      disabled={!(value < Number(row.max))} onClick={() => adjust(1)}>+</button>
-  </>;
+  return <ShopQuantity row={row} raw={raw} live={{
+    input, adjust,
+    edit(text) {
+      setDraft(text);
+      queue.enqueue(row.form, 'save', true);
+    },
+    blur(next) {
+      if (!(next instanceof Node) || !row.form.contains(next)) queue.blur(row.form);
+    }
+  }} />;
 }
 
 function Cart({ cart, notice }: { cart: HTMLElement; notice: HTMLElement }) {
   const [status, setStatus] = useState<Status>({});
   const [steps, setSteps] = useState<Step[]>([]);
-  const [queue] = useState(() => createQueue(cart, rows => flushSync(() => setSteps(rows)), setStatus));
+  const { mutateAsync: post } = useMutation({
+    mutationFn: (body: URLSearchParams) => fetch('/cart', {
+      method: 'POST', body, headers: { 'X-LL-Cart': 'update' },
+      redirect: 'error', credentials: 'same-origin', keepalive: true
+    })
+  }, query);
+  const [queue] = useState(() => createQueue(cart, post, rows => flushSync(() => setSteps(rows)), setStatus));
   useLayoutEffect(() => {
     setSteps(readSteps(cart, true));
     cart.classList.add('shop-enhanced');

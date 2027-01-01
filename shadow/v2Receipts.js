@@ -1,12 +1,12 @@
 'use strict';
 
-const {html,frame,rub,time,statusNames}=require('./view').helpers;
+const {html,frame,reactScreen,rub,time,statusNames}=require('./view').helpers;
 const roles=require('./roles');
 const access=require('./liveAccess');
 const {transaction}=require('./v2Ledger');
 const {ref}=require('../src/onec/identity');
 const card=require('./orderCard');
-const {products,pairs}=card;
+const {products}=card;
 const path=key=>'/v2/orders/'+key;
 
 // A checkout UUID is a locator, not a capability. Revalidate both the
@@ -163,20 +163,10 @@ async function payment(db,row,bank){
   return offer;
 }
 function balance({paid,amount,expiresAt}){
-  return html`${paid>0&&pairs([['Уже оплачено',rub(paid)]])}
-    <div class="heading entry"><strong>К оплате</strong><strong>${rub(amount)}</strong></div>
-    <small>Ссылка действует до ${time(new Date(expiresAt))} МСК</small>`;
+  return {paid:paid>0?rub(paid):undefined,due:rub(amount),expires:time(new Date(expiresAt))};
 }
 function paymentPanel(offer,staff,nonce){
-  // The shared clipboard helper also hides an expired URL on an open tab.
-  return html`${balance(offer)}
-    <div class="entry" data-tbank-link data-expires-at="${offer.expiresAt}">
-      <a data-tbank-open class="primary" href="${offer.url}" rel="noreferrer" referrerpolicy="no-referrer">${staff?'Открыть оплату':'Перейти к оплате'}</a>
-      ${staff&&html`<label>Ссылка для покупателя<input data-tbank-url readonly value="${offer.url}"></label>
-        <div><button type="button" class="quiet" data-tbank-copy>Копировать ссылку</button></div>`}
-    </div>
-    ${staff&&html`<small role="status" data-tbank-feedback></small>
-      ${nonce&&html`<script nonce="${nonce}" src="/paymentClient.js?v=1" defer></script>`}`}`;
+  return reactScreen('paymentPanel',{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt,staff,nonce});
 }
 function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
   const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;

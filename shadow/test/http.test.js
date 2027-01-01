@@ -58,7 +58,7 @@ async function run(t){
     assert.match(res.headers.get('cache-control'),path==='/deskPhone.js'?/private, no-cache/:/no-store/);
     assert.match(res.headers.get('content-security-policy'),/default-src 'none'/);
     if(html.includes('data-phone=')){
-      const nonce=html.match(/<script src="\/deskPhone\.js\?v=\d+" nonce="([\w-]+)" defer><\/script>/)?.[1];
+      const nonce=html.match(/<script src="\/deskPhone\.js\?v=\d+" nonce="([\w-]+)" defer(?:="")?><\/script>/)?.[1];
       assert.ok(nonce&&nonce.length>=32);
       const policy=res.headers.get('content-security-policy');
       assert.ok(policy.includes("script-src 'nonce-"+nonce+"'"));

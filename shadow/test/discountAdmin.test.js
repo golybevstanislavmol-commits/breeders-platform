@@ -146,3 +146,32 @@ test('Редактор сохраняет поля и фасовки после 
   assert.match(ended,/Завершённые · 1/);
   assert.doesNotMatch(ended,/value="(?:stop|enable)"/);
 });
+
+test('Ярлык относится только к выбранной скидке и обновляется без смены цен',t=>{
+  const {post,save,read,ctx}=fixture(t);
+  for(const flag of ['#fff','__proto__','blue',null,['red','yellow']])
+    assert.equal(post({...save,flag}).status,422);
+  const fields={...save,enabled:'1',shop:'1',breeder:'1'};
+  assert.equal(post(fields).status,303);
+  const [original]=read().campaigns;
+  assert.equal(original.flag,'none');
+  const {id}=original;
+  const project=role=>prices.project(ctx.snapshot,read().campaigns,role).products.find(p=>p.sku==='SKU101');
+  const roles=['owner','breeder','manager','lead','admin'];
+  const initial=roles.map(project);
+  for(const p of initial){
+    assert.equal(p.discount.percent,12);
+    assert.equal(p.discount.flag,undefined);
+  }
+  for(const flag of ['red','yellow','none']){
+    const revision=String(read().revision);
+    assert.equal(post({...fields,id,revision,flag}).status,303);
+    assert.equal(read().campaigns[0].history[0].changes.length,1);
+    for(const [i,role] of roles.entries()){
+      const p=project(role);
+      assert.equal(p.discount.flag,flag==='none'?undefined:flag);
+      assert.equal(p.discount.cents,initial[i].discount.cents);
+      assert.equal(p.discount.before,initial[i].discount.before);
+    }
+  }
+});

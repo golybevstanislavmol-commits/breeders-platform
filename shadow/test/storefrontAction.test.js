@@ -43,7 +43,7 @@ for(const role of ['owner','breeder']){
     for(const state of ['','yes','01',' 0',null,['1']])assert.equal(favorite(state).code,422);
     assert.deepEqual(profile.favorites,[2]);
     snapshot.products.splice(1,1);
-    assert.match(saved(),/Товар недоступен[\s\S]+value="favorite">Убрать из избранного/);
+    assert.match(saved(),/Товар недоступен[\s\S]+value="favorite" name="action">Убрать из избранного/);
     assert.doesNotMatch(saved(),/data-actions="/);
     for(let i=0;i<2;i++)assert.equal(favorite('0').to,'/favorites');
     assert.equal(favorite('1').code,422);

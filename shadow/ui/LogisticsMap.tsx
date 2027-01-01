@@ -5,7 +5,7 @@ import {memo} from 'react';
 
 export type Point = [number, number];
 type Polygon = Point[][];
-type Feature = {id:string; name:string; box:[number,number,number,number]; polygons:Polygon[]};
+export type Feature = {id:string; name:string; box:[number,number,number,number]; polygons:Polygon[]};
 type Line = {active:boolean; polygon:Point[]};
 type Marker = {x:number; y:number; index:number};
 type Events = {

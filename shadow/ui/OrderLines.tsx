@@ -12,16 +12,12 @@ export type Line = {
   price?: number;
   customPrice?: string;
   previousPrice?: number;
-  offerTotal?: number;
-  offerGiftQty?: number;
 };
 
 type Form = {
   list: HTMLElement;
   cart: Map<LineId, Line>;
   focusId?: LineId;
-  initialLines: Line[];
-  savedOffer: unknown;
   pending: boolean;
   ctx: ProductContext;
   quantityLimit: (p: Product) => number;
@@ -67,7 +63,7 @@ function productTitle(p: Product) {
 
 function OrderLine({ form, id, line }: Row) {
   const { p } = line;
-  const { ctx, savedOffer, initialLines } = form;
+  const { ctx } = form;
   if (!p) return <div className="df-item df-unavailable">
     <div className="df-info">
       <b>{line.name || 'Товар из прошлого заказа'}</b>
@@ -76,18 +72,6 @@ function OrderLine({ form, id, line }: Row) {
     </div>
     <Remove form={form} id={id} line={line} />
   </div>;
-  if (savedOffer) {
-    const original = initialLines.find(item => item.p?.id === id);
-    const total = original?.offerTotal ?? line.qty * Math.round(p.price * 100) / 100;
-    return <div className="df-row df-item">
-      <ProductInfo ctx={ctx} product={p} inCart>
-        <b className="df-fixed-price">{line.qty} шт. · {ctx.money(total)}
-          {!!original?.offerGiftQty && ' · В подарок ' + original.offerGiftQty + ' шт.'}
-        </b>
-      </ProductInfo>
-      <div hidden className="df-lot-block" id={'df-lot-' + p.id} />
-    </div>;
-  }
   return <Editor form={form} id={id} line={line} product={p} />;
 }
 

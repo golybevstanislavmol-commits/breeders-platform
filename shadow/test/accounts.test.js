@@ -1,4 +1,5 @@
 'use strict';
+const {issuedPassword}=require('../probeFields');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -19,7 +20,7 @@ function issue(api,store,role,secret){
   const b={role,token:secret,action:'issue',version:store.profiles.get(role)?.version||'none'};
   const entry=api.manage({session,post:true,b,send:(code,body)=>({code,body})});
   assert.equal(entry.code,200);
-  const password=entry.body.match(/<label>Пароль<input value="([-_A-Za-z0-9]{43})"/)?.[1];
+  const password=issuedPassword(entry.body);
   assert.ok(password);
   return password;
 }

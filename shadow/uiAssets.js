@@ -20,7 +20,7 @@ function scripts(src, nonce) {
 function workspace(body,nonce) {
   const auth=nonce?' nonce="'+nonce+'"':'';
   const head=['/uiRuntime.js','/workspace.js'].map(src=>'<script src="'+src+'"'+auth+' defer></script>').join('');
-  return body.replace(/<script src="\/uiRuntime\.js"(?: nonce="[\w-]+")? defer><\/script>/g,'')
+  return body.replace(/<script src="\/uiRuntime\.js"(?: nonce="[\w-]+")? defer(?:="")?><\/script>/g,'')
     .replace('<head>','<head>'+head);
 }
 module.exports = {read, entry, scripts, workspace};

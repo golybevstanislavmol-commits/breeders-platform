@@ -401,6 +401,7 @@
     if(check.hidden)return;
     const blocked=el('blocked');
     const message=!blocked.hidden?blocked.textContent:!warehouse.value?'Выберите склад для проверки остатков.':
+      lots.some(box=>box.dataset.checked==='unknown')?'Остатки не проверены. Можно сохранить цену.':
       lots.some(box=>box.dataset.checked!=='1')?'Проверяем остатки…':
       due?'Под обеспечение · '+amount(due)+' из '+qty+'. Уточните срок поступления.':'Все товары есть на складе.';
     check.querySelector('span').textContent=message;

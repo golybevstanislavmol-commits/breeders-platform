@@ -83,7 +83,6 @@
 // Снимок нужен для предварительного подбора. Окончательная проверка — в 1С.
 window.deskLots = function ({cart, dialog, form, node, button, stockSeries, totals, sizePicker, stores, updateStock}) {
   const shadow = form.hasAttribute('data-shadow');
-  const priceEdit = shadow && form.hasAttribute('data-price-edit');
   const el = name => dialog.querySelector('#df-lot-' + name);
   const stock = new Map();
   const rendered = new WeakMap();
@@ -198,7 +197,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
     if (rendered.get(box) === state) return problem;
     rendered.set(box, state);
     if (item?.stockUnknown && !manual) {
-      box.replaceChildren(node('small', 'df-warning', priceEdit ? 'Цену можно сохранить. Перед сборкой проверьте остатки.' : 'Нет свежих данных по складу. Обновите остатки.'),
+      box.replaceChildren(node('small', 'df-warning', 'Нет свежих данных по складу. Обновите остатки.'),
         button('Обновить остатки', () => { invalidate(); totals(); }));
       return '';
     }
@@ -245,7 +244,7 @@ window.deskLots = function ({cart, dialog, form, node, button, stockSeries, tota
       const entry = entries.get(id);
       box.hidden = !entry || !!(entry.item?.stockOnly && !entry.manual && !entry.shortage && !entry.item.unknown && !entry.item.stale);
       if (!box.hidden && display(box, entry)) error = 'Проверьте выбранные серии в разделе «Товары».';
-      if (entry?.item?.stockUnknown && (!priceEdit || entry.manual)) error = 'Обновите остатки в разделе «Товары».';
+      if (entry?.item?.stockUnknown) error = 'Обновите остатки в разделе «Товары».';
     }
     return error;
   }

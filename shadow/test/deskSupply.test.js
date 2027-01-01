@@ -142,13 +142,20 @@ test('Форма Shadow показывает количество под обе�
   });
   const item={id:1,sku:'1'},cart=new Map([[1,{p:item,qty:3}]]);
   const totals=()=>{error=lots.sync(store,'')};
-  let data;
-  const lots=window.deskLots({cart,stores:[[store,'Москва']],form:{isConnected:true,hasAttribute:()=>true,querySelector},
+  let data,lots;
+  const edit=pricing=>window.deskLots({cart,stores:[[store,'Москва']],form:{isConnected:true,hasAttribute:key=>key==='data-price-edit'&&pricing,querySelector},
     dialog:{querySelector},node:(tag,css,label)=>({label}),button:(label,onclick)=>({label,onclick}),
     stockSeries:async()=>data,totals});
+  lots=edit(false);
   totals();
   await fetchStock();
   assert.match(error,/Обновите остатки/);
+  assert.doesNotMatch(current.map(n=>n.label).join(' '),/Под обеспечение/);
+  lots=edit(true);
+  totals();
+  await fetchStock();
+  assert.equal(error,'');
+  assert.match(current.map(n=>n.label).join(' '),/Цену можно сохранить/);
   assert.doesNotMatch(current.map(n=>n.label).join(' '),/Под обеспечение/);
   data={items:await f.read([1])};
   current.find(n=>n.label==='Обновить остатки').onclick();

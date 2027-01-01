@@ -3,6 +3,7 @@
 // planRows is the same pack/lot calculator used by deskData.validate.
 // This controller never reserves stock. The order is checked on save.
 window.deskLots=function({cart,dialog,form,node,button,stockSeries,totals,sizePicker,stores,updateStock}){
+  const priceEdit=form.hasAttribute?.('data-price-edit')===true;
   const el=name=>dialog.querySelector('#df-lot-'+name);
   const stock=new Map(),rendered=new WeakMap();
   const count=rows=>rows.reduce((n,row)=>n+row.packs,0);
@@ -63,7 +64,7 @@ window.deskLots=function({cart,dialog,form,node,button,stockSeries,totals,sizePi
 
   function warning({line,item,manual,options,limit}){
     if(!item)return warehouse?'Проверяем остатки…':'Выберите склад заказа.';
-    if(item.stockUnknown)return 'Нет свежих данных по складу. Обновите остатки.';
+    if(item.stockUnknown)return priceEdit&&!manual?'Цену можно сохранить. Перед сборкой проверьте остатки.':'Нет свежих данных по складу. Обновите остатки.';
     if(!manual)return '';
     if(item.stale||item.unknown||item.disabled||item.stockOnly)
       return 'Не удалось проверить выбранные серии. Обновите остатки или вернитесь к автоподбору.';
@@ -140,11 +141,13 @@ window.deskLots=function({cart,dialog,form,node,button,stockSeries,totals,sizePi
         box.dataset.sku=line.p.sku||'';
         box.dataset.manual=(line.p.manualPrice||line.customPrice!=null)?'1':'0';
         box.dataset.supply=String(entry?.manual?Math.max(0,line.qty-count(entry.choice)):entry?.shortage||0);
-        box.dataset.checked=stock.has(id)&&!entry?.item?.stockUnknown?'1':'0';
+        box.dataset.checked=entry?.item?.stockUnknown?'unknown':stock.has(id)?'1':'0';
       }
       box.hidden=!entry||!!(entry.item?.stockOnly&&!entry.manual&&!entry.shortage&&!entry.item.unknown&&!entry.item.stale);
-      if(!box.hidden&&display(box,entry))error='Проверьте выбранные серии в разделе «Товары».';
-      if(entry?.item?.stockUnknown)error='Обновите остатки в разделе «Товары».';
+      const warning=!box.hidden&&display(box,entry);
+      if(entry?.item?.stockUnknown){
+        if(!priceEdit||entry.manual)error='Обновите остатки в разделе «Товары».';
+      }else if(warning)error='Проверьте выбранные серии в разделе «Товары».';
       if(warehouse&&!stock.has(id))error='Проверяем остатки…';
     }
     return error;

@@ -111,7 +111,8 @@ test('Разбор упоминаний · подтверждение без д�
   let n=0;
   for(const [id,note] of [[1,'Питомник «Моя-Звезда»'],[1,'Питомник «Невская Жемчужина»'],
     [1,'Питомник «НЕВСКАЯ-ЖЕМЧУЖИНА»'],[2,'Питомник «Радуга»\nАдрес: Тула, ул. Почтовая, д. 5'],
-    [3,'Получатель: питомник «Чужой»'],[3,'Питомник «Радуга»'],[3,'Питомник «Свет Луны»'],
+    [3,'Получатель: питомник «Чужой»'],[3,'Питомник «Радуга»'],[3,'Питомник Свет Луны +вн.потреб'],
+    [3,'Питомник Свет Луны Анна Тестовая'],[1,'Питомник\nМоя звезда'],
     [2,'Питомник: для собак «Северный ветер» +7 900 000-00-01']]){
     await db.query(`INSERT INTO archive_orders(id,ref,num,ordered,posted,status,total,currency,phones,data)
       VALUES ($1,$2,$3,'2025-10-12',true,'Закрыт',100,'RUB',$4,$5)`,
@@ -125,7 +126,9 @@ test('Разбор упоминаний · подтверждение без д�
   store.profiles.set(marker,{kennelInNote:n});
   const {rows,report,revision}=await run();
   assert.equal(report.orders,n);
-  assert.equal(report.matched,1);
+  assert.equal(report.matched,2);
+  assert.equal(rows.find(r=>r.title==='Свет Луны').count,2);
+  assert.ok(!JSON.stringify(rows).includes('Тестовая'));
   assert.equal(report.customers,3);
   assert.ok(!JSON.stringify(rows).match(/Почтовая|7900|000-00/));
   assert.equal(rows.find(r=>r.title==='Невская Жемчужина').count,2);

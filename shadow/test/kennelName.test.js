@@ -73,7 +73,9 @@ test('Для проверки названия сравниваются без �
   const same = values => assert.equal(new Set(values.map(titleKey)).size, 1);
   same(['Название питомника: «Вьюжный ёж»', 'вьюжный-ЕЖ', 'ВьюжныйЕж', '«Вьюжный Еж» (питомник)']);
   same(['cattery “Rosé’s Star”', "rose's star", 'Rose\u0301s–Star Kennel', 'ROSES STAR']);
-  same(['Питомник кошек «Белая Ночь»', 'Белая Ночь']);
+  same(['Питомник кошек «Белая Ночь»', 'Белая Ночь', 'кошек «Белая Ночь']);
+  assert.deepEqual(reviewTitles('Питомник Белая Ночь +вн.потреб'), ['Белая Ночь']);
+  assert.deepEqual(reviewTitles('Питомник Белая Ночь +вн'), ['Белая Ночь']);
   assert.notEqual(titleKey('Май'), titleKey('Маи'));
   assert.notEqual(titleKey('Лотос'), titleKey('Белый Лотос'));
 });

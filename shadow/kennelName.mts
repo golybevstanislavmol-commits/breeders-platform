@@ -110,6 +110,8 @@ export function titleKey(value: string): string {
   let title: string = names.searchKey(value.normalize('NFC')).replace(edge, '');
   const tag = title.matchAll(reviewLabel).next().value;
   if (tag?.index === 0) title = title.slice(tag[0].length).replace(animalPrefix, '');
+  // Early imports sometimes retained a species and the opening quote.
+  else if (/^(?:кошек|собак|щенков|котят)\s+[«"“„]/iu.test(title)) title = title.replace(animalPrefix, '');
   // Decompose accents only on Latin letters. Russian й must stay distinct from и.
   return title.replace(/(?:^|[^\p{L}\p{N}])(?:kennels?|cattery|catteries|питомник)$/u, '')
     .replace(/\p{Script=Latin}/gu, ch => ch.normalize('NFD')).replace(/[^\p{L}\p{N}]/gu, '');
@@ -126,6 +128,30 @@ const firstNames = new Set(`анна аня алина алла антон ве�
 марина ирина екатерина анастасия виктория валентина максим дмитрий оксана андрей михаил илья кристина
 людмила ксения евгения пётр петр анатолий инна юрий вадим егор игорь денис надежда
 anna marina olga peter olivia john michael ivan elena mary alex julia jane maria natasha`.split(/\s+/u));
+
+// Compare against the original label before concealing contact details.
+// This path can only recognise an existing value, never propose a new one.
+export function mentionsTitle(note: string, key: string) {
+  if (key.length < 3) return false;
+  for (const tag of note.matchAll(reviewLabel)) {
+    const text = note.slice(tag.index + tag[0].length, tag.index + tag[0].length + 150).replace(animalPrefix, '');
+    const words = text.match(/[\p{L}\p{N}]+/gu) || [];
+    let value = '';
+    for (const word of words) {
+      value += titleKey(word);
+      if (value === key) return true;
+      if (!key.startsWith(value)) break;
+    }
+  }
+  return false;
+}
+
+// A separate given name and surname can trail an unquoted name. Strip
+// them from the excerpt. Only a second clean order can confirm this split.
+export function omitContact(text: string) {
+  const suffix = /\s+(\p{Lu}\p{Ll}+)\s+\p{Lu}[\p{Ll}-]+\s*$/u.exec(text);
+  return suffix && firstNames.has(suffix[1]!.toLowerCase()) ? text.slice(0, suffix.index) : text;
+}
 
 function reviewCandidate(raw: string) {
   const title = shortText(raw.normalize('NFC').replace(/\s+/gu, ' ').trim().replace(/[‐—−]/gu, '-'));
@@ -187,7 +213,7 @@ export function reviewTitles(note: string): string[] {
           if (separator) rest = rest.slice(separator[0].length);
         }
       } else if (!prefix || /[,;·|]\s*$/u.test(prefix) || /[:=·–—-]/u.test(tag[0])) {
-        const text = rest.split(nextField, 1)[0]!.replace(/[.;,]+\s*$/u, '');
+        const text = rest.split(nextField, 1)[0]!.replace(/\s*\+\s*вн(?:\.\s*потреб)?\.?\s*$/iu, '').replace(/[.;,]+\s*$/u, '');
         const parts = text.split(';');
         if (parts.length > 1 && !parts.every(part => /^\s*\p{Lu}/u.test(part))) continue;
         for (const part of parts) add(part);

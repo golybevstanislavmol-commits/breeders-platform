@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { patterns } from '../src/onec/commentStats.js';
 import { archiveRows, type Db, type Index, type Store } from './addressImport.mts';
 import { marker, population, changeFor, save, type Change, type DirectoryHistory } from './kennelImport.mts';
-import { reviewTitles, titleKey, limit } from './kennelName.mts';
+import { reviewTitles, titleKey, limit, mentionsTitle, omitContact } from './kennelName.mts';
 
 const completed = 'customer-import/kennels/comment-review/v1';
 type Input = Record<string, string>;
@@ -20,7 +20,7 @@ function excerpt(note: string, name: string) {
   if (!tag) return '';
   const value = note.slice(tag.index, tag.index + 112).split(stop, 1)[0]!.replace(/\s+/gu, ' ').trim();
   const words = new Set(name.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length > 2));
-  return value.replace(/\p{L}+/gu, w => words.has(w.toLowerCase()) ? '…' : w)
+  return omitContact(value).replace(/\p{L}+/gu, w => words.has(w.toLowerCase()) ? '…' : w)
     .replace(/[,+ (.-]+$/u, '').replace(patterns.patronymic, '…');
 }
 const keys = (text = '') => text.split(';').map(titleKey).filter(Boolean);
@@ -50,6 +50,16 @@ async function prepare(db: Db, store: Store, index: Index) {
   }
   if (mentions.size !== baseline.kennelInNote) throw new Changed();
   const orders = [...mentions].sort(([a], [b]) => a - b);
+  // Corroboration is strictly within one customer, never by the spelling
+  // alone. A name seen only with a possible contact suffix stays manual.
+  const confirmed = new Map<number, Map<string, string>>();
+  const parsed = new Map<number, string[]>();
+  for (const [id, { uid, note }] of orders) {
+    const titles = reviewTitles(note);
+    parsed.set(id, titles);
+    if (!confirmed.has(uid)) confirmed.set(uid, new Map());
+    for (const title of titles) confirmed.get(uid)!.set(titleKey(title), title);
+  }
   const groups = new Map<string, Candidate>();
   const summary: Summary = { orders: orders.length, customers: new Set(orders.map(([,o]) => o.uid)).size,
     cards: buyers.size, filled: buyers.size - candidates.size, matched: 0, ineligible: 0 };
@@ -62,8 +72,10 @@ async function prepare(db: Db, store: Store, index: Index) {
     const prior = buyer.kennel || '';
     const own = keys(prior);
     const example = excerpt(note, buyer.name || '');
-    const found = reviewTitles(note);
-    const known = own.some(k => found.some(t => titleKey(t) === k) || (k.length >= 3 && includes(example, k)));
+    const found = parsed.get(id)!;
+    const corroborated = !found.length && confirmed.get(uid)?.get(titleKey(example));
+    if (corroborated) found.push(corroborated);
+    const known = own.some(k => found.some(t => titleKey(t) === k) || mentionsTitle(note, k));
     if (known) covered.add(id);
     const profile = uid > 0 ? store.profiles.get('personal/live/' + uid + '/breeder') as {data?: { name?: string }} : null;
     const other = /не себе|другому лицу|(?:получател[ьюя]|менеджер|водитель|курьер|адрес|доставк\p{L}*)[^\r\n]{0,60}(?:питомник|kennel|cattery)/iu.test(note);

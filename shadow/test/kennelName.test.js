@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { kennelName, commentKennels, enteredNames, historicalNames } = require('../kennelName.mts');
+const { kennelName, commentKennels, enteredNames, historicalNames, titleKey, reviewTitles } = require('../kennelName.mts');
 
 test('Одно название для профиля проходит правила анкеты, без технической подписи и кавычек', () => {
   assert.equal(kennelName('  Питомник  «Белый   Лотос»  '), 'Белый Лотос');
@@ -67,4 +67,42 @@ test('Несколько названий из формы, включая ста
   assert.equal(parse({kennel:'Л'.repeat(80), kennelExtra1:'Г'.repeat(69)}), '');
   assert.equal(parse({kennel:'Л'.repeat(80), kennelExtra1:'Г'.repeat(68)}).length, 150);
   assert.equal(enteredNames({name:'Мой питомник',kennelExtra1:'<script>'},'name'), '');
+});
+
+test('Для проверки названия сравниваются без подписей, кавычек, диакритики, пробелов и дефисов', () => {
+  const same = values => assert.equal(new Set(values.map(titleKey)).size, 1);
+  same(['Название питомника: «Вьюжный ёж»', 'вьюжный-ЕЖ', 'ВьюжныйЕж', '«Вьюжный Еж» (питомник)']);
+  same(['cattery “Rosé’s Star”', "rose's star", 'Rose\u0301s–Star Kennel', 'ROSES STAR']);
+  same(['Питомник кошек «Белая Ночь»', 'Белая Ночь']);
+  assert.notEqual(titleKey('Май'), titleKey('Маи'));
+  assert.notEqual(titleKey('Лотос'), titleKey('Белый Лотос'));
+});
+
+test('На ручную проверку попадают подписанные названия, включая несколько в одной строке', () => {
+  const sample = 'Название питомника: невская жемчужина\nКлиент, питомник Лунный свет, тел. +7 900 000 00 00\n' +
+    'Питомники кошек «Белая Ночь», «Белая-ночь» и «Север»\n' +
+    "Cattery: 'O'Neil's Star' and ‘River Moon’\nПитомник: Вега; Паллада\nПитомник «Лунный Свет».";
+  assert.deepEqual(reviewTitles(sample), ['невская жемчужина', 'Лунный свет', 'Белая Ночь', 'Север',
+    "O'Neil's Star", 'River Moon', 'Вега', 'Паллада']);
+  assert.deepEqual(reviewTitles('питомник ласковый зверь; телефон: 89000000000'), ['ласковый зверь']);
+  assert.deepEqual(reviewTitles('Питомник кошек породы Мейн-кун «Венский Вальс»'), ['Венский Вальс']);
+  assert.deepEqual(reviewTitles('Питомник: Лотос, г. Москва'), ['Лотос']);
+  assert.deepEqual(reviewTitles('Питомник: Лилу.'), ['Лилу']);
+  assert.deepEqual(reviewTitles('Клиент, Питомник «Русский Стиль». Получатель другой.'), ['Русский Стиль']);
+  assert.deepEqual(commentKennels('Питомник «Русский Стиль»'), []);
+  assert.deepEqual(commentKennels('Название питомника: Лотос'), []);
+});
+
+test('Не предлагать на проверку чужую доставку, служебный текст, имя, адрес или породу', () => {
+  for (const note of ['Лотос', '«Лотос»', 'микропитомник «Лотос»', 'Курьер, питомник «Чужой»',
+    'Получатель:\nПитомник «Чужой»', 'Для связи: питомник «Чужой»', 'Адрес питомника «Чужой»',
+    'Привезти в питомник «Чужой»', 'Питомник: «Чужой»\nЗаказ не себе', 'Питомник: «Лотос"',
+    'Питомник: оплачено', 'Питомник: см выше', 'Питомник: Товар получит Мария', 'Питомник Закрывается',
+    'Питомник «АННА СЕРГЕЕВНА»', 'Питомник: Петрова Анна', 'Питомник: Анна Петрова',
+    'Питомник: Иван Петрович', 'Питомник: Алина', 'Питомник: г. Москва, ул. Солнечная 2',
+    'Питомник: Краснодар', 'Питомник: Невская Маскарадная', 'Питомник кошек породы Мейн-кун',
+    'Питомник собак', 'Питомник: Welsh Corgi Pembroke', 'Питомник: Корги', 'Питомник: 8 (900) 000 00 00',
+    'Питомник «Лотос, телефон +7 900 000 00 00»', 'Питомник «Наталья; Солнце»',
+    'Питомник: <tag>', 'Питомник: secret@example.com', 'Питомник: https://example.org',
+    'Питомник: Лотос, Анна', null, {}, 3]) assert.deepEqual(reviewTitles(note), [], String(note));
 });

@@ -7,7 +7,7 @@ const {web}=require('../http');
 const {build}=require('../catalog');
 const {stamp}=require('../history');
 
-async function fixture(t){
+async function fixture(t,kennelReview){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(()=>store.close());
   const u={id:15,phone:'+79000000001',role:'breeder',name:'Тест',verified:[],epoch:4};
@@ -28,7 +28,7 @@ async function fixture(t){
     load:async()=>data,direct:{refresh:async s=>s}});
   await history.refresh();
   const owner={id:'7',epoch:1};
-  const server=web({history,store,desk,status:()=>({...store.status(),matched:true,owner:true,readOnly:true,training:false}),
+  const server=web({history,store,desk,kennelReview,status:()=>({...store.status(),matched:true,owner:true,readOnly:true,training:false}),
     catalog:()=>snapshot,access:{login:async (n,p)=>n==='root'&&p==='test'?owner:null,current:async v=>v?.id===owner.id&&v.epoch===owner.epoch}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.close();server.closeAllConnections()});
@@ -52,6 +52,27 @@ async function fixture(t){
   }
   return {origin,store,snapshot,desk,history,u,other,admin,visit,issue,enter};
 }
+test('Проверка названий питомников закрыта по умолчанию и требует администратора и CSRF',async t=>{
+  const path='/history/review/kennels';
+  const disabled=await fixture(t);
+  await disabled.visit(path,403,disabled.admin);
+  await disabled.visit(path,403,disabled.admin,{action:'apply'});
+  const {admin,origin,visit,enter,issue,u}=await fixture(t,true);
+  const sessions=[await issue(u)];
+  for(const role of ['manager','lead']){
+    const account=await visit('/roles',200,admin,{role,version:'none',action:'issue'});
+    sessions.push(await enter('shadow.'+role,issuedPassword(account.body)));
+  }
+  for(const session of sessions){
+    await visit(path,403,session);
+    await visit(path,403,session,{action:'apply'});
+  }
+  const response=await fetch(origin+path,{method:'POST',redirect:'manual',headers:{origin,cookie:admin.cookie},
+    body:new URLSearchParams({action:'apply'})});
+  assert.equal(response.status,403);
+  await response.text();
+});
+
 test('Общая лента и личные кабинеты. Админ подтверждает, переносит и отзывает. Старые формы и чужие сессии закрыты',async t=>{
   const {origin,store,history,u,other,visit,admin,issue,enter}=await fixture(t);
   const summary=(await visit('/team',200,admin)).body;

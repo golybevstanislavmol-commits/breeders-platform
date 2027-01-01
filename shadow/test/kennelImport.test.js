@@ -6,7 +6,7 @@ const {openMemory}=require('../v2Memory');
 const {openStore}=require('../store');
 const {backfill}=require('../kennelImport.mts');
 
-test('Справочник · однократный перенос названия с проверкой истории, поиска и архива без личного кабинета',async t=>{
+async function fixture(t){
   const db=await openMemory();
   t.after(()=>db.close());
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -27,6 +27,11 @@ test('Справочник · однократный перенос назван
   const phone=id=>'+7900000000'+id;
   await db.exec('CREATE SCHEMA v2');
   await require('../v2Ledger').install(db);
+  return {db,store,read,phone};
+}
+
+test('Справочник · однократный перенос названия с проверкой истории, поиска и архива без личного кабинета',async t=>{
+  const {db,store,read,phone}=await fixture(t);
   const catalog=[];
   for(const id of [1,2,3,4,5,6,7]){
     await db.query("INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES ($1,$2,$3,'customer')",
@@ -90,4 +95,60 @@ test('Справочник · однократный перенос назван
   assert.equal(await backfill(store,history),undefined);
   await history.refresh();
   assert.equal(history.current().users.get(1).kennel,'');
+});
+
+test('Разбор упоминаний · подтверждение без дублей, сохранение старых названий, откат, идемпотентность',async t=>{
+  const {review,Changed}=require('../kennelReview.mts');
+  const {marker}=require('../kennelImport.mts');
+  const {db,store,read,phone}=await fixture(t);
+  for(const id of [1,2,3]){
+    await db.query("INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES ($1,$2,$3,'customer')",
+      [id,phone(id),'Покупатель '+id]);
+    if(id!==1)continue;
+    await db.query(`INSERT INTO users(id,name,phone,role,password_hash,referral_code,kennel)
+      VALUES ($1,$2,$3,'breeder','private','r1','Моя звезда')`,[id,'Покупатель '+id,phone(id)]);
+  }
+  let n=0;
+  for(const [id,note] of [[1,'Питомник «Моя-Звезда»'],[1,'Питомник «Невская Жемчужина»'],
+    [1,'Питомник «НЕВСКАЯ-ЖЕМЧУЖИНА»'],[2,'Питомник «Радуга»\nАдрес: Тула, ул. Почтовая, д. 5'],
+    [3,'Получатель: питомник «Чужой»'],[3,'Питомник «Радуга»'],[3,'Питомник «Свет Луны»'],
+    [2,'Питомник: для собак «Северный ветер» +7 900 000-00-01']]){
+    await db.query(`INSERT INTO archive_orders(id,ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES ($1,$2,$3,'2025-10-12',true,'Закрыт',100,'RUB',$4,$5)`,
+      [++n,randomUUID(),'A'+n,[phone(id)],{note,lines:[{qty:1,amount:100,name:'Корм'}]}]);
+  }
+  const history=require('../historySync').create(store,{}, {read,direct:{refresh:async data=>data}});
+  await history.refresh();
+  const run=form=>review(store,history,()=>true,form);
+  store.profiles.set(marker,{kennelInNote:n+1});
+  await assert.rejects(run(),Changed);
+  store.profiles.set(marker,{kennelInNote:n});
+  const {rows,report,revision}=await run();
+  assert.equal(report.orders,n);
+  assert.equal(report.matched,1);
+  assert.equal(report.customers,3);
+  assert.ok(!JSON.stringify(rows).match(/Почтовая|7900|000-00/));
+  assert.equal(rows.find(r=>r.title==='Невская Жемчужина').count,2);
+  assert.ok(rows.filter(r=>r.title==='Радуга'||r.example.includes('Чужой')).every(r=>!r.enabled));
+  const form={revision,action:'apply'};
+  for(const row of rows)if(row.enabled)form[row.key]=row.manual?'Северный ветер':'1';
+  await assert.rejects(run({...form,revision:'expired'}),Changed);
+  await assert.rejects(run({...form,[rows.find(r=>!r.enabled).key]:'1'}),Changed);
+  await assert.rejects(run({...form,[rows.find(r=>r.manual&&r.enabled).key]:'Придуманный'}),Changed);
+  await db.exec("UPDATE archive_contacts SET kennel='Своё' WHERE id=3");
+  await assert.rejects(run(form),Changed);
+  assert.equal((await db.query('SELECT kennel FROM users WHERE id=1')).rows[0].kennel,'Моя звезда');
+  await db.exec("UPDATE archive_contacts SET kennel='' WHERE id=3");
+  const result=await run(form);
+  assert.equal(result.report.added,3);
+  assert.equal(result.report.verified,3);
+  assert.equal(result.report.newlyFilled,2);
+  assert.deepEqual(await run(form),result);
+  for(let i=0;i<2;i++){
+    const index=history.current();
+    assert.equal(index.users.get(1).kennel,'Моя звезда; Невская Жемчужина');
+    assert.equal(index.contacts.get(phone(2)).kennel,'Северный ветер');
+    assert.equal(index.contacts.get(phone(3)).kennel,'Свет Луны');
+    await history.refresh();
+  }
 });

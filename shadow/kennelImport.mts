@@ -7,18 +7,18 @@ import { archiveRows, scope, singleOwner, v2BuyerOrders, type Buyer, type Db, ty
 import { historicalNames, commentKennels, kennelName, enteredNames, limit } from './kennelName.mts';
 
 const require = createRequire(import.meta.url);
-const marker = 'customer-import/kennels/v1';
-type Contact = { contactId: number; phone: string; name?: string; kennel?: string; id?: never; orders: Entry[] };
+export const marker = 'customer-import/kennels/v1';
+export type Contact = { contactId: number; phone: string; name?: string; kennel?: string; id?: never; orders: Entry[] };
 type Source = 'user' | 'contact' | 'account' | 'desk';
-type Change = { id: number; phone: string; epoch?: number | string; kennel: string; target: Source; edited?: boolean };
+export type Change = { id: number; phone: string; epoch?: number | string; kennel: string; target: Source; edited?: boolean; prior?: string };
 type ArchiveBook = Parameters<typeof fillContacts>[1][number];
 type Candidate = { values: string[]; comments: string[]; name: string; buyer: Buyer | Contact };
 type Personal = { version: string; data?: { name?: string } };
 const { directory }: { directory(index: Index): (Contact | Buyer)[] } = require('./clients');
 
 // This never edits a public kennel site, an application, an order or an
-// access decision. Backfill can only fill empty titles. Only the buyer's
-// own authenticated profile edit can replace one. Recheck identity in SQL.
+// access decision. Automatic backfill only fills empty titles. Reviewed
+// additions must preserve the exact prefix. Only profile edits may replace it.
 const targets: Record<Source, [string, string]> = {
   user: ['public.users', `u.access_epoch=p.epoch AND NOT u.is_admin AND u.staff_login IS NULL
     AND u.role='breeder' AND u.phone IN (p.phone,substr(p.phone,2))`],
@@ -26,18 +26,20 @@ const targets: Record<Source, [string, string]> = {
   desk: ['v2.desk_clients', "u.phone=p.phone AND u.kind='breeder'"],
   account: ['v2.client_accounts', "u.phone=p.phone AND u.kind='breeder' AND u.epoch=p.epoch"]
 };
-async function save(db: Db, changes: Change[]) {
+export async function save(db: Db, changes: Change[]) {
   const updated: Change[] = [];
   for (const target of Object.keys(targets) as Source[]) {
     const rows = changes.filter(row => row.target === target);
     if (!rows.length) continue;
     const [table, guard] = targets[target];
-    const result = await db.query<{ id: number }>(`UPDATE ${table} u SET kennel=p.kennel
-      FROM jsonb_to_recordset($1::jsonb) p(id int,phone text,epoch int,kennel text,edited boolean)
-      WHERE u.id=p.id AND (p.edited OR coalesce(trim(u.kennel),'')='') AND ${guard}
-      RETURNING u.id`, [JSON.stringify(rows)]);
-    const ids = new Set(result.rows.map(r => r.id));
-    updated.push(...rows.filter(r => ids.has(r.id)));
+    const result = await db.query<{ id: number; kennel: string }>(`UPDATE ${table} u SET kennel=p.kennel
+      FROM jsonb_to_recordset($1::jsonb) p(id int,phone text,epoch int,kennel text,edited boolean,prior text)
+      WHERE u.id=p.id AND (p.edited OR
+        (coalesce(u.kennel,'')=p.prior AND (p.prior='' OR starts_with(p.kennel,p.prior||'; '))) OR
+        (p.prior IS NULL AND coalesce(trim(u.kennel),'')='')) AND ${guard}
+      RETURNING u.id,u.kennel`, [JSON.stringify(rows)]);
+    const ids = new Map(result.rows.map(r => [r.id, r.kennel]));
+    updated.push(...rows.filter(r => ids.get(r.id) === r.kennel));
   }
   return updated;
 }
@@ -50,11 +52,11 @@ export function applyKennels(data: Generation, rows: Change[]) {
   const contacts = new Map(rows.filter(r => r.target === 'contact').map(r => [r.id, r]));
   data.customers = data.customers.map(u => {
     const row = users.get(u.id);
-    return row?.phone === u.phone && row.epoch === u.epoch && (!u.kennel || row.edited) ? { ...u, kennel: row.kennel } : u;
+    return row?.phone === u.phone && row.epoch === u.epoch && (!u.kennel || row.edited || row.prior === u.kennel) ? { ...u, kennel: row.kennel } : u;
   });
   data.contacts = data.contacts.map(c => {
     const row = contacts.get(c.id);
-    return !c.kennel && row?.phone === c.phone ? { ...c, kennel: row.kennel } : c;
+    return row?.phone === c.phone && (!c.kennel || row.prior === c.kennel) ? { ...c, kennel: row.kennel } : c;
   });
   return !!rows.length;
 }
@@ -86,13 +88,17 @@ function add(row: Candidate | undefined, title: string | null | undefined, ...no
   row.values.push(...(title || '').split(';').map(kennelName).filter(allowed), ...found);
 }
 
-async function plan(db: Db, store: Store, index: Index) {
+export function changeFor(buyer: Buyer | Contact, kennel: string): Change {
+  const phone = buyer.phone;
+  if (buyer.id === undefined) return { id: buyer.contactId, phone, target: 'contact', kennel };
+  const target = buyer.deskCreated ? 'desk' : buyer.applicationApproved && 'confirmedMatch' in buyer ? 'account' : 'user';
+  return { id: buyer.id, phone, epoch: buyer.epoch, target, kennel };
+}
+
+export function population(index: Index) {
+  const buyers = new Map<number, Buyer | Contact>();
   const { people, archive } = scope(index);
   const candidates = new Map<number, Candidate>(), contacts = new Map<number, Contact>();
-  const addresses: ArchiveBook[] = [];
-  const counts = { buyers: 0, existing: 0, tooLong: 0, multiple: 0, titles: 0, fromComments: 0, profiles: 0, contacts: 0,
-    archiveOrders: 0, withNote: 0, kennelInNote: 0, addressInNote: 0, recognizedNote: 0, withAddress: 0,
-    withoutAddress: 0, linkedWithNote: 0, linkedMarked: 0, linkedRecognized: 0 };
   // A negative key only denotes a contact within this batch. An unregistered
   // contact has no personal login and never acquires one through this import.
   for (const buyer of directory(index)) {
@@ -104,8 +110,8 @@ async function plan(db: Db, store: Store, index: Index) {
       people.push({ uid: key, phone: buyer.phone, kind: 'breeder', guest: true, subject: 'c' + buyer.contactId,
         ids: [], contact: 'c' + buyer.contactId });
     }
-    if (buyer.kennel?.trim()) counts.existing++;
-    else candidates.set(key, { buyer, name: buyer.name || '', values: [], comments: [] });
+    buyers.set(key, buyer);
+    if (!buyer.kennel?.trim()) candidates.set(key, { buyer, name: buyer.name || '', values: [], comments: [] });
     for (const e of user ? index.forUser(buyer.id) : buyer.orders) {
       if (e.origin !== 'archive' || !e.sale || e.duplicate || e.needsReview ||
           (user ? e.uid !== buyer.id : !!e.uid) || !singleOwner(e.order, buyer.phone)) continue;
@@ -119,6 +125,15 @@ async function plan(db: Db, store: Store, index: Index) {
       } else if (!user) archive.push({ uid: key, phone: buyer.phone, id: e.order.id });
     }
   }
+  return { buyers, people, archive, candidates, contacts };
+}
+
+async function plan(db: Db, store: Store, index: Index) {
+  const { buyers, people, archive, candidates, contacts } = population(index);
+  const addresses: ArchiveBook[] = [];
+  const counts = { buyers: buyers.size, existing: buyers.size - candidates.size, tooLong: 0, multiple: 0, titles: 0, fromComments: 0, profiles: 0, contacts: 0,
+    archiveOrders: 0, withNote: 0, kennelInNote: 0, addressInNote: 0, recognizedNote: 0, withAddress: 0,
+    withoutAddress: 0, linkedWithNote: 0, linkedMarked: 0, linkedRecognized: 0 };
   type Title = { uid: number; kennel: string | null; comment: string | null; note: string | null };
   for (const row of (await db.query<Title>(orderSql, [JSON.stringify(people)])).rows)
     add(candidates.get(row.uid), row.kennel, row.comment, row.note);
@@ -170,13 +185,7 @@ async function plan(db: Db, store: Store, index: Index) {
       continue;
     }
 
-    const phone = buyer.phone;
-    let change: Change;
-    if (buyer.id === undefined) change = { id: buyer.contactId, phone, target: 'contact', kennel: name };
-    else {
-      const target = buyer.deskCreated ? 'desk' : buyer.applicationApproved && 'confirmedMatch' in buyer ? 'account' : 'user';
-      change = { id: buyer.id, phone, epoch: buyer.epoch, target, kennel: name };
-    }
+    const change = changeFor(buyer, name);
     updates.push(change);
     if (comments.length && historicalNames(comments).some(t => name.split('; ').includes(t))) fromComments.add(change);
   }
@@ -189,12 +198,11 @@ async function plan(db: Db, store: Store, index: Index) {
   }
   counts.contacts = saved.filter(r => r.target === 'contact').length;
   counts.profiles = saved.length - counts.contacts;
-  counts.buyers = candidates.size + counts.existing;
   const contactBook = await fillContacts(db, addresses);
   return { saved, report: { ...counts, contactBook } };
 }
 
-type DirectoryHistory = History & { kennelsChanged?(rows: Change[]): void };
+export type DirectoryHistory = History & { kennelsChanged?(rows: Change[]): void };
 type Identity = { id: string; live: boolean; role: string; version: string; epoch: string; customerId: number };
 
 // A profile edit and its search directory value must commit together.

@@ -210,7 +210,7 @@ export { shopScreen } from './ShopScreen';
 export { deskDefaults } from './OrdersSettings';
 export { paymentPage, paymentPanel } from './Payment';
 export { historyProfile, historyReport } from './History';
-export { historyActions, historyCompare, historyExtra, historyMessage, historyReview } from './HistoryReview';
+export { historyActions, historyCompare, historyExtra, historyKennelReview, historyMessage, historyReview } from './HistoryReview';
 
 export { orderRegister, registerRow, auditBadge } from './OrderRegister';
 

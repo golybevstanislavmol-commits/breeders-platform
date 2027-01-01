@@ -71,7 +71,7 @@ async function start(env){
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
   const logistics=snapshot?require('./logistics').create(env):null;
-  const server=web({store,desk,logistics,history,liveAccess,orders,sites,kennel,photos,suggest:require('./addressHints').createHints({env}),
+  const server=web({store,desk,logistics,history,kennelReview:!!snapshot&&!!history,liveAccess,orders,sites,kennel,photos,suggest:require('./addressHints').createHints({env}),
     catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
   let stop;
   server.listen(8080,'::',()=>{

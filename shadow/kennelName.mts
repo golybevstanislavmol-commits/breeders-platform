@@ -1,6 +1,8 @@
 import names from '../src/services/clientLabels.js';
 import { labels, patterns } from '../src/onec/commentStats.js';
 import { shortText } from './applicationRules.mts';
+import breeds from './applicationBreeds.js';
+import cities from './applicationCities.js';
 
 // Staff and applications share the existing list format. Each form row
 // holds one title (80), the complete list fits in the order's field (150).
@@ -96,4 +98,101 @@ export function enteredNames(form: Record<string, unknown>, first: 'name' | 'ken
 
 export function historicalNames(values: readonly string[]) {
   return distinct(values.filter(isField).flatMap(value => names.kennels(value)).map(kennelName).filter(Boolean));
+}
+
+// These candidates are for a one-time manual review. Never use this wider
+// grammar for automatic order attribution or in place of commentKennels.
+const reviewLabel = /(?<![\p{L}\p{N}_@-])(?:(?:название|наименование)\s+)?(?:питомник(?:а|у|и|ов)?|kennels?|cattery|catteries)(?![\p{L}\p{N}_])\s*[:=·–—-]?\s*/giu;
+const animalPrefix = /^(?:кошек|собак|щенков|котят)(?:\s+и\s+(?:кошек|собак))?(?!\p{L})\s*[:=·–—-]?\s*/iu;
+const edge = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+
+export function titleKey(value: string): string {
+  let title: string = names.searchKey(value.normalize('NFC')).replace(edge, '');
+  const tag = title.matchAll(reviewLabel).next().value;
+  if (tag?.index === 0) title = title.slice(tag[0].length).replace(animalPrefix, '');
+  // Decompose accents only on Latin letters. Russian й must stay distinct from и.
+  return title.replace(/(?:^|[^\p{L}\p{N}])(?:kennels?|cattery|catteries|питомник)$/u, '')
+    .replace(/\p{Script=Latin}/gu, ch => ch.normalize('NFD')).replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+const breedOrCity = new Set([...breeds.cat.flat(), ...breeds.dog.flat(), ...cities].map(titleKey));
+const staffOrAddress = /(?<!\p{L})(?:получател\p{L}*|водител\p{L}*|менеджер\p{L}*|экспедитор\p{L}*|курьер\p{L}*|адрес\p{L}*|склад\p{L}*|достав\p{L}*|привезти|отвезти|передать|для связи|не себе|другому лицу)(?!\p{L})/iu;
+const operation = /(?<!\p{L})(?:оплач|плат|рубл|скидк|подар|забир|забр|товар|получ|отправ|привез|перевод|попрос|уточн|напомн|перезвон|звон|регистрац|зарегистрирован|закры|пород)/iu;
+const genericWord = /(?<!\p{L})(?:сч[её]т|карта|пункт|позже|узнать|выше|ниже|см|пока|вчера|сегодня|завтра|магазин|офис|вход|ворота|нет|не|ркф|фци|fci|wcf|tica|собаки|щенки|котята|кошки)(?!\p{L})/iu;
+const locationWord = /(?<!\p{L})(?:россия|пос[её]лок|деревня|область|район|город|ул|г|улица|переулок|проспект|шоссе|дер|проезд|квартира|кв|корпус)(?!\p{L})/iu;
+const breedOnly = /^(?:(?:welsh )?corgi(?: pembroke| cardigan)?|(?:вельш[ -])?корги|шпиц(?:ы|ев)?|биглей|лабрадоров|(?:немецких )?овчарок|м[еэ]йн[ -]?кунов|терьеров|йорков|пуделей|британцев|шотландцев|бенгалов)$/iu;
+const firstNames = new Set(`анна аня алина алла антон вера лариса валерия галина зоя яна ева любовь алёна алена
+мария маша иван александра александр сергей алексей ольга елена юлия светлана наталия наталья татьяна дарья
+марина ирина екатерина анастасия виктория валентина максим дмитрий оксана андрей михаил илья кристина
+людмила ксения евгения пётр петр анатолий инна юрий вадим егор игорь денис надежда
+anna marina olga peter olivia john michael ivan elena mary alex julia jane maria natasha`.split(/\s+/u));
+
+function reviewCandidate(raw: string) {
+  const title = shortText(raw.normalize('NFC').replace(/\s+/gu, ' ').trim().replace(/[‐—−]/gu, '-'));
+  if (!title || /[.,]/u.test(title) || [...excluded, operation, genericWord, locationWord, breedOnly].some(p => p.test(title)) ||
+      breedOrCity.has(titleKey(title)) || title.toLowerCase().split(/[ -]/u).some(word =>
+        firstNames.has(word) || /(?:ович|евич|овна|евна|ична)$/u.test(word))) return '';
+  // The general name heuristic treats even "Невская Жемчужина" as a
+  // surname and first name. Exempt adjectives only in this review path.
+  if (!title.includes(' ') && /(?:ская|ский|цкий|цкая)$/iu.test(title)) return '';
+  const checked = title.replace(/(?<!\p{L})\p{L}+(?:ский|ская|цкий|цкая)(?!\p{L})/giu, ' ');
+  return personal(checked) ? '' : title;
+}
+
+function reviewQuote(rest: string) {
+  const pair = quoted.exec(rest);
+  if (pair && pairs.has(pair[1]! + pair[3]!)) return pair;
+  return /^(?:'(.{2,80}?)'|‘(.{2,80}?)’)(?![\p{L}\p{N}_])/u.exec(rest);
+}
+
+// End an unquoted value only at a field boundary. A comma by itself
+// is ambiguous (e.g. a person's name), so never use it to split a list.
+const nextField = /(?:\s*[,|·;]\s*|\s+)(?=(?:(?:тел(?:ефон)?|моб|контакт|город|г|адрес|оплата|порода|клиент|заказчик|доставка|владелец|фио)(?!\p{L})|(?:\+?7|8)[ (.-]*9(?:[ ().-]*\d){9}(?!\d)))/iu;
+
+export function reviewTitles(note: string): string[] {
+  if (typeof note !== 'string' || note.length > 4096 || /не себе|другому лицу/iu.test(note)) return [];
+  const found = new Map<string, string>();
+  function add(raw: string) {
+    const title = reviewCandidate(raw);
+    const key = title && titleKey(title);
+    if (key && !found.has(key)) found.set(key, title);
+  }
+  let previous = '';
+  for (const raw of note.split(/[\r\n]+/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const continuation = staffOrAddress.test(previous) && /[:=–—-]$/u.test(previous);
+    previous = line;
+    if (continuation) continue;
+    for (const tag of line.matchAll(reviewLabel)) {
+      const prefix = line.slice(0, tag.index);
+      if (staffOrAddress.test(prefix) || labels.service.test(prefix) || labels.recipient.test(prefix)) continue;
+      let rest = line.slice(tag.index + tag[0].length);
+      const animals = animalPrefix.exec(rest);
+      if (animals) {
+        rest = rest.slice(animals[0].length);
+        // The animal or breed by itself is not a title.
+        const qualifier = rest.match(/^(?:породы\s+)?[\p{L} -]{2,50}\s+(?=[«"“„'‘])/iu);
+        if (qualifier && breedOrCity.has(titleKey(qualifier[0].replace(/^породы\s+/iu, ''))))
+          rest = rest.slice(qualifier[0].length);
+        if (!reviewQuote(rest) && !/[:=·–—-]/u.test(animals[0])) continue;
+      }
+      let field = reviewQuote(rest);
+      if (field) {
+        while (field) {
+          add(field[0].slice(1, -1));
+          rest = rest.slice(field[0].length);
+          const separator = /^\s*(?:[,;/&]|и(?!\p{L})|and(?!\p{L}))\s*/iu.exec(rest);
+          field = separator ? reviewQuote(rest.slice(separator[0].length)) : null;
+          if (separator) rest = rest.slice(separator[0].length);
+        }
+      } else if (!prefix || /[,;·|]\s*$/u.test(prefix) || /[:=·–—-]/u.test(tag[0])) {
+        const text = rest.split(nextField, 1)[0]!.replace(/[.;,]+\s*$/u, '');
+        const parts = text.split(';');
+        if (parts.length > 1 && !parts.every(part => /^\s*\p{Lu}/u.test(part))) continue;
+        for (const part of parts) add(part);
+      }
+    }
+  }
+  return [...found.values()];
 }

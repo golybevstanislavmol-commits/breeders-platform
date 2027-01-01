@@ -188,3 +188,84 @@ export function historyExtra({ duplicate, label, shared, paid, due, related }: E
 export function historyMessage({ text, href, label, alert }: { text: string; href: string; label: string; alert?: boolean }) {
   return renderToStaticMarkup(<><p role={alert ? 'alert' : undefined}>{text}</p><a href={href}>{label}</a></>);
 }
+
+type KennelReview = {
+  token: string; revision: string;
+  report: {
+    orders: number; customers: number; matched: number; ineligible: number; cards: number; filled: number;
+    added?: number; updated?: number; newlyFilled?: number; verified?: number; contacts?: number; profiles?: number; covered?: number;
+  };
+  rows: { key: string; prior: string; title: string; count: number; example: string; reason: string; enabled: boolean; manual?: boolean }[];
+};
+
+export function historyKennelReview({ token, revision, report, rows }: KennelReview) {
+  const complete = report.added !== undefined;
+  const available = rows.filter(row => row.enabled && !row.manual).length;
+  const manual = rows.filter(row => row.enabled && row.manual).length;
+  return renderToStaticMarkup(<div className="ll-history">
+    <h1>Названия питомников из заказов</h1>
+    <div className="ll-h-report">
+      <section className="panel">
+        {complete && <>
+          <h2>Перенос завершён</h2>
+          <dl>
+            <div><dt>Добавлено названий</dt><dd>{report.added}</dd></div>
+            <div><dt>Обновлено карточек</dt><dd>{report.updated}</dd></div>
+            <div><dt>Заполнено впервые</dt><dd>{report.newlyFilled}</dd></div>
+            <div><dt>Изменения проверены в базе</dt><dd>{report.verified}</dd></div>
+          </dl>
+        </>}
+        <h2>Комментарии к заказам</h2>
+        <dl>
+          <div><dt>Заказов с упоминанием питомника</dt><dd>{report.orders}</dd></div>
+          <div><dt>Клиентов в этих заказах</dt><dd>{report.customers}</dd></div>
+          <div><dt>Название уже было в карточке</dt><dd>{report.matched}</dd></div>
+          {complete && <div><dt>Заказов с совпадением после переноса</dt><dd>{report.covered}</dd></div>}
+          <div><dt>Заказов вне выборки клиентов</dt><dd>{report.ineligible}</dd></div>
+        </dl>
+      </section>
+      <section className="panel">
+        <h2>Справочник клиентов</h2>
+        <dl>
+          <div><dt>Карточек в выборке</dt><dd>{report.cards}</dd></div>
+          <div><dt>Карточек с названиями</dt><dd>{report.filled}</dd></div>
+          <div><dt>Без названия</dt><dd>{report.cards - report.filled}</dd></div>
+          {complete && <>
+            <div><dt>Обновлено профилей</dt><dd>{report.profiles}</dd></div>
+            <div><dt>Обновлено архивных контактов</dt><dd>{report.contacts}</dd></div>
+          </>}
+        </dl>
+        <p>{complete ? 'Прежние названия сохранены. Остальные карточки не изменились.' :
+          'Перенос можно выполнить один раз. Добавятся только отмеченные или введённые названия. Прежние названия сохранятся, остальные карточки останутся без изменений.'}</p>
+      </section>
+    </div>
+    {!complete && <form method="post" action="/history/review/kennels" autoComplete="off">
+      <Token value={token}/>
+      <input type="hidden" name="revision" value={revision}/>
+      <section className="panel">
+        <h2>{manual ? 'Готовые названия' : 'Доступно для добавления'} · {available}</h2>
+        {!!manual && <p>Для ручного ввода · {manual}. Скопируйте название дословно из комментария. Чтобы пропустить строку, оставьте поле пустым.</p>}
+        {!!(available || manual) && <p>Сверьте название с комментарием и проверьте, кому принадлежит питомник.</p>}
+        {!rows.length && <p>Новых названий в комментариях нет.</p>}
+        {rows.map((row, index) => <article key={row.key} className="ll-h-candidate">
+          {row.enabled && !row.manual ? <label className="da-check">
+            <input type="checkbox" name={row.key} value="1" aria-describedby={'kennel-info-' + index}/>
+            <strong>{row.title}</strong>
+          </label> : <div className="heading"><strong>{row.title}</strong>{!row.enabled && <span className="tag">Пропущено</span>}</div>}
+          <div id={'kennel-info-' + index} className="ll-h-id">
+            <small>Заказов · {row.count}</small>
+            {row.prior && <span>В карточке · {row.prior}</span>}
+            {row.example && <span>Из комментария · «{row.example}»</span>}
+            {row.reason && <span className="alert">{row.reason}</span>}
+          </div>
+          {row.enabled && row.manual && <label>Название из комментария · {row.key}
+            <input type="text" name={row.key} maxLength={80} autoComplete="off" aria-describedby={'kennel-info-' + index}/>
+          </label>}
+        </article>)}
+      </section>
+      {!!(available || manual) && <div className="ll-h-buttons">
+        <button type="submit" name="action" value="apply">Добавить выбранные названия</button>
+      </div>}
+    </form>}
+  </div>);
+}

@@ -71,7 +71,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now,legacyCheckout}){
+function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now,legacyCheckout}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
@@ -311,8 +311,11 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(staffPath&&orders?.employees&&!post&&!session)return send(200,loginPage(false,null,'admin','/admin/staff'));
     if(shipping&&!post&&!session)return send(200,loginPage(false,null,'admin',path));
     if(shipping&&(session?.role!=='admin'||session.identity.role!=='admin'||session.admin))return send(403);
+    const reviewNames=path==='/history/review/kennels';
+    if(reviewNames&&(!kennelReview||training||session?.role!=='admin'||session.identity.role!=='admin'||
+       session.admin||session.identity.temporary))return send(403);
     const isJson=shipping&&path!=='/admin/checkout';
-    const b=post&&!site?await form(req,shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
+    const b=post&&!site?await form(req,reviewNames?128*1024:shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
       desk&&(path===v2.base+'/new'||path===v2.base+'/edit-draft')?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:
       path===discountAdmin.path?512*1024:path==='/application'?16384:8192,isJson):null;
     if(post&&!site&&!b)return send(400);
@@ -608,6 +611,23 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         replace:next=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      if(reviewNames){
+        const {review,Changed}=require('./kennelReview.mts');
+        const current=()=>{
+          const state=status();
+          return session===sessions.get(sid)&&session.expires>clock()&&state.readOnly&&state.matched;
+        };
+        if(!history||!store.withProfile||!current())return send(503);
+        try{
+          const result=await review(store,history,current,b||undefined);
+          if(post)return redirect(path);
+          return send(200,views.frame('Названия питомников',
+            views.helpers.reactScreen('historyKennelReview',{token:t,...result}),t,false,role));
+        }catch(e){
+          return e instanceof Changed?send(409,'Данные изменились или выбор не прошёл проверку. Обновите список.','text/plain'):
+            send(503,'Проверка временно недоступна.','text/plain');
+        }
+      }
       if(staffPath){
         if(!orders?.employees||role!=='admin'||session.identity.role!=='admin'||session.admin)return send(403);
         return orders.employees.handle({session,path,post,b,send,redirect,phoneNonce:scriptNonce(),

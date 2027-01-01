@@ -1,10 +1,10 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useQuery } from '@tanstack/react-query';
 import { query } from './query';
 
-type Buyer = { subject: string; stopped?: boolean; pending?: boolean };
+type Buyer = { subject: string; city?: string; stopped?: boolean; pending?: boolean };
 type Description = { name: string; summary: string; warning: string; kennels: string };
 type Order = { ref: string; label: string; day: string };
 type Desk = {
@@ -40,9 +40,9 @@ function useLookup<T>(desk: Desk, load: (signal: AbortSignal) => Promise<T>) {
   return { result, refetch, isFetching };
 }
 
-function Info({ name, summary, warning, kennels }: Description) {
+function Info({ name, summary, warning, kennels, city }: Description & { city?: string }) {
   return <>
-    <b>{name}</b><small>{summary}</small>
+    <b>{name}</b><small data-buyer-city={city}>{summary}</small>
     {warning && <small className="df-warning">{warning}</small>}
     {kennels && <small>{kennels}</small>}
   </>;
@@ -64,7 +64,7 @@ function Matches({ desk, value }: { desk: Desk; value: string }) {
   return result.data.items.map(buyer =>
     <button key={buyer.subject} type="button" className="df-match"
       onClick={() => { if (!desk.form.inert) desk.selectClient(buyer); }}>
-      <Info {...desk.describe(buyer)} />
+      <Info {...desk.describe(buyer)} city={buyer.city ?? ''} />
     </button>
   );
 }
@@ -106,7 +106,112 @@ function PreviousOrders({ desk, subject }: { desk: Desk; subject: string }) {
   </>;
 }
 
+type PhoneResult = { conflict: boolean; items: Buyer[] };
+type ContactLookup = {
+  form: HTMLFormElement;
+  field(name: 'subject' | 'phone' | 'token'): HTMLInputElement;
+  el(id: 'buyer-lookup'): HTMLElement;
+  request(url: string, options: { method: 'POST'; body: URLSearchParams; signal: AbortSignal }): Promise<PhoneResult>;
+  selectClient(buyer: Buyer, matched: true): void;
+  totals(): void;
+};
+const desks = new WeakMap<HTMLFormElement, Desk>();
+const unavailable = 'Номер уже есть в базе, но доступной карточки для заказа нет. Проверьте номер или обратитесь к администратору.';
+const isPhone = (value: string) => !!window.deskPhone.normalize(value);
+
+function PhoneConflict({ desk, load, finish, select }: {
+  desk: Desk;
+  load(signal: AbortSignal): Promise<PhoneResult>;
+  finish(blocked: boolean, visible: boolean): void;
+  select(buyer: Buyer): void;
+}) {
+  const { result, refetch } = useLookup(desk, load);
+  useEffect(() => { void refetch(); }, [refetch]);
+  useLayoutEffect(() => {
+    if (result) {
+      const duplicate = 'data' in result && result.data.conflict;
+      finish(duplicate, duplicate || 'error' in result);
+    }
+  }, [result, finish]);
+  if (!result) return null;
+  // A failed lookup must not manufacture a conflict. Submission verifies
+  // the number again inside the same transaction as the new customer.
+  if ('error' in result) return 'Не удалось проверить телефон. Проверим ещё раз при создании заказа.';
+  if (!result.data.conflict) return null;
+  if (!result.data.items.length) return unavailable;
+  return <>
+    Этот номер уже есть в базе. Выберите покупателя, чтобы продолжить с теми же товарами и доставкой.
+    {result.data.items.map(buyer => <button key={buyer.subject} type="button" className="df-match"
+      onClick={() => select(buyer)}>
+      <Info {...desk.describe(buyer)} />
+      <span>Выбрать для заказа</span>
+    </button>)}
+  </>;
+}
+
+function newBuyerLookup({ form, field, el, request, selectClient, totals }: ContactLookup) {
+  const desk = desks.get(form)!;
+  const panel = el('buyer-lookup');
+  const root = createRoot(panel);
+  const phone = field('phone');
+  let timer = 0;
+  let serial = 0;
+  let conflict = '';
+  let settle: (() => void) | undefined;
+  const active = (value: string) => form.isConnected && field('subject').value === 'new' && phone.value.trim() === value;
+  function reset() {
+    window.clearTimeout(timer);
+    // Unmounting cancels Query. Guard the callbacks too, including late
+    // responses to the same number after the buyer changed twice.
+    serial++;
+    conflict = '';
+    panel.hidden = true;
+    if (settle) {
+      settle();
+      settle = undefined;
+      flushSync(() => root.render(null));
+    }
+  }
+  async function check() {
+    reset();
+    const value = phone.value.trim();
+    if (!active(value) || !isPhone(value)) return;
+    const revision = serial;
+    const current = () => revision === serial && active(value);
+    await new Promise<void>(resolve => {
+      settle = resolve;
+      async function load(signal: AbortSignal) {
+        try {
+          return await request('/clients?info=phone', {
+            method: 'POST', body: new URLSearchParams({ phone: value, token: field('token').value }), signal
+          });
+        } finally {
+          // Access loss can remove the form before Query delivers a result.
+          if (!current() || signal.aborted) resolve();
+        }
+      }
+      root.render(<PhoneConflict key={revision} desk={desk} load={load}
+        select={buyer => { if (current() && !form.inert) selectClient(buyer, true); }}
+        finish={(blocked, visible) => {
+          if (current()) {
+            conflict = blocked ? value : '';
+            panel.hidden = !visible;
+            totals();
+          }
+          resolve();
+        }} />);
+    });
+  }
+  phone.addEventListener('input', () => {
+    reset();
+    if (field('subject').value === 'new' && isPhone(phone.value)) timer = window.setTimeout(check, 300);
+  });
+  return { reset, check, blocked: () => !!conflict && active(conflict) };
+}
+export const deskBuyerLookup = Object.assign(newBuyerLookup, { isPhone, unavailable });
+
 export function createBuyers(desk: Desk) {
+  desks.set(desk.form, desk);
   let serial = 0;
   const root = createRoot(desk.form.querySelector('#df-selected .df-info')!);
   const input = desk.form.querySelector<HTMLInputElement>('#df-client');
@@ -126,7 +231,7 @@ export function createBuyers(desk: Desk) {
       if (input) input.value = '';
       // The existing totals and delivery code reads the selected buyer synchronously.
       flushSync(() => root.render(buyer && <>
-        <Info {...desk.describe(buyer)} />
+        <Info {...desk.describe(buyer)} city={buyer.city ?? ''} />
         {desk.canRepeat && buyer.subject !== 'new' && !buyer.stopped && !buyer.pending &&
           <PreviousOrders key={++serial} desk={desk} subject={buyer.subject} />}
       </>));

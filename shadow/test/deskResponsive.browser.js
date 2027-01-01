@@ -40,7 +40,7 @@ for(const alias of [null,'manager','lead'])test(
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1440,height:850},serviceWorkers:'block'});
   page.setDefaultTimeout(5000);
-  const unexpected=[],posted=[],quotes=[];
+  const unexpected=[],posted=[],quotes=[],queries=[];
   page.on('pageerror',error=>unexpected.push(error.message));
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
@@ -90,6 +90,13 @@ for(const alias of [null,'manager','lead'])test(
       if(path===base+'/addresses')return route.fulfill({json:{items:[]}});
       if(path===base+'/products'){
         const q=url.searchParams.get('q');
+        if(url.searchParams.has('facets'))return route.fulfill({json:{
+          groups:[
+            {key:'brand',label:'Бренд',values:[{value:'bowl',label:'BOWL WOW',count:1},{value:'fint',label:'Fint',count:3}]},
+            {key:'pack',label:'Фасовка',view:'slider',values:[]}
+          ],total:url.searchParams.has('brand')?1:4,stops:[500,17000]
+        }});
+        queries.push(url.searchParams);
         if(q==='pages')return route.fulfill({json:url.searchParams.has('offset')?
           {items:[priced],total:2,next:null}:{items:[sku],total:2,next:1}});
         if(q==='changed')return route.fulfill({json:{items:[{...priced,sku:'changed'}],total:1}});
@@ -130,7 +137,7 @@ for(const alias of [null,'manager','lead'])test(
   assert.equal(await by('#df-add-products').isVisible(),false);
   await by('#df-picker-open').click();
   await by('#df-product').fill(sku.sku);
-  await by('#df-products .df-series').getByText(/Серия А/).waitFor();
+  await by('#df-products .dd-series').getByText(/Серия А/).waitFor();
   await by('#df-products .df-add').click();
   await by('#df-products .dd-input').fill('8017');
   const card=await by('#df-products .df-item').elementHandle();
@@ -174,6 +181,41 @@ for(const alias of [null,'manager','lead'])test(
   await page.goto(origin+base);
   assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
   assert.equal(await by('[name=order_manager]').inputValue(),'7:1');
+  if(!alias)await t.test('Фильтры · несохранённый выбор, поиск бренда, веса и цены в одной форме',async()=>{
+    await resize(390);
+    await by('#df-picker-open').click();
+    await by('#df-filters-open').click();
+    const selected=by('#df-filters label').filter({hasText:'BOWL WOW'});
+    await selected.click();
+    await by('#df-filters .df-close').click();
+    await by('#df-filters-open').click();
+    await selected.waitFor();
+    assert.equal(await selected.locator('input').isChecked(),false);
+    await by('#df-filters .brand-search').fill('bowl');
+    assert.equal(await by('#df-filters .df-options label:visible').count(),1);
+    await selected.click();
+    await resize(1440);
+    await by('#df-filters [name=wmin]').selectOption('17000');
+    await by('#df-filters [name=wmax]').selectOption('500');
+    assert.equal(await by('#df-filters form').evaluate(f=>f.checkValidity()),false);
+    await by('#df-filters [name=wmax]').selectOption('');
+    await by('#df-filters [name=pmin]').fill('100');
+    await by('#df-filters-apply').filter({hasText:/Показать · 1/}).waitFor();
+    await by('#df-filters-apply').click();
+    await by('#df-products .df-item').waitFor();
+    assert.equal(await by('#df-filters-count').textContent(),'3');
+    assert.equal(queries.at(-1).get('brand'),'bowl');
+    assert.equal(queries.at(-1).get('pmin'),'100');
+    assert.equal(queries.at(-1).get('wmin'),'17000');
+    await by('#df-chips .chip-x').filter({hasText:'BOWL WOW'}).click();
+    await by('#df-products .df-item').waitFor();
+    assert.equal(queries.at(-1).has('brand'),false);
+    await by('#df-chips .df-clear').click();
+    await by('#df-products .df-item').waitFor();
+    assert.equal(queries.at(-1).has('wmin'),false);
+    assert.equal(await by('#df-filters-count').isHidden(),true);
+    await by('#df-picker-done').click();
+  });
   if(!alias)await t.test('У менеджера тариф и итог соответствуют складу и сумме товаров',async()=>{
     await page.goto(origin+base+'?routed=1');
     assert.equal(await by('[name=orderWarehouse]').inputValue(),'СПБ');
@@ -260,6 +302,46 @@ for(const alias of [null,'manager','lead'])test(
       assert.equal(order.get(k),v,k);
     assert.ok(order.get('payment'));
     assert.deepEqual(JSON.parse(order.get('lines')),[{id:priced.id,sku:priced.sku,qty:3,price:priced.price,seriesChoice:null}]);
+  });
+  if(!alias)await t.test('Проверка номера игнорирует запоздалый ответ, выбор клиента сохраняет имя и доставку',async()=>{
+    await page.goto(origin+base+'?fresh=1');
+    assert.equal(await by('script[src^="/deskBuyerLookup.js"]').count(),0);
+    await by('#df-create').click();
+    await by('#df-new [name=name]').fill('Мария');
+    await by('[name=street]').fill('Мира, 12');
+    const phone=by('#df-new [name=phone]');
+    const panel=by('#df-buyer-lookup');
+    // The first request can deliver a late response even after cancellation.
+    await page.evaluate(client=>{
+      const original=window.fetch;
+      window.fetch=(url,options)=>{
+        if(!String(url).endsWith('/clients?info=phone'))return original(url,options);
+        window.fetch=original;
+        return new Promise(resolve=>{
+          window.releaseLookup=()=>{
+            resolve(Response.json({conflict:true,items:[client]}));
+            return options.signal.aborted;
+          };
+        });
+      };
+    },client);
+    await phone.fill(client.phone);
+    await page.waitForFunction(()=>!!window.releaseLookup);
+    const route=origin+base+'/clients?info=phone';
+    await page.route(route,req=>req.fulfill({json:{conflict:true,items:[]}}),{times:1});
+    await phone.fill(pending.phone);
+    await panel.getByText(/доступной карточки/).waitFor();
+    assert.equal(await page.evaluate(()=>window.releaseLookup()),true);
+    assert.equal(await panel.locator('button').count(),0);
+    await page.route(route,req=>req.fulfill({json:{conflict:true,items:[{...guest,name:''}]}}),{times:1});
+    await phone.fill(guest.phone);
+    await panel.locator('.df-match').waitFor();
+    assert.equal(await by('[name=subject]').inputValue(),'new');
+    await panel.locator('.df-match').click();
+    assert.equal(await by('[name=subject]').inputValue(),guest.subject);
+    assert.equal(await by('[name=buyer_name]').inputValue(),'Мария');
+    assert.equal(await by('[name=street]').inputValue(),'Мира, 12');
+    assert.equal(await panel.isVisible(),false);
   });
   if(!alias)await t.test('Нового клиента менеджер добавляет в обычном заказе с ценами, доставкой и проверкой телефона',async()=>{
     const phone='+7 (900) 000-00-04',name='Новый клиент',kennel='Созвездие';
@@ -446,4 +528,34 @@ async function checkAddresses(page,client){
   await page.reload();
   await row.waitFor();
   assert.equal((await read()).intercom,'');
+  // Keyboard selection keeps local apartment and code fields. A later edit
+  // must not silently prepend the district from the previous locality.
+  const suggestion={city:draft.city,street:'д. 7',hasHouse:true};
+  await page.route('**'+base+'/addresses/suggest',route=>route.fulfill({json:{choices:[suggestion]}}));
+  const line=by('#df-full-address');
+  await line.fill('Чехов, 7, кв. 21, подъезд 3, этаж 7, домофон 88772');
+  await by('.dc-suggestions [role=option]').filter({hasText:'Чехов'}).waitFor();
+  await line.press('ArrowDown');
+  await line.press('Enter');
+  assert.equal(await line.inputValue(),'');
+  assert.equal(await by('[name=city]').inputValue(),'Чехов');
+  assert.equal(await by('[name=street]').inputValue(),'7');
+  assert.match(await by('[data-street-title]').innerText(),/^Дом/);
+  assert.match(await by('#dc-locality').innerText(),/Московская область/);
+  assert.deepEqual(await read(),{...draft,street:'д. 7'});
+  await by('[name=city]').fill('Казань');
+  assert.equal(await by('#dc-locality').isHidden(),true);
+  assert.deepEqual(await read(),{...draft,city:'Казань',street:'д. 7'});
+  await by('[name=street]').fill('ул. Лесная, 15');
+  assert.deepEqual(await read(),{...draft,city:'Казань',street:'ул. Лесная, 15'});
+  suggestion.street='ул. Новая';
+  suggestion.hasHouse=false;
+  await line.fill('Чехов, ул. Новая, кв. 21, домофон 88772');
+  await by('.dc-suggestions [role=option]').filter({hasText:'Новая'}).click();
+  assert.match(await line.inputValue(),/кв\. 21, домофон 88772$/);
+  assert.equal(await line.evaluate(el=>el.validity.valid),false);
+  await line.pressSequentially('15');
+  await line.press('Enter');
+  assert.equal(await line.evaluate(el=>el.validity.valid),true);
+  assert.deepEqual(await read(),{...draft,street:'ул. Новая, 15',entrance:'',floor:''});
 }

@@ -104,6 +104,8 @@ test('Администратор открывает карту, настраив
     await fits(page,'Карта');
     await press(link('Курьер и самовывоз'));
     await page.waitForURL(origin+'/admin/checkout');
+    assert.equal(await page.locator('script[src^="/logisticsForms.js"]').count(),1);
+    await page.evaluate(()=>{window.currentPickupDocument=true});
     assert.equal(await link('Курьер и самовывоз').getAttribute('aria-current'),'page');
     assert.equal(await page.locator('.pickup-store').count(),3);
     assert.equal(await page.locator('.ll-pickup button').count(),1);
@@ -137,6 +139,7 @@ test('Администратор открывает карту, настраив
       return field&&field.value!==previous;
     },revision);
     await page.waitForLoadState('load');
+    assert.equal(await page.evaluate(()=>window.currentPickupDocument),true);
     await page.reload();
     assert.ok(await field('enabled').isChecked());
     assert.equal(await field('address').inputValue(),address);
@@ -151,12 +154,20 @@ test('Администратор открывает карту, настраив
     assert.deepEqual(saved.payments,['online']);
     await press(link('Рейсы'));
     await page.waitForURL(origin+'/admin/delivery/runs');
+    await page.evaluate(()=>{window.currentRunsDocument=true});
     assert.equal(await link('Рейсы').getAttribute('aria-current'),'page');
     await page.getByRole('heading',{name:'Заказы по рейсам'}).waitFor();
     await fits(page,'Заказы по рейсам');
+    const selected=page.locator('p.filters a[aria-current="date"]');
+    const initialDay=await selected.getAttribute('href');
     await press(page.getByRole('link',{name:/Без даты/}));
     await page.waitForURL(origin+'/admin/delivery/runs?day=pending');
     await fits(page,'Без даты');
+    assert.equal(await page.evaluate(()=>window.currentRunsDocument),true);
+    await page.goBack();
+    await page.waitForURL(origin+'/admin/delivery/runs');
+    await page.waitForFunction(day=>document.querySelector('p.filters a[aria-current="date"]')?.getAttribute('href')===day,initialDay);
+    assert.equal(await page.evaluate(()=>window.currentRunsDocument),true);
     assert.deepEqual(errors,[]);
   });
 });

@@ -1,3 +1,4 @@
+.shadow-desk .desk-mount {display:contents}
 /* Manager desk, layered over the V2 field and picker styles in Shadow only. */
 .shadow-desk {
   --text:var(--ll-font);--display:var(--ll-font);
@@ -104,11 +105,11 @@
 .shadow-desk .df .df-item .df-stock {color:var(--muted);gap:6px 14px}
 .shadow-desk .df .df-item .df-stock .df-chosen {background:none;box-shadow:none;font-weight:700}
 .shadow-desk .df .df-item .df-stock .df-chosen:not(.df-zero) {color:var(--green)}
-.shadow-desk .df #df-products .df-series:not(:empty),.shadow-desk .df .df-lot-block {
+.shadow-desk .df #df-products .dd-series:not(:empty),.shadow-desk .df .df-lot-block {
   margin:0;background:var(--subtle);border-radius:11px;padding:9px 11px;
   color:var(--deep);font-size:13px;font-weight:500;line-height:1.6
 }
-.shadow-desk .df #df-products .df-series>div+div {margin-top:5px}
+.shadow-desk .df #df-products .dd-series>div+div {margin-top:5px}
 .shadow-desk .df .df-lot-block .df-lot-edit {font-size:12px;min-height:36px;border:none;padding:6px 9px}
 .shadow-desk .df .df-lot-block .df-lot-supply {display:block}
 .shadow-desk #df-cart .df-pricing label {flex:1 1 120px}
@@ -434,8 +435,8 @@ body.shadow-desk:has(form.df[data-shadow]) {
 .shadow-desk .df #df-products .df-item .df-info {grid-area:1/3;gap:8px}
 .shadow-desk .df #df-products .df-item .df-info>:first-child {font-size:19px;line-height:1.26}
 .shadow-desk .df #df-products .df-item .df-info>small {font-size:15px}
-.shadow-desk .df #df-products .df-series:not(:empty) {font-size:14px;background:var(--soft);padding:4px 10px;border-radius:10px}
-.shadow-desk .df #df-products .df-series:has(+.dd-supply[hidden]+.dd-lots:not([hidden])) {border-bottom-left-radius:3px}
+.shadow-desk .df #df-products .dd-series:not(:empty) {font-size:14px;background:var(--soft);padding:4px 10px;border-radius:10px}
+.shadow-desk .df #df-products .dd-series:has(+.dd-supply[hidden]+.dd-lots:not([hidden])) {border-bottom-left-radius:3px}
 .shadow-desk .df #df-products .dd-lots {padding:0;margin:-5px 0 0;font-size:14px}
 .shadow-desk .df #df-products .dd-select {width:23px;height:23px;accent-color:var(--accent);cursor:pointer;grid-area:1/1}
 .shadow-desk .df #df-products .dd-actions {

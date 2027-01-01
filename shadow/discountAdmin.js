@@ -168,8 +168,8 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
         return list.length&&html`<section class="da-group"><h2>${label} · ${list.length}</h2>${list.map(c=>card(c,token,revision,now))}</section>`||'';
       }):html`<p class="panel">Пока нет скидок. Создайте первую и выберите товары из каталога.</p>`}
     </section>`,token,false,session.role,0,'account',edit&&html`<link rel="stylesheet" href="/deskForm.css?v=25">
-      <script src="/deskFilters.js" defer nonce="${nonce}"></script>
-      ${require('./uiAssets').scripts('/discountAdminClient.js?v='+clientVersion,nonce)}`));
+      ${require('./uiAssets').scripts('/deskFilters.js',nonce)}
+      ${require('./uiAssets').entry('/discountAdminClient.js?v='+clientVersion,nonce)}`));
   }
   if(!post)return page(200);
   const fields=['token','action','revision','id'];

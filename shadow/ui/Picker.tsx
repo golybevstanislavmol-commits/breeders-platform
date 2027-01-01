@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { query } from './query';
+import { enter } from './motion';
+import type { Stock } from './deskSeries';
 import { editorFor, type Line } from './OrderLines';
 import { Icon, ProductInfo, titleOf, type Product, type ProductContext } from './ProductInfo';
 
 type Suggestion = { type: string; label: string; filter?: unknown; hint?: string };
 type Page = {
   items: Product[]; total?: number; next?: number | null;
-  suggestions?: Suggestion[]; preview?: unknown;
+  suggestions?: Suggestion[]; preview?: { store: string; date: string; items: Stock[] };
 };
 type Search = {
   fetchPage(offset: number | null): Promise<Page>;
@@ -22,22 +24,24 @@ type Desk = {
   add(p: Product): void;
   pending(): boolean;
   cart: ReadonlyMap<number, Line>;
-  refreshSeries(preview: unknown): void;
   searchError(error: unknown): string;
 };
 
-function Item({ p, ctx, desk }: { p: Product; ctx: ProductContext; desk: Desk }) {
+function Item({ p, ctx, desk, series }: { p: Product; ctx: ProductContext; desk: Desk; series: Stock | undefined }) {
   const [editing, setEditing] = useState(false);
   const price = useRef<HTMLInputElement>(null);
   const plus = useRef<HTMLButtonElement>(null);
   const current = desk.cart.get(p.id);
   const line = (current?.p?.sku || '') === (p.sku || '') ? current : undefined;
-  const box = line && document.getElementById('df-lot-' + p.id);
+  const lots = line && window.deskLots.forLine(line);
   const row = editorFor(line);
-  const lots = box?.querySelector<HTMLButtonElement>('.df-lot-edit:enabled');
   const qty = line?.qty || 0;
-  const due = Number(box?.dataset.supply || 0);
-  const chosen = p.store_stock?.[ctx.warehouse] ?? (p.store_stock && p.partial === false ? 0 : null);
+  const due = lots?.due || 0;
+  const live = useSyncExternalStore(window.deskLots.subscribe, () => window.deskLots.stock(p));
+  const quantities = live?.store_stock || p.store_stock;
+  const chosen = quantities?.[ctx.warehouse] ?? (quantities && (live?.partial ?? p.partial) === false ? 0 : null);
+  const labelStore = ctx.stores.find(([id]) => id === ctx.warehouse)?.[1] || ctx.warehouse;
+  const entry = live || series;
   const manual = !!p.manualPrice || line?.customPrice != null;
   const name = titleOf(p);
   const unit = row ? row.unit : ctx.deskQuote(p).price;
@@ -72,11 +76,16 @@ function Item({ p, ctx, desk }: { p: Product; ctx: ProductContext; desk: Desk })
       onChange={event => event.currentTarget.checked ? desk.add(p) : row?.remove()} />
     <Icon name="pack" />
     <ProductInfo product={p} ctx={ctx} hideDiscount={!!row && !!manual}>
+      {entry && !entry.unknown && (entry.noneAvailable || !!entry.series?.length) &&
+        <div className="dd-series">
+          {entry.noneAvailable ? labelStore + ' · Нет доступных серий на выбранную дату' :
+            entry.series?.map((lot, n) => <div key={n}>{labelStore} · {lot.label} · {lot.packs} шт.</div>)}
+        </div>}
       <span className="dd-supply" hidden={!due && chosen !== 0}>
         {due ? 'Под обеспечение · ' + due + ' шт.' : 'Под обеспечение'}
       </span>
-      <button type="button" className="dd-lots" hidden={!lots || box?.hidden} aria-haspopup="dialog"
-        aria-label={'Выбрать серии — ' + name} onClick={() => lots?.click()}>Выбрать серии</button>
+      <button type="button" className="dd-lots" hidden={!lots?.edit || desk.pending()} aria-controls="df-lots" aria-haspopup="dialog"
+        aria-label={'Выбрать серии — ' + name} onClick={lots?.edit}>Выбрать серии</button>
     </ProductInfo>
     <div className={'dd-actions' + (editing ? ' dd-editing' : '')}>
       <div className="dd-step" hidden={!row}>
@@ -110,6 +119,52 @@ function Item({ p, ctx, desk }: { p: Product; ctx: ProductContext; desk: Desk })
   </div>;
 }
 
+// Products stay editable while only the missing lot previews load. The
+// preview returned with the page is valid for one warehouse and date.
+function PageRows({ desk, page, ctx, generation, index }: {
+  desk: Desk; page: Page; ctx: ProductContext; generation: number; index: number;
+}) {
+  const inventory = window.deskLots.inventory(desk.root.closest('form')!);
+  const { date, revision } = inventory;
+  const { warehouse } = ctx;
+  const [initial] = useState(revision);
+  const { preview } = page;
+  const match = (rows: Stock[], p: Product) => rows.find(s => s.id === p.id && (s.sku || '') === (p.sku || ''));
+  const cached = preview && initial === revision && preview.store === warehouse && preview.date === date ? preview.items : [];
+  const missing = page.items.filter(p => !!p.store_stock && !p.unavailable && !match(cached, p));
+  const { data, isFetching, error } = useQuery({
+    queryKey: ['desk-preview', generation, index, warehouse, date, revision],
+    enabled: !!warehouse && missing.length > 0,
+    queryFn: async ({ signal }) => {
+      const items: Stock[] = [];
+      let stale = false;
+      for (let start = 0; start < missing.length; start += 25) {
+        const batch = missing.slice(start, start + 25);
+        const result = await inventory.read(batch.map(p => p.id).join(','), warehouse, date, signal);
+        if (signal.aborted || inventory.revision !== revision) break;
+        if (!result?.items || result.unavailable) throw Error('series');
+        stale ||= !!result.stale;
+        for (const p of batch) {
+          const item = match(result.items, p);
+          if (item) {
+            items.push(item);
+            inventory.update(item);
+          }
+        }
+      }
+      return { items, stale };
+    }
+  }, query);
+  const label = ctx.stores.find(([id]) => id === warehouse)?.[1] || warehouse;
+  const items = [...cached, ...(data?.items || [])];
+  const hint = isFetching ? 'Проверяем серии' : data?.stale ? 'Используем последний снимок остатков' :
+    error || items.some(row => row.unknown) ? 'Не все данные о сериях доступны' : '';
+  return <>
+    {hint && <small role="status">{hint} · {label}</small>}
+    {page.items.map(p => <Item key={p.id} p={p} desk={desk} ctx={ctx} series={match(items, p)} />)}
+  </>;
+}
+
 type ResultsProps = {
   desk: Desk; search: Search; generation: number;
   subscribe: (notify: () => void) => () => void;
@@ -133,7 +188,7 @@ function Results({ desk, search, generation, subscribe, version }: ResultsProps)
   useLayoutEffect(() => {
     if (!pages?.length) return;
     if (pages.length === 1) desk.root.scrollTop = 0;
-    desk.refreshSeries(pages.at(-1)?.preview);
+    if (pages.length === 1) enter(desk.root);
     const index = focusFrom.current;
     if (index !== null) {
       const row = desk.root.querySelectorAll<HTMLElement>('.df-item')[index];
@@ -151,7 +206,7 @@ function Results({ desk, search, generation, subscribe, version }: ResultsProps)
     <div className="df-found" role="status">
       {smart && <span>{smart.label}</span>}
       <b>{items.length ? 'Найдено · ' + (first.total ?? items.length) : 'Товары не найдены'}</b>
-      {items.length > 0 && <span className="df-series-hint" />}
+      {items.length > 0 && !ctx.warehouse && <span>Чтобы увидеть доступные серии, выберите склад заказа.</span>}
     </div>
     <div className="df-hints">
       {hints.filter(s => s.filter || s.type === 'fix').map((s, i) =>
@@ -160,7 +215,7 @@ function Results({ desk, search, generation, subscribe, version }: ResultsProps)
           {s.hint && <small>{s.hint}</small>}
         </button>)}
     </div>
-    {items.map(p => <Item key={p.id} p={p} desk={desk} ctx={ctx} />)}
+    {pages.map((page, index) => <PageRows key={index} {...{ page, index, desk, ctx, generation }} />)}
     {error && <small className="df-warning" role="status">{desk.searchError(error)}</small>}
     {hasNextPage && <button type="button" className="df-link df-more" aria-disabled={isFetchingNextPage}
       onClick={event => {

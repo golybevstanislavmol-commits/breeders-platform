@@ -137,7 +137,8 @@ test('Вход открывает единый экран, поиск клиен
   for(const name of ['phone','r_phone']){
     assert.ok(html.match(/<input\b[^>]*>/g).some(tag=>tag.includes('type="tel"')&&tag.includes('name="'+name+'"')),name);
   }
-  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js','uiRuntime.js','deskForm.js']){
+  assert.doesNotMatch(html,/\/checkoutAddress\.js/);
+  for(const asset of ['shadow-shell.css','deskTheme.css','deskTheme.js','deskPhone.js','deskLots.js','deskFilters.js','deskAddress.js','uiRuntime.js','deskForm.js']){
     assert.equal(html.split('/'+asset).length,2,asset+' подключается один раз');
     const response=await visit('/'+asset);
     assert.equal(response.status,200);
@@ -147,6 +148,8 @@ test('Вход открывает единый экран, поиск клиен
     if(asset==='deskForm.js')assert.doesNotMatch(body,/deskOffers|deskPoints|\/app\/product\/|jsxDEV|__LL_V2__/);
   }
   assert.ok(html.indexOf('/uiRuntime.js')<html.indexOf('/deskForm.js'));
+  assert.ok(html.indexOf('/uiRuntime.js')<html.indexOf('/deskFilters.js'));
+  assert.ok(html.indexOf('/uiRuntime.js')<html.indexOf('/deskAddress.js'));
   assert.ok(html.indexOf('/deskForm.js')<html.indexOf('/deskTheme.js'));
   assert.equal(html.split('id="df-picker"').length,2);
   assert.equal(html.split('id="df-cart"').length,2);

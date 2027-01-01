@@ -173,9 +173,9 @@ test('Вход сотрудника по рабочему логину и тел
   for(const path of ['/login','/roles/manager','/roles/lead','/manager/v2-orders']){
     const {body}=await visit(path,200);
     assert.match(body,/Телефон или логин/);
-    assert.match(body,/<input type="text" name="phone" data-phone="login"/);
+    assert.match(body,/<input(?=[^>]*type="text")(?=[^>]*name="phone")[^>]*data-phone="login"/);
     assert.match(body,/src="\/deskPhone.js\?v=\d+"/);
-    assert.doesNotMatch(body,/name="phone"[^>]*readonly/);
+    assert.doesNotMatch(body,/<input(?=[^>]*name="phone")[^>]*readonly/i);
     assert.doesNotMatch(body,/тестов|shadow\.[a-z]+|тенев/i);
   }
   for(const name of [phone,'sales.rep']){
@@ -198,13 +198,13 @@ test('Ошибка входа сохраняет только введённый
     const {body,cookie}=await visit('/login',401,null,{...fields,password:wrong});
     assert.equal(cookie,undefined);
     const input=body.match(/<input [^>]*name="phone"[^>]*>/)?.[0];
-    assert.ok(input?.includes('value="'+fields.phone+'"')&&!input.includes('readonly'));
+    assert.ok(input?.includes('value="'+fields.phone+'"')&&!/readonly/i.test(input));
     assert.ok(!body.includes(wrong));
-    assert.doesNotMatch(body,/name="password"[^>]*value=/);
+    assert.doesNotMatch(body,/<input(?=[^>]*name="password")[^>]*value=/);
     for(const key of ['resume','catalog','role'])if(fields[key])
       assert.ok(body.includes('name="'+key+'" value="'+fields[key]+'"'));
     const fresh=await visit('/login',200);
-    assert.doesNotMatch(fresh.body,/name="phone"[^>]*value=/);
+    assert.doesNotMatch(fresh.body,/<input(?=[^>]*name="phone")[^>]*value=/);
   }
   const quoted=await visit('/login',401,null,{phone:'Пётр "А" & <Б>',password:wrong});
   assert.match(quoted.body,/value="Пётр &quot;А&quot; &amp; &lt;Б&gt;"/);

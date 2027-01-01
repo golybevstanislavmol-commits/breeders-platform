@@ -1,0 +1,159 @@
+import { useEffect, useId, useLayoutEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useQuery } from '@tanstack/react-query';
+import { toHouse } from '../../src/delivery/geo.js';
+import type { Suggestion } from '../../public/deskAddress.js';
+import { query } from './query';
+
+type Input = HTMLInputElement;
+type Fields = NonNullable<ReturnType<Window['checkoutAddress']>>;
+type OneLine = NonNullable<ReturnType<Window['deskAddress']>>;
+type Item = Suggestion & { label: string };
+type Adapter = {
+  search(input: Input, signal: AbortSignal): Promise<{ suggestions: Item[] }>;
+  choose?(input: Input, item: Item): void;
+};
+type Props = {
+  input: Input; city: Input; street: Input; list: HTMLElement;
+  fields: Fields | undefined; adapter: Adapter;
+  current(): boolean; choose(item: Item): void;
+};
+
+function AddressSuggestions({ input, city, street, list, fields, adapter, current, choose }: Props) {
+  const id = useId();
+  const [rows, setRows] = useState<Item[]>([]);
+  const [active, setActive] = useState(-1);
+  // Use an opaque key. Neither the address nor suggestions go into the
+  // shared cache. Unmounting a search cancels its in-flight request.
+  const { refetch } = useQuery({
+    queryKey: ['address-suggestions', id], enabled: false,
+    queryFn: async ({ signal }) => {
+      const result = await adapter.search(input, signal);
+      if (signal.aborted || !current()) return null;
+      const seen = new Set<string>();
+      setRows((result.suggestions || []).filter(({ city: place, street: line, label }) => {
+        if (!place || !label || seen.has(label) || (input === street && !line)) return false;
+        if (city.maxLength >= 0 && place.length > city.maxLength) return false;
+        if (street.maxLength >= 0 && line && line.length > street.maxLength) return false;
+        seen.add(label);
+        return true;
+      }));
+      return null;
+    }
+  }, query);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { if (current()) void refetch(); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [current, refetch]);
+
+  useLayoutEffect(() => {
+    if (!rows.length || !current()) return;
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    function navigate(event: KeyboardEvent) {
+      if (event.isComposing || !current()) return;
+      if (event.key === 'Enter' && active >= 0) {
+        event.preventDefault();
+        choose(rows[active]!);
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActive(event.key === 'ArrowDown' ? (active + 1) % rows.length : active <= 0 ? rows.length - 1 : active - 1);
+      }
+    }
+    input.addEventListener('keydown', navigate);
+    return () => input.removeEventListener('keydown', navigate);
+  }, [active, choose, current, input, list, rows]);
+  useLayoutEffect(() => {
+    if (active < 0 || !current()) return;
+    const option = list.children[active]!;
+    input.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
+  }, [active, current, input, list]);
+
+  return rows.map((item, index) => {
+    const view = fields?.display(item.city, item.street || '');
+    return <div key={item.label} role="option" id={list.id + '-' + index} aria-selected={active === index}
+      onMouseDown={event => event.preventDefault()} onClick={() => { if (current()) choose(item); }}>
+      {view ? [view.place, view.houseOnly ? 'дом ' + view.line : view.line].filter(Boolean).join(', ') : item.label}
+      {view?.context && <small>{view.context}</small>}
+    </div>;
+  });
+}
+
+// Keep the original form controls for the address book, autofill and
+// full-line parser. V2 always supplies a same-origin, role-specific adapter.
+export function suggestions(city: Input, street: Input, refresh: () => void, fields: Fields | undefined,
+  oneLine: OneLine | undefined, adapter: Adapter) {
+  const list = document.createElement('div');
+  list.className = 'dc-suggestions ll-enter';
+  list.id = 'dc-address-suggestions';
+  list.hidden = true;
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Варианты адреса');
+  const root = createRoot(list);
+  const events = new AbortController();
+  const inputs = oneLine ? [city, street, oneLine.input] : [city, street];
+  let serial = 0;
+  let open = false;
+  function close() {
+    if (!open) return;
+    open = false;
+    serial++;
+    list.hidden = true;
+    root.render(null);
+    for (const input of inputs) {
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+  function text(input: Input) {
+    const value = toHouse(input.value);
+    if (input !== street) return value;
+    return value.length >= 2 || /^\d$/.test(value)
+      ? [toHouse(fields?.read().city || city.value), value].filter(Boolean).join(', ') : '';
+  }
+  function choose(input: Input, item: Item) {
+    close();
+    if (adapter.choose) return adapter.choose(input, item);
+    if (input === oneLine?.input) return oneLine.choose(item);
+    const line = item.street || (input === city && oneLine ? fields?.read().street ?? street.value : '');
+    if (fields) fields.load(item.city, line);
+    else { city.value = item.city; street.value = line; }
+    for (const field of [city, street]) if (field.value) field.classList.remove('invalid');
+    refresh();
+  }
+  function search(input: Input) {
+    close();
+    const initial = text(input);
+    if (initial.length < 2) return;
+    if (input === oneLine?.input) input.closest('.df-address-paste')?.append(list);
+    else input.closest('label')?.after(list);
+    const revision = ++serial;
+    open = true;
+    const current = () => revision === serial && input.isConnected && document.activeElement === input && text(input) === initial;
+    root.render(<AddressSuggestions key={revision} {...{ city, street, input, list, fields, adapter, current }}
+      choose={item => choose(input, item)} />);
+  }
+  const { signal } = events;
+  for (const input of inputs) {
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', list.id);
+    input.setAttribute('aria-expanded', 'false');
+    input.autocomplete = 'off';
+    input.addEventListener('blur', close, { signal });
+    input.addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Escape') close(); }, { signal });
+    input.addEventListener('input', e => {
+      if (e instanceof InputEvent && e.isComposing) close();
+      else search(input);
+    }, { signal });
+    input.addEventListener('compositionend', () => search(input), { signal });
+  }
+  oneLine?.input.addEventListener('change', close, { signal });
+  return Object.assign(close, { dispose() {
+    events.abort();
+    close();
+    root.unmount();
+    list.remove();
+  } });
+}

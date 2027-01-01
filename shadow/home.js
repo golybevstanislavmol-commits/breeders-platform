@@ -1,5 +1,5 @@
 'use strict';
-const {html,icon,tokenField,time}=require('./view').helpers;
+const {html,icon,tokenField,time,accountScreen}=require('./view').helpers;
 const {repeatRef}=require('./deskRepeat');
 const {summary,feed,amountOf}=require('./cabinets');
 const roles=require('./roles');
@@ -8,12 +8,6 @@ const desk=require('./v2Checkout');
 const {productUrl,thumb}=require('./catalogView');
 
 const labels={clarify:'Нужно уточнение',pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
-function links(entries){
-  return html`<div class="ll-links">${entries.filter(Boolean).map(([path,shape,name,description])=>html`
-    <a href="${path}"><span class="ll-tile">${icon(shape,21)}</span>
-    <span><b>${name}</b>${description&&html`<small>${description}</small>`}</span>${icon('chevron-right',18)}</a>`)}</div>`;
-}
-
 const dateLabel=value=>{
   const d=Date.parse(value);
   if(!Number.isFinite(d))return '—';
@@ -33,21 +27,9 @@ function entry({title,sub,url,amount,status,at,action,photos}){
   </li>`;
 }
 function staffOrders(profile,recent,nonce){
-  // Install the handler before the first interactive field. A deferred
-  // script may arrive after Enter and leave a POST in the back stack.
   const {listKey}=require('./staffView');
   return html`<div class="ll-order-head"><h2>${roles.manager(profile.role)?'Мои заказы':'Последние заказы'}</h2>
-    <form class="ll-find-order" data-key="${listKey(profile.token)}" action="/search" method="post" role="search" autocomplete="off">
-      ${profile.hasArchive&&nonce&&html`<script nonce="${nonce}">
-        document.currentScript.parentElement.addEventListener('submit',function(event){
-          if(event.defaultPrevented)return;
-          try{
-            sessionStorage.setItem('ll-list-orders',JSON.stringify({k:this.dataset.key,at:Date.now(),lookup:this.elements.q.value}));
-          }catch{return}
-          event.preventDefault();
-          location.assign('/');
-        });
-      </script>`}
+    <form class="ll-find-order" data-key="${profile.hasArchive?listKey(profile.token):''}" action="/search" method="post" role="search" autocomplete="off">
       ${tokenField(profile.token)}<button aria-label="Найти заказ">${icon('search')}</button>
       <input type="search" name="q" data-phone="search" aria-label="Поиск заказов" maxlength="120" placeholder="Телефон, имя или № заказа">
     </form>${nonce&&html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`}
@@ -143,23 +125,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     shortcut=[];
   }
   if(profile.canSetPassword)shortcut.push(['/password','shield-check','Пароль для входа','Задать или изменить пароль']);
-  const hasLinks=shortcut.some(Boolean);
-  const logout=profile.token&&html`<form class="ll-account-exit" method="post" action="/logout">
-    ${tokenField(profile.token)}<button type="submit" class="quiet">${icon('log-out',18)} Выйти</button>
-  </form>`;
-  return html`<div class="ll-home" data-home="${role}">
-    ${profile.passwordSaved&&html`<p class="ll-hint" role="status">Пароль сохранён. На других устройствах потребуется войти заново.</p>`}
-    ${partial&&html`<p class="ll-hint" role="status">Часть заказов временно недоступна.</p>`}
-    ${defaultsSaved&&html`<p class="ll-hint" role="status">Настройки заказов сохранены.</p>`}
-    <section class="ll-welcome"><h1>Мой кабинет</h1><p>Добрый день!</p>
-      <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
-    </section>
-    <div class="ll-home-columns"><section>${main}</section>
-    ${(hasLinks||profile.contact)?html`<aside>
-      ${profile.contact&&html`<h2>Ваш менеджер</h2><p>${profile.contact.name}
-        ${profile.contact.phone&&html`<br><a href="tel:${profile.contact.phone}">${profile.contact.phone}</a>`}</p>`}
-      ${hasLinks&&html`<h2>Быстрый доступ</h2>${links(shortcut)}`}
-      ${logout}</aside>`:logout}</div>
-  </div>`;
+  return accountScreen({role,primary,shortcuts:shortcut.filter(Boolean),token:profile.token,main,
+    passwordSaved:!!profile.passwordSaved,partial:!!partial,defaultsSaved:!!defaultsSaved,contact:profile.contact});
 }
 module.exports={home};

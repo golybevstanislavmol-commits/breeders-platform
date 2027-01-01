@@ -27,7 +27,8 @@ async function shop(t,zones,expiryDates,excluded=[]){
   const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at,expiryDates}),
     terms:{settings:async()=>settings,validate:(body,goods,entry)=>terms.terms({settings,zones},body,goods,entry),
       quote:async body=>({quote:require('../../src/delivery/engine').quote(zones,body,Number(body.goods)),ticket:'preview'})},
-    options:async()=>({pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
+    options:async()=>({warehouses:desk.warehouses,managers:[{name:'Менеджер',id:7,revision:1,value:'7:1'}],
+      pickup:[{point:'Варшавка',city:'Москва',address:'Тестовая, 5'}]})};
   const owner={role:'admin',id:'1',epoch:'1'};
   const adminPassword=randomUUID();
   const access={
@@ -51,31 +52,76 @@ async function shop(t,zones,expiryDates,excluded=[]){
   t.after(()=>browser.close());
   const api=create({profiles:store.profiles,access,expire(){}});
   async function login(t,role,mobile,viaAdmin=false,start='/catalog?kind='+role){
-    const session={identity:owner,role:'admin',token:randomUUID()};
-    const b={role,action:'issue',version:store.profiles.get(role)?.version||'none'};
-    const html=api.manage({session,b,post:true,send:(code,body)=>{assert.equal(code,200);return body}});
-    const password=html.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+    const admin=role==='admin';
+    let password=adminPassword;
+    if(!admin){
+      const session={identity:owner,role:'admin',token:randomUUID()};
+      const b={role,action:'issue',version:store.profiles.get(role)?.version||'none'};
+      const html=api.manage({session,b,post:true,send:(code,body)=>{assert.equal(code,200);return body}});
+      password=html.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
+    }
     const context=await browser.newContext({viewport:{width:mobile?390:1440,height:844},isMobile:mobile,hasTouch:mobile});
     t.after(()=>context.close());
     context.setDefaultTimeout(6000);
     const page=await context.newPage(),errors=[];
     context.on('weberror',event=>errors.push(event.error().message));
     const press=el=>mobile?el.tap():el.click({noWaitAfter:true});
-    await page.goto(origin+(viaAdmin?'/preview':start));
-    await page.locator('.login input[name=phone]').fill(viaAdmin?'+79990000001':'shadow.'+role);
+    await page.goto(origin+(viaAdmin?'/preview':admin?'/login':start));
+    await page.locator('.login input[name=phone]').fill(viaAdmin||admin?'+79990000001':'shadow.'+role);
     await page.locator('.login input[name=password]').fill(viaAdmin?adminPassword:password);
     await press(page.locator('.login button'));
+    if(admin){
+      await page.waitForURL(url=>url.pathname!=='/login');
+      if(new URL(page.url()).pathname!=='/account')await page.goto(origin+'/account');
+    }
     if(viaAdmin){
       await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
       await page.locator('[data-home="'+role+'"]').waitFor();
       await press(page.locator(mobile?'.ll-nav [data-section=catalog]':'.ll-welcome a'));
       await page.locator('.ll-preview-bar').waitFor();
     }
-    await page.locator(start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
+    await page.locator(admin?'[data-home=admin]':start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
     return {page,press,errors};
   }
   return {login,origin,restart,store};
 }
+
+test('Один интерфейс и переходы в кабинетах всех шести ролей',async t=>{
+  const {login}=await shop(t);
+  for(const mobile of [true,false])await t.test(mobile?'Телефон':'ПК',async t=>{
+    const {page,press,errors}=await login(t,'admin',mobile);
+    async function screen(role){
+      await page.locator('[data-home="'+role+'"]').waitFor();
+      await page.locator('#ll-workspace').waitFor({state:'attached'});
+      assert.equal(await page.locator('script[src^="/uiRuntime.js"]').count(),1,role);
+      assert.equal(await page.locator('script[src^="/workspace.js"]').count(),1,role);
+      assert.equal(await page.locator('nav.ll-nav').count(),1,role);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),role);
+      const animation=()=>page.locator('main').evaluate(el=>getComputedStyle(el).animationName);
+      assert.equal(await animation(),'ll-arrive',role);
+      await page.emulateMedia({reducedMotion:'reduce'});
+      assert.equal(await animation(),'none',role);
+      await page.emulateMedia({reducedMotion:'no-preference'});
+    }
+    await screen('admin');
+    for(const role of ['manager','lead','owner','breeder','applicant']){
+      await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
+      await screen(role);
+      const link=page.locator('.ll-welcome a');
+      const path=await link.getAttribute('href');
+      const applicant=role==='applicant',staff=['manager','lead'].includes(role);
+      assert.equal(path,applicant?'/application':staff?'/manager/v2-orders':'/catalog');
+      if(applicant)assert.equal(await page.locator('a[href="/catalog"]').count(),0);
+      await press(mobile&&!applicant?page.locator('.ll-nav a[href="'+path+'"]'):link);
+      await page.waitForURL(url=>url.pathname===path);
+      await page.locator(applicant?'main':staff?'#desk-check':'.dc-grid').waitFor({state:'attached'});
+      await press(page.locator('.ll-preview-bar button[value=exit]'));
+      await page.locator('[data-home=admin]').waitFor();
+      assert.equal(await page.locator('.ll-preview-bar').count(),0);
+    }
+    assert.deepEqual(errors,[]);
+  });
+});
 
 const money=async el=>(await el.innerText()).replace(/\s+/gu,'');
 async function totals(page,qty,total){

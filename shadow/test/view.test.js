@@ -14,11 +14,24 @@ const sample = {id:'71',revision:4,order:{status:'confirmed',total:'1250.10',poi
 
 test('Login is local, uses POST, and never prints the submitted secret',()=>{
   const out=login({error:probe});
-  assert.match(out,/method="post" action="\/login"/);
-  assert.match(out,/type="password" name="password"/);
+  assert.match(out,/<form(?=[^>]*method="post")[^>]*action="\/login"/);
+  assert.match(out,/<input(?=[^>]*type="password")[^>]*name="password"/);
   assert.match(out,/role="alert"/);
   assert.doesNotMatch(out,/script|https?:| style=|<style/);
   assert.match(out,/href="\/style.css"/);
+});
+test('Анкета до загрузки JS сохраняет по одному доступному полю города и пород и экранирует ввод',()=>{
+  const {applicationPicker}=require('../view').helpers;
+  for(const [name,limit] of [['city',80],['breeds',require('../applicationChoices').limit]]){
+    const {content}=applicationPicker(name,probe);
+    assert.equal(content.match(/<input\b/g)?.length,1);
+    assert.match(content,new RegExp('id="application-'+name+'"'));
+    assert.match(content,new RegExp('name="'+name+'"'));
+    assert.match(content,new RegExp('maxlength="'+limit+'"','i'));
+    assert.match(content,/\brequired\b/i);
+    assert.match(content,/&lt;script&gt;/);
+    assert.doesNotMatch(content,/<script|role="combobox"|aria-controls/i);
+  }
 });
 test('Real, waiting and training lists remain distinguishable',()=>{
   const args={page:1,token:'tk',total:0,rows:[],status:{...status,source:'waiting',count:0}};
@@ -78,8 +91,8 @@ test('V2 already deducted points and included delivery, buyer and recipient are 
 test('Login keeps the same controls and labels the data source without returning credentials',()=>{
   for(const training of [true,false]) {
     const out=login({training,error:true,phone:probe,password:probe});
-    assert.match(out,/name="phone"[^>]*required/);
-    assert.match(out,/type="password" name="password" required/);
+    assert.match(out,/<input(?=[^>]*name="phone")[^>]*required/);
+    assert.match(out,/<input(?=[^>]*type="password")(?=[^>]*name="password")[^>]*required/);
     assert.match(out,/role="alert"/);
     assert.doesNotMatch(out,/script|alert\(1\)|input[^>]*value=/);
     if(training) {

@@ -13,10 +13,11 @@ const site=require('../src/site');
 const photos=require('../src/photos');
 const assets=new Map([
   ['/kennel.css',['text/css','../public/kennel.css']],
-  ['/kennel.js',['text/javascript','../public/kennel.js']],
-  ['/kennel-cabinet.css',['text/css','kennel.css']],
-  ['/kennel-cabinet.js',['text/javascript','kennelClient.js']]
+  ['/kennel-cabinet.css',['text/css','kennel.css']]
 ].map(([url,[type,path]])=>[url,{type,body:readFileSync(__dirname+'/'+path)}]));
+const client={type:'text/javascript',body:require('./uiAssets').read('kennel')};
+assets.set('/kennel.js',client);
+assets.set('/kennel-cabinet.js',client);
 const editor=/^\/app\/site(?:\/|$)/;
 const matches=url=>{
   const path=url.split('?')[0];
@@ -36,7 +37,7 @@ function publicPage(body,nonce){
     .replace(/<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com"[\s\S]*?rel="stylesheet">/,'<link rel="stylesheet" href="/shadow-shell.css?v=4">')
     .replace('<style>',`<style nonce="${nonce}">`)
     .replace('<img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28">','<img src="/brand/ligalap.svg?v=2" alt="ЛигаЛап" width="134" height="25">')
-    .replace('<script src="/kennel.js?v=2" defer></script>',String(html`${script(nonce,'/kennel.js?v=2')}${script(nonce,'/deskPhone.js')}`));
+    .replace('<script src="/kennel.js?v=2" defer></script>',String(html`${script(nonce,'/uiRuntime.js')}${script(nonce,'/kennel.js?v=2')}${script(nonce,'/deskPhone.js')}`));
 }
 function page(req,res,title,body){
   const {token,counts,nonce,userId}=req.kennel;
@@ -50,7 +51,7 @@ function page(req,res,title,body){
     .replace(/<form\b[^>]*\bmethod="post"[^>]*>/gi,tag=>tag+fields)
     .replace(/ on(?:click|submit)="return confirm\('([^']+)'\)"/g,' data-confirm="$1"')
     .replace(/ on(?:click|change)="[^"]*"/g,'')
-    .replaceAll('<script>',`<script nonce="${nonce}">`)
+    .replace(/<script>[\s\S]*?<\/script>/g,'')
     .replace(/<p class="muted small">[^<]*<a href="\/app\/litters">[^<]*<\/a>\.<\/p>/g,'')
     .replace(/<a [^>]*href="\/app\/invitations\?[^"]+"[^>]*>[^<]*<\/a>/g,'');
   if(userId<0)content=content.replace(/<form method="post" action="\/app\/site\/publish">[\s\S]*?<\/form>/,
@@ -188,7 +189,7 @@ function create({connect,base,domain}){
     if(!['GET','HEAD','POST'].includes(req.method))return res.writeHead(405).end();
     const asset=assets.get(path);
     if(asset&&req.method!=='POST'){
-      res.writeHead(200,{'Content-Type':asset.type,'Cache-Control':'private, max-age=3600'});
+      res.writeHead(200,{'Content-Type':asset.type,'Cache-Control':asset===client?'private, no-cache':'private, max-age=3600'});
       return res.end(asset.body);
     }
     const expected=child?'https://'+child+'.'+domain:origin;

@@ -14,16 +14,8 @@ type Product = {
 type Suggestion = {type: string, label: string, filter?: {key: string, value: string}}
 type Page = {total: number, items: Product[], next: number | null, suggestions?: Suggestion[]}
 type Selection = Map<number, Product>
-type Picker = {sync(): void, params(): URLSearchParams, choose(suggestion: Suggestion): void}
-type DeskFilters = (options: {
-  el: typeof el
-  node: typeof node
-  button: typeof button
-  request: typeof request
-  change: () => void
-  orderWarehouse: HTMLSelectElement
-  stores: []
-}) => Picker
+type DeskFilters = Window['deskFilters']
+type Picker = ReturnType<DeskFilters>
 type Search = {params: string, choose: Picker['choose']}
 type Rows = {selected: Selection, percent: number, update(next: Selection): void}
 
@@ -31,20 +23,6 @@ const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2})
 const rub = (cents: number) => money.format(cents / 100) + ' ₽'
 const byId = (id: string) => document.getElementById(id)!
 const el = (key: string) => byId('df-' + key)
-
-// Only the shared order filters need DOM factories. React owns both product lists.
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
-  const element = document.createElement(tag)
-  element.className = cls
-  element.textContent = text
-  return element
-}
-function button(label: string, action: () => void, cls = 'df-link') {
-  const b = node('button', cls, label)
-  b.type = 'button'
-  b.addEventListener('click', action)
-  return b
-}
 
 async function request<T>(suffix: string, {signal}: {signal: AbortSignal}): Promise<T> {
   const response = await fetch(form.getAttribute('action') + suffix, {signal, cache: 'no-store'})
@@ -156,7 +134,7 @@ function Editor({filters}: {filters: DeskFilters}) {
   useLayoutEffect(() => {
     const dialog = el('picker') as HTMLDialogElement
     const input = el('product') as HTMLInputElement
-    const picker = filters({el, node, button, request, change: () => find(), orderWarehouse: node('select'), stores: []})
+    const picker = filters({el, request, change: () => find(), orderWarehouse: document.createElement('select'), stores: []})
     const listeners = new AbortController()
     const options = {signal: listeners.signal}
     let timer: number | undefined
@@ -187,7 +165,7 @@ function Editor({filters}: {filters: DeskFilters}) {
       if (event.key === 'Enter' && !event.isComposing) {event.preventDefault(); input.blur()}
     }, options)
     field('percent').addEventListener('input', () => setPercent(field('percent').valueAsNumber), options)
-    return () => {listeners.abort(); window.clearTimeout(timer)}
+    return () => {listeners.abort(); window.clearTimeout(timer); picker.dispose()}
   }, [filters])
 
   // Keep the native one-shot POST with CSRF, revision and [id, stamp] pairs.
@@ -238,5 +216,5 @@ function Editor({filters}: {filters: DeskFilters}) {
   </>
 }
 
-const filters = (window as Window & {deskFilters?: DeskFilters}).deskFilters
+const filters = window.deskFilters
 if (form && filters) createRoot(byId('da-items')).render(<Editor filters={filters}/>)

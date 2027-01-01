@@ -38,7 +38,10 @@ test('Логистика на ПК и телефоне работает с ло�
   const invoke=(path,b)=>handle({path,post:!!b,session,b,nonce,secure:true,current:()=>true,
     suggest:async()=>({choices:[{city:'Рязань',street:'Ленина, 5',hasHouse:true}]}),
     send:(status,body)=>({status,body})});
-  const {body}=await invoke('/admin/delivery');
+  const page=await invoke('/admin/delivery');
+  const body=require('../uiAssets').workspace(page.body,nonce);
+  assert.doesNotMatch(body,/deliveryAdmin\.js/);
+  assert.equal(body.split('src="/logisticsMapLocal.js"').length,2);
   assert.doesNotMatch(body,/never-render|delivery-yandex-map|<script[^>]+https?:/);
   assert.equal((body.match(/href="\/admin\/delivery\/runs"/g)||[]).length,1);
   const headers={'content-security-policy':"default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; script-src 'nonce-"+nonce+"'; base-uri 'none'; form-action 'self'"};
@@ -63,6 +66,8 @@ test('Логистика на ПК и телефоне работает с ло�
       return r.fulfill({status:result.status,json});
     }
     if(path==='/admin/delivery')return r.fulfill({body,headers,contentType:'text/html; charset=utf-8'});
+    if(path==='/uiRuntime.js'||path==='/workspace.js')
+      return r.fulfill({body:require('../uiAssets').read(path==='/uiRuntime.js'?'runtime':'workspace'),contentType:'text/javascript'});
     if(path==='/style.css')return r.fulfill({body:css,contentType:'text/css'});
     const assetPath=(path+url.search).replace(/\?v=\d+$/,'');
     if(assets.has(assetPath)){
@@ -83,7 +88,9 @@ test('Логистика на ПК и телефоне работает с ло�
     await p.waitForFunction(()=>document.querySelector('#da-save-status').textContent.startsWith('Сохранено'));
   };
   await p.goto(origin+'/admin/delivery');
-  await p.waitForSelector('#dc-map canvas');
+  // Initialize the offline atlas and >900 districts once, sharing CPU with
+  // other Chromium workers. Keep the normal interaction timeout afterwards.
+  await p.waitForSelector('#dc-map canvas',{timeout:18000});
   assert.equal(errors.length,0,errors.join('\n'));
   assert.ok(await p.locator('#dc-result, .dc-result').count()>900);
   await checkWidth();

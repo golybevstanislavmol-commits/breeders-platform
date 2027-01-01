@@ -220,3 +220,18 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
   }
 }
 @keyframes ll-arrive { from { opacity: .6; } to { opacity: 1; } }
+.skip {position:fixed; left:.4rem; top:-8rem; z-index:201; padding:.75rem; background:white}
+.skip:focus {top:.4rem}
+#ll-workspace{display:contents}
+.ll-loading{
+  pointer-events:none;position:fixed;inset:0 0 auto;height:3px;z-index:200;
+  overflow:hidden;background:var(--soft,#e7f6fc)
+}
+.ll-loading::after{content:"";display:block;height:100%;background:var(--accent,#126e9f)}
+@media screen and (prefers-reduced-motion:no-preference) {
+  .ll-loading::after{width:40%;animation:ll-loading 1.15s ease-in-out infinite}
+}
+@keyframes ll-loading{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.ll-invite-controls,.ll-kennel-controls,.ll-delivery-controls{display:contents}
+html:has(dialog.k-lb[open]){overflow:hidden}
+#lb dialog.k-lb{width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0}

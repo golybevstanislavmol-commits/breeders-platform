@@ -25,6 +25,7 @@ window.addEventListener('pageshow', event => {
 });
 
 const runtime = Object.freeze({
+  reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)'),
   react, jsx, dom, client, pageQuery, query: { QueryClient, useQuery, useInfiniteQuery, useMutation }
 });
 declare global {

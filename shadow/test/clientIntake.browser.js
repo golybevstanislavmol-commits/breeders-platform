@@ -214,6 +214,47 @@ async function ownPurchase(browser,expected,other){
 
 test('Покупатели V2 в браузере',async t=>{
   const {page,password,history,store,errors,one,sms}=await fixture(t);
+  for(const width of [390,1440])await t.test('Анкета сохраняет ранний ввод, маску и последнюю породу без Enter · '+width,async()=>{
+    const applicant=await page(width);
+    const hold=Promise.withResolvers();
+    await applicant.route('**/applicationChoices.js*',async route=>{
+      await hold.promise;
+      return route.continue();
+    },{times:1});
+    const city=applicant.locator('#application-city'),breeds=applicant.locator('#application-breeds');
+    try {
+      await applicant.goto('/application',{waitUntil:'commit'});
+      await applicant.locator('[name=pet][value=dog]').check();
+      await breeds.fill('бигл');
+      await city.fill('моск');
+    } finally {hold.resolve()}
+    await applicant.locator('#city-options [role=option]').first().waitFor();
+    assert.equal(await city.inputValue(),'моск');
+    assert.equal(await breeds.inputValue(),'бигл');
+    await city.press('ArrowDown');
+    await city.press('Enter');
+    assert.equal(await city.inputValue(),'Москва');
+    await breeds.focus();
+    await applicant.locator('#breeds-options [role=option]').filter({hasText:'Бигль'}).first().click();
+    await breeds.fill('Мопс, Пудель, мопс');
+    await breeds.fill('Моя порода');
+    const submitted=()=>breeds.evaluate(el=>new FormData(el.form).getAll('breeds'));
+    assert.deepEqual(await submitted(),['Бигль, Мопс, Пудель, Моя порода']);
+    await applicant.locator('[aria-label="Удалить породу Мопс"]').click();
+    assert.deepEqual(await submitted(),['Бигль, Пудель, Моя порода']);
+    const tel=applicant.locator('input[name=phone]');
+    await tel.fill('89991234567');
+    assert.equal(await tel.inputValue(),'+7 (999) 123-45-67');
+    await tel.fill('899912345678');
+    assert.equal(await tel.inputValue(),'');
+    assert.equal(await tel.evaluate(el=>el.validity.valid),false);
+    await tel.fill('89991234567');
+    await tel.press('9');
+    assert.equal(await tel.inputValue(),'+7 (999) 123-45-67');
+    await fits(applicant);
+    await applicant.close();
+    assert.deepEqual(errors,[]);
+  });
   for(const width of [390,1440])await t.test('Менеджер оформляет заказ с ценами новому покупателю · '+width,async()=>{
     const manager=await page(width);
     await login(manager,phone(2),password);

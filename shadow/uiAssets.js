@@ -14,4 +14,13 @@ function scripts(src, nonce) {
   return html`${entry('/uiRuntime.js', nonce)}
     ${entry(src, nonce)}`;
 }
-module.exports = {read, entry, scripts};
+// Standalone templates include their own dependencies. When composing a
+// full document, put one runtime before every deferred screen entry. Only
+// the CSP nonce from the HTTP response can authorize these scripts.
+function workspace(body,nonce) {
+  const auth=nonce?' nonce="'+nonce+'"':'';
+  const head=['/uiRuntime.js','/workspace.js'].map(src=>'<script src="'+src+'"'+auth+' defer></script>').join('');
+  return body.replace(/<script src="\/uiRuntime\.js"(?: nonce="[\w-]+")? defer><\/script>/g,'')
+    .replace('<head>','<head>'+head);
+}
+module.exports = {read, entry, scripts, workspace};

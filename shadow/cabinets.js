@@ -1,6 +1,6 @@
 'use strict';
 
-const {html,frame,time,rub,statusNames,icon,phoneMask,tokenField}=require('./view').helpers;
+const {html,frame,time,rub,statusNames,icon,phoneMask,tokenField,accessScreen,applicationPicker}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount');
 const staff=require('./staffList');
@@ -270,29 +270,12 @@ function reviewApplication({session,post,b,send,redirect,applicationBox,intake,c
 
 const smsTime=new Intl.DateTimeFormat('ru-RU',{timeStyle:'medium',timeZone:'Europe/Moscow'});
 function smsChallenge({challenge,token,error,status=200,send,session,signin=false}){
-  const path=signin?(session?'/password':'/access'):'/application';
   const {id,phone,expiresAt,resendAt}=challenge;
-  const key=html`${tokenField(token)}<input type="hidden" name="challenge" value="${id}">`;
-  return send(status,frame('Подтверждение телефона',html`<div class="cab-application cab-sms">
-    <h1>${signin?'Код из СМС':'Подтвердите телефон'}</h1>
-    <section class="panel">
-      <p>Отправили СМС на номер <strong>+7 ••• ••• ${phone.slice(-4)}</strong>.</p>
-      <form method="post" action="${path}">${key}
-        ${error&&html`<p role="alert" id="sms-error">${error}</p>`}
-        <label>Код из СМС
-          <input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"
-            maxlength="6" required placeholder="6 цифр" aria-describedby="${error?'sms-error sms-hint':'sms-hint'}">
-        </label>
-        <small id="sms-hint">Код действует до ${smsTime.format(expiresAt)} МСК. Никому его не сообщайте.</small>
-        <button name="action" value="verifySms">${signin&&!session?'Войти':'Подтвердить телефон'}</button>
-      </form>
-      <form method="post" action="${path}">${key}
-        <small>Повторная отправка доступна с ${smsTime.format(resendAt)} МСК.</small>
-        <button class="quiet" name="action" value="resendSms">Отправить код ещё раз</button>
-        <button class="quiet" name="action" value="cancelSms">${session?(signin?'Отмена':'Вернуться к анкете'):'Изменить номер'}</button>
-      </form>
-    </section>
-  </div>`,session?.token,false,session?.role,{},'apply'));
+  const screen=accessScreen({
+    view:'challenge',token,challenge:id,error,signin,signedIn:!!session,
+    ending:phone.slice(-4),expires:smsTime.format(expiresAt),resend:smsTime.format(resendAt)
+  });
+  return send(status,frame('Подтверждение телефона',screen,session?.token,false,session?.role,{},'apply'));
 }
 
 function application({session,post,b,send,redirect,applicationBox,notification,phoneNonce}){
@@ -402,14 +385,13 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
           <input name="kennel" maxlength="80" value="${data.kennel}" placeholder="Северная звезда"></label>`}
         <div class="cab-picker">
           <label id="city-label" for="application-city">Город</label>
-          <input id="application-city" name="city" required minlength="2" maxlength="80" value="${data.city}" placeholder="Начните вводить город" autocomplete="off">
+          <div data-application-picker>${applicationPicker('city',data.city)}</div>
         </div>
         ${choice('pet','Питомцы',pets,data.pet)}
         <div class="cab-picker">
           <label id="breeds-label" for="application-breeds">Породы</label>
           <small id="breeds-hint">Можно указать несколько пород или добавить свою</small>
-          <input id="application-breeds" name="breeds" required minlength="2" maxlength="${choices.limit}" value="${data.breeds}"
-            aria-describedby="breeds-hint" placeholder="Бигль, корги" autocomplete="off">
+          <div data-application-picker>${applicationPicker('breeds',data.breeds)}</div>
         </div>
         ${notificationEmail.field(email)}
         ${submit&&html`<label>Комментарий <small>Необязательно</small>

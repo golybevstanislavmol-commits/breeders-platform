@@ -8,21 +8,19 @@ type Form = HTMLFormElement;
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 type Address = {city: string; street: string};
 type Choice = Address & {hasHouse: boolean};
-type Fields = {read(): Address; load(): void};
-type OneLine = {input: HTMLInputElement};
+type Fields = NonNullable<ReturnType<Window['checkoutAddress']>>;
+type OneLine = NonNullable<ReturnType<Window['deskAddress']>>;
 type Quote = {price: number | null; caption: string; ready: boolean};
 type Calculator = {sync(active: boolean, goods: number): Quote; destroy(): void};
 type Refresh = () => void;
 type Common = {
   deskPhone?: {bind(form: Form): void};
-  checkoutAddress?(form: Form): Fields | undefined;
-  deskAddress?(form: Form, fields: Fields | undefined, refresh: Refresh): OneLine | undefined;
   deliveryAddress: {
     toHouse(text: string): string;
     suggestions(city: HTMLInputElement, street: HTMLInputElement, refresh: Refresh,
       fields: Fields | undefined, oneLine: OneLine, adapter: {
         search(input: HTMLInputElement, signal: AbortSignal): Promise<{suggestions: (Choice & {label: string})[]}>;
-      }): () => void;
+      }): { (): void; dispose(): void };
   };
   deliveryCheckout?(form: Form, refresh: Refresh, fields: Fields | undefined, oneLine: OneLine | undefined,
     load: (data: Address & {goods: number}, job: AbortController) => Promise<unknown>): Calculator;
@@ -40,6 +38,7 @@ const cityOf = (form: Form) => form.querySelector<HTMLElement>('[data-address-bo
 // Restore only fields the customer entered. The server supplies a new key,
 // delivery options, payment choices and pickup locations for the new warehouse.
 function restore(form: Form, old: Form) {
+  const line = old.querySelector<HTMLInputElement>('#df-full-address')?.value || '';
   const parsed = mounted.get(old)?.();
   const id = selected(old, 'addr')?.value;
   const radio = [...form.querySelectorAll<HTMLInputElement>('[name=addr]')].find(r => r.value === id);
@@ -51,9 +50,8 @@ function restore(form: Form, old: Form) {
     }
     radio.checked = true;
     const city = input(old, 'city');
-    const line = old.querySelector<HTMLInputElement>('#df-full-address');
     const useDefault = id === 'new' && !city.dataset.edited && (parsed?.city ?? city.value) === cityOf(old)
-      && !line?.value.trim() && ![...old.querySelectorAll<HTMLInputElement>('.df-addr input:not([name=city])')].some(el => el.value.trim());
+      && !line.trim() && ![...old.querySelectorAll<HTMLInputElement>('.df-addr input:not([name=city])')].some(el => el.value.trim());
     for (const el of old.querySelectorAll<HTMLInputElement>('#df-address-editor input[name],[name=addr_edit]')) {
       const target = input(form, el.name);
       if (!target) continue;
@@ -62,7 +60,7 @@ function restore(form: Form, old: Form) {
       if (el === city && city.dataset.edited) target.dataset.edited = '1';
     }
     const next = form.querySelector<HTMLInputElement>('#df-full-address');
-    if (next) next.value = line?.value || '';
+    if (next) next.value = line;
   }
   const method = selected(old, 'method')?.value;
   for (const el of form.querySelectorAll<HTMLInputElement>('[name=method]')) {
@@ -106,7 +104,7 @@ function connect(form: Form, refresh: Refresh) {
   const line = common.deskAddress?.(form, fields, refresh);
   const hints = common.deliveryAddress;
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
-  let close: (() => void) | undefined;
+  let close: ReturnType<Common['deliveryAddress']['suggestions']> | undefined;
   if (line && hints) {
     const city = input(form, 'city'), street = input(form, 'street');
     const {toHouse} = hints;
@@ -178,11 +176,7 @@ function loadAddress(checkout: Checkout, radio: HTMLInputElement, editing: boole
   delete input(form, 'city').dataset.edited;
   for (const choice of form.querySelectorAll<HTMLInputElement>('[data-missing-city]')) choice.disabled = choice !== radio;
   for (const el of form.querySelectorAll<HTMLInputElement>('#df-address-editor input[name]')) el.value = values[el.name] || '';
-  if (line) {
-    line.input.value = '';
-    line.input.setCustomValidity('');
-    find(form, '#df-address-result').textContent = '';
-  }
+  line?.clear();
   fields?.load();
 }
 
@@ -351,11 +345,14 @@ function mount(form: Form | null, old?: Form) {
     formData.delete('delivery_ticket');
   });
   mounted.set(form, () => {
-    checkout.close?.();
+    checkout.close?.dispose();
     checkout.calculator?.destroy();
     root.unmount();
     mounted.delete(form);
-    return checkout.fields?.read();
+    const address = checkout.fields?.read();
+    checkout.line?.dispose();
+    checkout.fields?.dispose();
+    return address;
   });
   refresh();
 }

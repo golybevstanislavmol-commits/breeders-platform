@@ -114,7 +114,7 @@ async function start(t){
     assert.equal(next.to,'/application');
     const entry=await visit(next.to,200,next);
     assert.ok(entry.challenge);
-    assert.match(entry.body,/name="code"[^>]+autocomplete="one-time-code"/);
+    assert.match(entry.body,/<input(?=[^>]*name="code")[^>]*autocomplete="one-time-code"/i);
     assert.doesNotMatch(entry.body,/name="password"|12345678|012345|790000000(20|27)/);
     return entry;
   }

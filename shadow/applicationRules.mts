@@ -1,0 +1,50 @@
+// One validation and matching implementation for registration, SMS
+// confirmation, corrections and the picker. A city can contain a comma.
+export const limit = 1000;
+export const key = (value: string) => value.toLowerCase().replaceAll('ё', 'е').replace(/[\s.'’‑–-]+/g, '');
+const compact = (value: string) => value.trim().replace(/ +/g, ' ');
+
+export function shortText(value: unknown) {
+  return typeof value === 'string' && value.length <= 80 && /^[\p{L}][\p{L} '’.,‑–-]+$/u.test(value.trim())
+    ? compact(value) : '';
+}
+
+export function breeds(value: unknown) {
+  if (typeof value !== 'string' || value.length > limit) return '';
+  const names = new Map<string, string>();
+  for (const part of value.split(/[,;]/)) {
+    const name = compact(part);
+    if (!name) continue;
+    if (name.length > 80 || !/^\p{L}[\p{L} '’.()‑–-]+$/u.test(name)) return '';
+    if (!names.has(key(name))) names.set(key(name), name);
+  }
+  const result = [...names.values()].join(', ');
+  return result.length <= limit ? result : '';
+}
+
+export type Pet = 'cat' | 'dog';
+export type Entry = string | [string, ...string[]];
+export type Item = { name: string; type: Pet | undefined; keys: string[] };
+
+export function index(entries: Entry[], type?: Pet): Item[] {
+  return entries.map(entry => {
+    const values = typeof entry === 'string' ? [entry] as const : entry;
+    return { name: values[0], type, keys: values.map(key) };
+  });
+}
+
+export function suggest(entries: Item[], query: string, type?: string, chosen: string[] = []) {
+  const q = key(query);
+  const skip = new Set(chosen.map(key));
+  const buckets: Item[][] = [[], [], [], []];
+  for (const item of entries) {
+    if (item.type && type && type !== 'both' && item.type !== type) continue;
+    const { keys } = item;
+    const primary = keys[0]!;
+    if (skip.has(primary)) continue;
+    const rank = !q || keys.includes(q) ? 0 : primary.startsWith(q) ? 1 :
+      keys.some(k => k.startsWith(q)) ? 2 : keys.some(k => k.includes(q)) ? 3 : -1;
+    if (rank >= 0) buckets[rank]!.push(item);
+  }
+  return buckets.flat().slice(0, 8);
+}

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 
 export type Product = {
   id: number; name: string; price: number; sku?: string; brand?: string; pack?: string;
@@ -19,6 +19,8 @@ export type ProductContext = {
 };
 
 const paths = {
+  person: 'M4 21v-2a8 6 0 0 1 16 0v2M17 7a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+  search: 'M17.4 17.4 22 22M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 1 1 17 0',
   pen: 'M14.8 5.2 18 2l4 4-3.2 3.2m-4-4L4 16l-1 5 5-1L18.8 9.2z',
   delete: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   pack: 'M3 7 12 2l9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M8 4.5l9 5'
@@ -40,6 +42,8 @@ type Props = {
 export function ProductInfo({ product: p, ctx, inCart, hideDiscount, children }: Props) {
   const [failed, setFailed] = useState<string>();
   const { money, priceKind, stockText } = ctx;
+  const stock = useSyncExternalStore(window.deskLots.subscribe, () => window.deskLots.stock(p));
+  const quantities = stock?.store_stock || p.store_stock;
   const quote = ctx.deskQuote(p);
   const before = quote.before ?? +p.price;
   const condition = (role: 'owner' | 'breeder') => quote.rates?.[role] ? '−' + quote.rates[role] + '%' +
@@ -59,16 +63,16 @@ export function ProductInfo({ product: p, ctx, inCart, hideDiscount, children }:
       </small>}
       {p.unavailable ?
         <small className="df-warning">Товар больше недоступен. Можно оставить прежнее количество, уменьшить его или убрать товар.</small>
-        : p.store_stock || inCart ? <>
-          <small className="df-stock" data-shadow-stock={p.id}>
+        : quantities || inCart ? <>
+          <small className="df-stock">
             {ctx.stores.map(([id, label]) => {
-              const n = p.store_stock?.[id] ?? (p.partial !== false ? null : 0);
-              return <span key={id} data-store={id} className={[!n && 'df-zero', id === ctx.warehouse && 'df-chosen'].filter(Boolean).join(' ')}>
-                {stockText(label, n)}
+              const n = quantities?.[id] ?? ((stock?.partial ?? p.partial) !== false ? null : 0);
+              const full = stockText(label, n);
+              return <span key={id} data-store={id} title={full} aria-label={full} className={[!n && 'df-zero', id === ctx.warehouse && 'df-chosen'].filter(Boolean).join(' ')}>
+                {n === null ? full : (label === 'Санкт-Петербург' ? 'СПб' : label) + ' · ' + n}
               </span>;
             })}
           </small>
-          {!inCart && <div className="df-series" data-id={p.id} data-sku={p.sku || ''} />}
         </> : <small>{p.stock != null ? 'По каталогу · ' + p.stock + ' шт.' : 'Остатки · нет данных'}</small>}
       {children}
     </div>

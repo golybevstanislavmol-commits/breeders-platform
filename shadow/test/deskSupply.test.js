@@ -150,49 +150,18 @@ test('Совпадение артикула и цены не скрывает з
   assert.match((await testOrder()).error,/Обновите каталог/);
 });
 
-test('Форма Shadow показывает количество под обеспечение и позволяет обновить недоступный снимок',async t=>{
+test('Автоподбор пересчитывает обеспечение при изменении количества без изменения самой строки',async t=>{
   const f=fixture(t,[row(1)]);
-  const source=require('../v2Checkout').assets.get('/deskLots.js').body;
-  let fetchStock,error,current=[],requests=0,selectedStore=store;
-  const window={},querySelector=()=>({dataset:{notice:'null'},querySelector});
-  const box={replaceChildren(...nodes){current=nodes},append(...nodes){current.push(...nodes)}};
-  require('node:vm').runInNewContext(source,{
-    window,document:{getElementById:()=>box},AbortController,clearTimeout(){},setTimeout(fn){fetchStock=fn}
-  });
-  const item={id:1,sku:'1'},cart=new Map([[1,{p:item,qty:3}]]);
-  const totals=()=>{error=lots.sync(selectedStore,'')};
-  let data,lots;
-  const edit=pricing=>window.deskLots({cart,stores:[[store,'Москва']],form:{isConnected:true,hasAttribute:key=>key==='data-price-edit'&&pricing,querySelector},
-    dialog:{querySelector},node:(tag,css,label)=>({label}),button:(label,onclick)=>({label,onclick}),
-    stockSeries:async()=>{requests++;return data},totals});
-  lots=edit(false);
-  totals();
-  totals();
-  await fetchStock();
-  assert.equal(requests,1);
-  selectedStore='СПБ';
-  totals();
-  totals();
-  await fetchStock();
-  assert.equal(requests,2);
-  assert.match(error,/Обновите остатки/);
-  assert.doesNotMatch(current.map(n=>n.label).join(' '),/Под обеспечение/);
-  selectedStore=store;
-  lots=edit(true);
-  totals();
-  await fetchStock();
-  assert.equal(error,'');
-  assert.match(current.map(n=>n.label).join(' '),/Цену можно сохранить/);
-  assert.doesNotMatch(current.map(n=>n.label).join(' '),/Под обеспечение/);
-  data={items:await f.read([1])};
-  current.find(n=>n.label==='Обновить остатки').onclick();
-  await fetchStock();
-  assert.equal(error,'');
-  assert.equal(box.hidden,false);
-  assert.equal(current[0].label,'Под обеспечение · 3 шт.');
-  cart.get(1).qty=2;
-  totals();
-  assert.equal(current[0].label,'Под обеспечение · 2 шт.');
+  const [item]=await f.read([1]);
+  const orderLine={p:item,qty:3},cart=new Map([[1,orderLine]]),stock=new Map([[1,item]]);
+  for(const qty of [3,2]){
+    orderLine.qty=qty;
+    const entry=planRows(cart,stock).get(1);
+    assert.equal(entry.shortage,qty);
+    assert.equal(entry.line,orderLine);
+    assert.equal(entry.line.qty,qty);
+    assert.deepEqual(entry.choice,[]);
+  }
 });
 
 test('Ручное распределение сохраняет только доступные серии, остаток идёт под обеспечение',async t=>{
@@ -211,45 +180,20 @@ test('Ручное распределение сохраняет только д
   assert.ok((await f.save([{...selected,manualRemainder:'3'}],moscowDay(5))).error);
 });
 
-test('В окне серий избыток не блокирует применение. В форму попадают только доступные упаковки',async()=>{
-  const source=require('../v2Checkout').assets.get('/deskLots.js').body;
-  const create=(tag,cls,label)=>({tag,cls,label,dataset:{},children:[],validity:{valid:true},
-    classList:{toggle(){}},addEventListener(){},setAttribute(){},append(...rows){this.children.push(...rows)},
-    replaceChildren(...rows){this.children=rows},get valueAsNumber(){return Number(this.value)},
-    showModal(){this.open=true},close(){this.open=false}});
-  const button=(label,onclick,cls)=>({...create('button',cls,label),onclick});
-  const controls=new Map();
-  const querySelector=key=>{
-    if(!controls.has(key))controls.set(key,create('div'));
-    return controls.get(key);
-  };
-  const box=create('div'),window={},dialog=create('dialog');
-  dialog.querySelector=querySelector;
-  let fetchStock;
-  require('node:vm').runInNewContext(source,{window,AbortController,
-    document:{getElementById:()=>box,querySelector:()=>null},clearTimeout(){},setTimeout(fn){fetchStock=fn}});
-  const item={id:1,sku:'34100028',tracked:true,units:1,supply:true,availableUnits:2,
-    series:[{key:'1'.repeat(32),label:'М',packs:2,freeUnits:2}]};
-  const line={p:item,qty:5},cart=new Map([[1,line]]);
-  const totals=()=>lots.sync(store,'');
-  const lots=window.deskLots({cart,stores:[[store,'Москва']],form:{isConnected:true,querySelector},
-    node:create,button,dialog,totals,sizePicker(){},stockSeries:async()=>({items:[item]})});
-  totals();
-  await fetchStock();
-  assert.equal(totals(),'');
-  box.children[0].children.find(n=>n.cls==='df-link df-lot-edit').onclick();
-  assert.equal(dialog.open,true);
-  const control=name=>querySelector('#df-lot-'+name);
-  control('manual').onclick();
-  control('rows').children[0].children.find(n=>n.cls==='df-lot-all').onclick();
-  assert.equal(control('apply').disabled,false);
-  assert.match(control('count').textContent,/Из серий · 2 шт.\nПод обеспечение · 3 шт./);
-  control('apply').onclick();
-  assert.equal(dialog.open,false);
-  assert.equal(line.qty,5);
-  assert.equal(line.seriesChoice[0].packs,2);
-  assert.equal(box.children.find(row=>row.name==='remainder_1').value,'3');
-  line.qty=6;
-  assert.equal(totals(),'');
-  assert.equal(box.children.find(row=>row.name==='remainder_1').value,'4');
+test('Повторное отклонение устаревшего ручного подбора не закрепляет прежнюю раскладку',async t=>{
+  const r=row(1,{tracked:true,available:2,lots:[{id:lot,label:'Серия А',free:2,expiry:moscowDay(5)}]});
+  const f=fixture(t,[r]);
+  const [before]=await f.read([1]);
+  const manual={...line(1,5),seriesChoice:[{key:before.series[0].key,packs:2}],manualRemainder:'3'};
+  assert.equal((await f.save([manual])).items[0].shortage,3);
+  r.available=1;
+  r.lots[0].free=1;
+  assert.ok((await f.save([manual])).error);
+  const [current]=await f.read([1]);
+  const edit={p:current,...manual};
+  const updated=planRows(new Map([[1,edit]]),new Map([[1,current]]),edit).get(1);
+  assert.equal(updated.choice[0].packs,1);
+  assert.equal(updated.shortage,4);
+  assert.equal(edit.qty,5);
+  assert.equal(edit.seriesChoice[0].packs,2);
 });

@@ -48,7 +48,7 @@ function checkout(){
     if(result.order)return result;
     return {status:result.status,body:frame(result.problem?
       html`<p role="alert">${result.problem}</p><a href="${base}">Вернуться к выбору клиента</a>`:
-      html`<script src="/deskPhone.js" defer></script>${raw(result.form)}`)};
+      html`<script src="/uiRuntime.js" defer></script><script src="/deskPhone.js" defer></script>${raw(result.form)}`)};
   }
   function place({snapshot,buyer,sessionID,token,fields,expectedCents,pickup,overrides,customer=false}){
     // Customer forms can never supply a price. Apply only the adjustments in

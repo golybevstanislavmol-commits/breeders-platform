@@ -100,7 +100,7 @@ test('Закрытая карточка, поиск, запрет внешних
   const {call,password,store}=await run(t);
   assert.equal(await call('/health',null,200),'ok');
   const publicPage=await call('/',null,200);assert.ok(!publicPage.includes('Скрытый заказ'));
-  assert.match(publicPage,/type="tel" name="phone" data-phone="number"/);
+  assert.match(publicPage,/<input(?=[^>]*type="tel")(?=[^>]*name="phone")[^>]*data-phone="number"/);
   assert.match(await call('/deskPhone.js',null,200),/deskPhone\.bind/);
   await call('/state',null,403);await call('/orders/1',null,403);
   await call('/cjm',null,403);await call('/cjm-summary',null,403);

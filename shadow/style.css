@@ -21,8 +21,6 @@ small {display:block; font-weight:450; font-size:.83rem; margin-top:.15rem}
 ul {padding:0; list-style:none}
 summary {cursor:pointer; font-weight:650; color:var(--blue)}
 :focus-visible {outline:3px solid #bf6007; outline-offset:3px}
-.skip {position:fixed; left:.4rem; top:-8rem; z-index:2; padding:.75rem; background:white}
-.skip:focus {top:.4rem}
 .wrap {width:min(74rem, 100% - 2rem); margin-inline:auto}
 main {padding-block:clamp(1.5rem,4vw,3rem); flex:1}
 footer {font-size:.84rem; padding-block:1.25rem; border-top:1px solid var(--line)}

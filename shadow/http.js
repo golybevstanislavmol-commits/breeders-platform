@@ -16,17 +16,18 @@ const v2=require('./v2Checkout');
 const {css,purchases}=require('./styles');
 const ui = require('./uiAssets');
 const brandAssets=new Map([
+  ['/workspace.js',{type:'text/javascript',body:ui.read('workspace')}],
   ['/catalogClient.js',{type:'text/javascript',body:ui.read('catalog')}],
   ['/discountAdminClient.js',{type:'text/javascript',body:discountAdmin.client}],
   ['/applicationChoices.js',{type:'text/javascript',body:require('./applicationChoices').asset()}],
   ['/staffClient.js',{type:'text/javascript',body:ui.read('staff')}],
-  ['/paymentClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/../public/tbank-copy.js')}],
+  ['/paymentClient.js',{type:'text/javascript',body:ui.read('sharing')}],
   ['/brand/ligalap.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/brand/ligalap.svg')}],
   ['/favicon.ico',{type:'image/x-icon',body:fs.readFileSync(__dirname+'/brand/favicon.ico')}],
   ['/shopCheckout.js',{type:'text/javascript',body:ui.read('checkout')}],
   ['/cartClient.js',{type:'text/javascript',body:ui.read('cart')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:ui.read('filters')}],
-  ['/invitationClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/invitationClient.js')}],
+  ['/invitationClient.js',{type:'text/javascript',body:ui.read('sharing')}],
   ['/shopCityClient.js',{type:'text/javascript',body:ui.read('shopHeader')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
@@ -172,7 +173,15 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         "; img-src 'self'"+(productPhotos?' '+imgSrc:''));
       if(preview&&type==='text/html'&&typeof body==='string'&&body.includes('</header>'))
         body=acting.decorate(body,preview);
-      if(type==='text/html'&&typeof body==='string')body=versionAssets(body);
+      if(type==='text/html'&&typeof body==='string'){
+        if(body.startsWith('<!doctype html>')&&body.includes('<main ')&&!body.includes('data-view="legal"')&&(!training||body.includes('/deskPhone.js'))){
+          const policy=res.getHeader('Content-Security-Policy');
+          const nonce=policy.match(/script-src 'nonce-([\w-]+)'/)?.[1]||
+            (policy.includes("script-src 'self'")?null:scriptNonce());
+          body=ui.workspace(body,nonce);
+        }
+        body=versionAssets(body);
+      }
       // A late response must not overwrite a subsequent login/logout cookie.
       if(renew&&code>=200&&code<400&&!res.hasHeader('Set-Cookie'))renew();
       const finish=()=>{
@@ -228,7 +237,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       return orders.payment({req,path,post,send,form,redirect,catalog});
     }
     const assetPath=path.replace(/\?v=\d+$/,'');
-    if(sub&&!['/brand/ligalap.svg','/brand/latin.woff2','/brand/cyrillic.woff2','/favicon.ico','/shadow-shell.css','/deskPhone.js'].includes(assetPath)){
+    if(sub&&!['/brand/ligalap.svg','/brand/latin.woff2','/brand/cyrillic.woff2','/favicon.ico','/shadow-shell.css','/deskPhone.js','/uiRuntime.js'].includes(assetPath)){
       // Third-level sites have no access to cabinet cookies, APIs or order pages.
       return kennel.handle({req,res});
     }

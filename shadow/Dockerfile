@@ -4,8 +4,9 @@ COPY shadow/package.json shadow/package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
 COPY shadow/ui ./ui
 COPY shadow/checks/build.mjs ./checks/build.mjs
-COPY shadow/tsconfig.json shadow/discountRules.mts ./
-COPY public/deskForm.js /srv/public/deskForm.js
+COPY shadow/tsconfig.json shadow/discountRules.mts shadow/phoneRules.mts shadow/applicationRules.mts ./
+COPY public/deskForm.js public/deskNotes.js public/deskAddress.js public/checkoutAddress.js /srv/public/
+COPY src/delivery/geo.js /srv/src/delivery/geo.js
 RUN npm run build
 
 FROM node:24-bookworm-slim

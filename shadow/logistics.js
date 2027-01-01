@@ -12,6 +12,7 @@ const runs=require('./logisticsRuns');
 const main='/admin/delivery',checkoutPath='/admin/checkout',runPath=main+'/runs';
 const tabs=[[main,'Зоны и тарифы'],[runPath,'Рейсы'],[checkoutPath,'Курьер и самовывоз']];
 const assets=new Map([...map.assets,...pickup.assets,
+  ['/logisticsForms.js',{type:'text/javascript',body:require('./uiAssets').read('logisticsForms')}],
   ['/logistics.css',{type:'text/css',body:readFileSync(require.resolve('./logistics.css'))}]]);
 const conflict='Настройки уже изменились. Проверьте новую версию перед сохранением.';
 function matches(path,post=false){
@@ -30,12 +31,14 @@ function matches(path,post=false){
   return params.size>0;
 }
 
-function page(path,content,token){
+function page(path,content,token,nonce){
   const [active,label]=tabs.find(([p])=>path.split('?')[0]===p);
+  const scope=createHash('sha256').update(token).digest('hex').slice(0,24);
   const body=html`<link rel="stylesheet" href="/logistics.css?v=1">
-    <div class="ll-logistics"><nav aria-label="Логистика">${tabs.map(([href,name])=>html`
+    <div class="ll-logistics" data-scope="${scope}"><nav aria-label="Логистика">${tabs.map(([href,name])=>html`
       <a href="${href}" ${active===href&&html`aria-current="page"`}>${name}</a>`)}</nav>
-    ${active===main&&html`<h1>Логистика</h1>`}${raw(content)}</div>`;
+    ${active===main&&html`<h1>Логистика</h1>`}${raw(content)}</div>
+    ${active!==main&&nonce&&html`<script src="/logisticsForms.js" nonce="${nonce}" defer></script>`}`;
   return require('./view').logisticsFrame(label,String(body),token);
 }
 async function settings(db){
@@ -90,7 +93,7 @@ function create(env,{connect,geo=require('./logisticsGeo').service(env)}={}){
   async function handle({path,post,b,nonce,session,send,redirect,suggest,secure,current}){
     const token=session.token;
     const json=(code,data)=>send(code,JSON.stringify(data),'application/json');
-    const screen=(content,code=200)=>current()?send(code,page(path,content,token)):send(403);
+    const screen=(content,code=200)=>current()?send(code,page(path,content,token,nonce)):send(403);
     if(path.startsWith(runPath)){
       const params=new URLSearchParams(path.split('?')[1]);
       const day=params.has('day')?params.get('day')||'pending':undefined;

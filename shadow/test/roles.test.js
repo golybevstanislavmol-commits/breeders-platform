@@ -43,7 +43,7 @@ test('Шесть изолированных логинов. Доступы вы�
   const links=(await visit('/roles',200)).body;
   for(const destination of ['/','/login','/profile','/catalog','/manager/v2-orders','/manager/orders/new?team=1']){
     const {body}=await visit(destination,200);
-    assert.match(body,/name="phone" data-phone="login"/);
+    assert.match(body,/<input(?=[^>]*name="phone")[^>]*data-phone="login"/);
     assert.match(body,/<script src="\/deskPhone\.js\?v=\d+" nonce="[\w-]+" defer><\/script>/);
     assert.doesNotMatch(body,/Private buyer/);
   }
@@ -53,9 +53,9 @@ test('Шесть изолированных логинов. Доступы вы�
     const login=await visit('/roles/'+role,200);
     assert.ok(!login.token&&login.body.includes('name="role" value="'+role+'"'));
     if(role!=='admin')assert.ok(login.body.includes('value="shadow.'+role+'"'));
-    if(role==='admin')assert.match(login.body,/type="tel" name="phone" data-phone="number"/);
+    if(role==='admin')assert.match(login.body,/<input(?=[^>]*type="tel")(?=[^>]*name="phone")[^>]*data-phone="number"/);
     else {
-      assert.match(login.body,/name="phone" value="shadow\.[a-z]+" readonly/);
+      assert.match(login.body,/<input(?=[^>]*name="phone")(?=[^>]*value="shadow\.[a-z]+")[^>]*readonly/i);
       assert.doesNotMatch(login.body,/deskPhone\.js|data-phone=/);
     }
     assert.doesNotMatch(login.body,/Private buyer/);

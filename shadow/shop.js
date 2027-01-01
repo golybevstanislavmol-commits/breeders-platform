@@ -228,7 +228,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
   const {settings,points,configured}=quote;
   const count=countText(cart.rows.reduce((n,p)=>n+p.qty,0));
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
-  const scripts=['deskPhone','checkoutAddress','deskAddress','deliveryCheckout'];
+  const scripts=['deskPhone','deskAddress','deliveryCheckout'];
   return html`<link rel="stylesheet" href="/deskForm.css?v=25">
     <link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <link rel="stylesheet" href="/deskTheme.css?v=3">

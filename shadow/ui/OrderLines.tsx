@@ -164,7 +164,7 @@ function Editor({ form, id, line, product: p }: Row & { product: Product }) {
       <label>Цена за {p.pack || 'шт.'}, ₽
         <input ref={price} inputMode="decimal" autoComplete="off" required disabled={pending}
           aria-label={'Цена за шт., ₽ — ' + title} aria-invalid={unit === null}
-          value={line.customPrice ?? original} onFocus={() => setEditing(true)}
+          data-manual-label={unit ? money(unit) : undefined} value={line.customPrice ?? original} onFocus={() => setEditing(true)}
           onInput={event => setPrice(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === 'Enter') {

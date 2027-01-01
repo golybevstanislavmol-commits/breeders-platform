@@ -1,10 +1,6 @@
-type Fragment = 'list' | 'more' | 'suggest' | 'filters' | 'action';
+import { formBody } from './formBody';
 
-export function formBody(form: HTMLFormElement) {
-  const body = new URLSearchParams();
-  for (const [key, value] of new FormData(form)) if (typeof value === 'string') body.append(key, value);
-  return body;
-}
+type Fragment = 'list' | 'more' | 'suggest' | 'filters' | 'action';
 
 export function formPath(form: HTMLFormElement) {
   const params = new URLSearchParams();

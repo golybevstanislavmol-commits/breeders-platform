@@ -45,20 +45,17 @@ const buyerOf = ({order,related}) => {
 
 const roles=require('./roles');
 const paths=require('./icons');
+const screens=require('./dist/server.cjs');
+const accountScreen=props=>new Markup(screens.account({...props,paths}));
 function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
 function header(role,active,counts,tools){
-  const outside=counts?.tools&&!tools;
-  const logo=html`<img src="/brand/ligalap.svg?v=2" width="626" height="117" alt="ЛигаЛап">`;
-  const bar=html`<header class="ll-head"><div class="ll-bar">
-    ${role&&(!roles.shopper(role)||counts?.home)?html`<span class="ll-brand">${logo}</span>`:
-      html`<a class="ll-brand" href="${role?'/catalog':'/'}" aria-label="ЛигаЛап">${logo}</a>`}
-    ${tools||counts?.tools}
-    ${nav(role,active,counts)}
-    </div></header>`;
-  return outside?html`<div class="ll-shop-head">${bar}</div>${counts.scripts}`:bar;
+  const outside=!!counts?.tools&&!tools;
+  const href=!role?'/':roles.shopper(role)&&!counts?.home?'/catalog':undefined;
+  const bar=new Markup(screens.header({href,outside,tools:html`${tools||counts?.tools}`,nav:nav(role,active,counts)}));
+  return outside?html`${bar}${counts.scripts}`:bar;
 }
 const links={
   account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
@@ -73,14 +70,7 @@ function nav(role,active,counts={}){
     roles.staff(role)?['catalog','create','orders','clients','account',
       ...(active==='account'?[]:['tasks']),...(counts?.home?[]:[role==='admin'?'team':'profile'])]:
       counts?.home||active==='club'?['club','account']:['club','apply','account'];
-  return html`<nav class="ll-nav" aria-label="Разделы"><div>${tabs.map(key=>{
-    const [path,shape,label]=links[key];
-    const cart=key==='cart';
-    return html`<a href="${path}" aria-current="${key===active?'page':'false'}" data-section="${key}"
-      ${cart&&html`aria-labelledby="ll-cart-label ll-cart-qty ll-cart-sum"`}><span>${icon(shape,21)}
-      ${cart&&html`<sup id="ll-cart-qty" class="ll-cart-count">${counts.cart||''}</sup>`}
-      ${key==='favorites'&&html`<sup class="ll-favorites-count">${counts.favorites||''}</sup>`}</span>${cart?html`<b id="ll-cart-label">${label}</b><small id="ll-cart-sum" class="ll-cart-total">${counts.total||''}</small>`:label}</a>`;
-  })}</div></nav>`;
+  return new Markup(screens.navigation({tabs,links,active,counts:counts||{},paths}));
 }
 function activeTab(title){
   if(title.startsWith('Каталог'))return 'catalog';
@@ -96,16 +86,13 @@ const purchaseStyles=html`<link rel="preload" as="font" type="font/woff2" href="
 const favicon=html`<link rel="icon" href="/favicon.ico?v=2" type="image/x-icon">`;
 const sharedStyles=html`<link rel="stylesheet" href="/style.css">`;
 function frame(title, content, token, canCreate=false, role, counts, active=activeTab(title), head, embeddedHeader=false) {
-  return html`<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-<title>${title} · ЛигаЛап</title>${favicon}${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}</head>
-<body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
-${!embeddedHeader&&header(role,currentSection(title,active,role),counts)}
-${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
-<main id="content" class="wrap">${content}</main>
-${active!=='catalog'&&active!=='legal'&&!content?.content?.includes('href="/privacy"')&&require('./privacy').footer()}
-</body></html>`.content;
+  return screens.layout({
+    title, active, content:html`${content}`,
+    head:html`${favicon}${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}`,
+    header:html`${!embeddedHeader&&header(role,currentSection(title,active,role),counts)}
+      ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}`,
+    footer:html`${active!=='catalog'&&active!=='legal'&&!content?.content?.includes('href="/privacy"')&&require('./privacy').footer()}`
+  });
 }
 
 function modeBadge(training) {
@@ -115,50 +102,17 @@ function modeBadge(training) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
+const accessScreen=props=>new Markup(screens.access({...props,paths}));
+const applicationPicker=(name,value)=>new Markup(screens.applicationPicker(name,value||''));
 function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false,smsAccess=false}={}) {
-  const retry=error&&identifier&&identifier.length<=80;
-  const local=!working&&review&&review!=='admin',live=training===false,phoneOnly=review==='admin'||training===true;
+  const retry=error&&identifier&&typeof identifier==='string'&&identifier.length<=80?identifier:undefined;
+  const local=!working&&review&&review!=='admin';
   const staff=working&&(roles.manager(review)||catalogKind==='manager'||resume==='/admin/discounts');
-  return frame('Вход',html`<section class="panel login">
-    <div class="ll-bubble">${icon('user-round',26)}</div>
-    <h1>${live?(review==='admin'?'Вход администратора':'Вход в ЛигаЛап'):'Закрытый доступ'}</h1>
-    ${review&&html`<p class="catalog-destination">Кабинет · ${roles.title(review)}</p>`}
-    ${resume==='/application?kind=owner'&&html`<p class="catalog-destination">Приглашение в ЛигаЛап · Войдите, чтобы открыть анкету владельца питомца. Если у вас уже есть роль, откроется ваш кабинет.</p>`}
-    ${resume==='/favorites'&&html`<p class="catalog-destination">Избранное</p>`}
-    ${resume==='/clients'&&html`<p class="catalog-destination">Клиенты</p>`}
-    ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
-    ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
-    ${resume&&/^\/admin\/(delivery|checkout)/.test(resume)&&html`<p class="catalog-destination">Логистика · Зоны, тарифы, рейсы и самовывоз</p>`}
-    ${resume==='/admin/staff'&&html`<p class="catalog-destination">Сотрудники</p>`}
-    ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
-    ${resume==='/admin/discounts'&&html`<p class="catalog-destination">Скидки на товары</p>
-      <p>Управление скидками доступно администратору и главному менеджеру.</p>`}
-    ${resume==='/history/review'&&html`<p class="catalog-destination">Связать заказы с клиентами</p>`}
-    ${resume==='/history/report'&&html`<p class="catalog-destination">Продажи по менеджерам</p>
-      <p>Отчёт доступен только главному менеджеру и администратору.</p>`}
-    ${catalogKind&&html`<p class="catalog-destination">${catalogKind==='manager'?'Заказ менеджера':catalogKind==='auto'?'Каталог':'Каталог · '+(catalogKind==='owner'?'Владелец':'Заводчик')}</p>`}
-    ${modeBadge(training)}
-    <p>${staff?'Введите логин сотрудника или привязанный телефон и пароль.':
-        live?(local?'Введите пароль кабинета.':
-        'Введите номер телефона и действующий пароль или логин и пароль кабинета.') :
-        training===true?'Введите телефон и пароль администратора.':'Войдите для сверки заказов сайта и 1С.'}</p>
-    <form method="post" action="/login">
-      ${resume&&html`<input type="hidden" name="resume" value="${resume}">`}
-      ${review&&html`<input type="hidden" name="role" value="${review}">`}
-      ${catalogKind&&html`<input type="hidden" name="catalog" value="${catalogKind}">`}
-      <label>${local?'Логин':review==='admin'||training?'Телефон администратора':staff?'Телефон или логин сотрудника':'Телефон или логин'}
-        ${local?html`<input type="text" name="phone" value="${roles.loginName(review)}" readonly autocomplete="username" required>`:
-        html`<input type="${phoneOnly?'tel':'text'}" name="phone" data-phone="${phoneOnly?'number':'login'}"
-          ${phoneOnly&&html`inputmode="tel" placeholder="+7 (999) 000-00-00"`}
-          ${retry&&html`value="${identifier}"`} autocomplete="username" autocapitalize="none" spellcheck="false" required>`}</label>
-      <label>Пароль<input type="password" name="password" required autocomplete="current-password" ${retry&&'autofocus'}></label>
-      ${error&&html`<p role="alert">Войти не удалось. Проверьте логин, пароль и выбранный кабинет.</p>`}
-      <button ${live&&!catalogKind&&!resume&&html`name="start" value="account"`}>Войти</button>
-    </form>${!local&&phoneMask(phoneNonce)}
-    ${smsAccess&&!staff&&review!=='admin'&&html`<div class="cab-sms-entry"><strong>Уже покупали или забыли пароль?</strong>
-      <a class="quiet" href="/access">Получить доступ по СМС</a></div>`}
-    ${intake&&!staff&&review!=='admin'&&html`<a class="switch-roles" href="/application">Подать заявку на вступление в клуб</a>`}
-  </section>`);
+  const screen=accessScreen({
+    view:'login',error:!!error,training,retry,catalogKind,resume,intake,smsAccess,staff,
+    role:review,roleTitle:roles.title(review),fixedLogin:local?roles.loginName(review):undefined
+  });
+  return frame('Вход',html`${screen}${!local&&phoneMask(phoneNonce)}`);
 }
 function chooser(working=false){
   const about={admin:'Доступы, архив и сверка с 1С',lead:'Сводка отдела и заказы менеджеров',
@@ -630,7 +584,7 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');

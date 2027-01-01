@@ -1,17 +1,21 @@
 'use strict';
 const {normalize}=require('./access');
 const base='/manager/v2-orders';
-const {html,raw,rub}=require('../src/html');
+const {html,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskDraft.js',
-  'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
+const assets=new Map(['deskLots.css','deskDraft.js',
+  'style.css','club.css','deskForm.css','deliveryCheckout.css','v2Address.js','deskPrice.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
 
 const ui = require('./uiAssets');
 assets.set('/uiRuntime.js', {type:'text/javascript', body:ui.read('runtime')});
 assets.set('/deskForm.js', {type:'text/javascript', body:ui.read('desk')});
+assets.set('/deskFilters.js', {type:'text/javascript', body:ui.read('deskFilters')});
+assets.set('/deskNotes.js', {type:'text/javascript', body:ui.read('deskNotes')});
+assets.set('/deskAddress.js', {type:'text/javascript', body:ui.read('address')});
+assets.set('/deliveryCheckout.js', {type:'text/javascript', body:ui.read('delivery')});
 
 // Use the same integer arithmetic in the manager picker and on the server.
 assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPrice').reduce.toString()+';\n';
@@ -20,12 +24,12 @@ assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPri
 assets.set('/deskLots.js',{type:'text/javascript',body:`(() => {
   'use strict';
   ${require('./deskPlan').browser}
-  ${readFileSync(__dirname+'/deskSeries.js','utf8')}
+  ${ui.read('deskSeries')}
 })();`});
 assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8')+'\n'+
   readFileSync(__dirname+'/actingView.css','utf8'),type:'text/css'});
-assets.set('/deskTheme.js',{body:readFileSync(__dirname+'/deskTheme.js','utf8'),type:'text/javascript'});
-assets.set('/deskPhone.js',{body:readFileSync(__dirname+'/deskPhone.js','utf8'),type:'text/javascript'});
+assets.set('/deskTheme.js',{body:ui.read('deskTheme'),type:'text/javascript'});
+assets.set('/deskPhone.js',{body:ui.read('phone'),type:'text/javascript'});
 
 function buyerOf(row){
   const u=row?.related?.buyer,o=row?.order;
@@ -58,20 +62,22 @@ function pathFor(row){
   return buyer?base+'/create/'+buyer.id+'?from='+row.id:null;
 }
 function layout(content,role,token){
-  const {header,favicon}=require('./view').helpers;
+  const {header,favicon,html:fragment}=require('./view').helpers;
   const shell=role&&require('./roles').staff(role);
-  return String(html`<!doctype html><html lang="ru"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-    <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
-    <title>Заказ менеджера · ЛигаЛап</title>${raw(favicon.content)}
-    <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
-    <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
-    <link rel="stylesheet" href="/deskTheme.css?v=3"></head>
-    <body class="iam shadow-desk">
-    ${shell?raw(header(role,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
-    <main class="iam-page wrap" id="content">
-    ${content}</main>${raw(require('./privacy').footer().content)}
-    </body></html>`);
+  // The shared template also serves the old site. V2 already registers the
+  // phone conflict check with the React buyer picker. The shared address
+  // and single-line entry fields now mount from a single React script.
+  const form=String(html`${content}`)
+    .replace(/<script defer src="\/checkoutAddress\.js\?v=\d+"><\/script>/g,'')
+    .replace(/<script src="\/deskBuyerLookup\.js\?v=\d+" defer><\/script>/g,'');
+  return require('./dist/server.cjs').layout({
+    title:'Заказ менеджера',active:'create',pageClass:'iam shadow-desk',mainClass:'iam-page wrap',
+    head:fragment`${favicon}<link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/club.css">
+      <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
+      <link rel="stylesheet" href="/deskTheme.css?v=3">`,
+    header:shell?header(role,'create'):fragment`<a class="desk-back" href="/">К заказам</a>`,
+    content:{content:form},footer:require('./privacy').footer()
+  });
 }
 function frame(content,role,token,working=false){
   return layout(working?content:html`<p class="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>${content}`,role,token);

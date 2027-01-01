@@ -9,18 +9,19 @@ const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {handle}=require('../storefront');
 
-async function galleryPage(t,deviceScaleFactor=1,role='manager'){
+async function galleryPage(t,deviceScaleFactor=1,role='manager',mobile=true){
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
   });
   t.after(()=>browser.close());
-  const page=await browser.newPage({hasTouch:true,isMobile:true,deviceScaleFactor,viewport:{width:390,height:760}});
+  const page=await browser.newPage({hasTouch:mobile,isMobile:mobile,deviceScaleFactor,
+    viewport:mobile?{width:390,height:760}:{width:1440,height:900}});
   page.setDefaultTimeout(4000);
   const cdp=await page.context().newCDPSession(page);
   const image=n=>'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/'+n+'/'+n+'.970.jpg';
   const rows=[1,2,3,4,5].map(id=>({id,sku:'SKU-'+id,name:'Корм '+id,pack:id+' кг',cents:10000,
-    variant_group:id<3?1:null,image:image(id*10),images:[image(id*10+1),image(id*10+2)]}));
+    variant_group:id<3?1:null,image:image(id*10),images:id===5?[]:[image(id*10+1),image(id*10+2)]}));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
   const style=require('../styles').css;
   const origin='https://shadow.invalid',errors=[],opened=[];
@@ -210,6 +211,63 @@ test('Фото листаются в обе стороны в плитке, сп
   await gallery.locator('.dc-photo-next').tap();await check(2);
   assert.deepEqual(errors,[]);
 });
+
+for(const mobile of [true,false]){
+  test('Края фото в карточке листают по кругу, центр и лупа увеличивают · '+(mobile?'телефон':'ПК'),async t=>{
+    const {page,origin,errors}=await galleryPage(t,mobile?3:1,'owner',mobile);
+    const pane=page.locator('.dc-ready .dc-detail .dc-pane:not([hidden])');
+    const photo=pane.locator('button.dc-photo');
+    const dots=pane.locator('[data-image]');
+    const dialog=page.locator('.dc-lightbox[open]');
+    const press=async element=>mobile?element.tap():element.click();
+    const hit=async(u,v)=>{
+      await photo.scrollIntoViewIfNeeded();
+      const {x,y,width,height}=await photo.boundingBox();
+      if(mobile)await page.touchscreen.tap(x+width*u,y+height*v);
+      else await page.mouse.click(x+width*u,y+height*v);
+    };
+    const checkSlide=async i=>{
+      // Either the photo changes, or a mistaken zoom opens the dialog.
+      await dots.nth(i).and(page.locator('[aria-pressed="true"]')).or(dialog).first().waitFor();
+      assert.equal(await dialog.count(),0,'Тап по краю не должен открывать фото');
+      assert.equal(await photo.locator('img').getAttribute('src'),await dots.nth(i).getAttribute('data-image'));
+      assert.equal(new URL(page.url()).searchParams.get('pic'),i?String(i+1):null);
+    };
+    await page.goto(origin+'/catalog?kind=owner&id=1');
+    await page.evaluate(()=>document.fonts.ready);
+    await photo.waitFor();
+    assert.equal(await dots.count(),3);
+    await hit(.1,.2);await checkSlide(2);
+    await hit(.9,.8);await checkSlide(0);
+    await hit(.5,.5);
+    await dialog.waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'detached'});
+    await press(photo.locator('.dc-enlarge'));
+    await dialog.waitFor();
+    await press(dialog.locator('.dc-enlarge'));
+    await dialog.waitFor({state:'detached'});
+    if(!mobile){
+      // Keyboard activation has no pointer coordinates and still means zoom.
+      await photo.press('Enter');
+      await dialog.waitFor();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({state:'detached'});
+    }
+    await checkSlide(0);
+
+    await page.goto(origin+'/catalog?kind=owner&id=5');
+    await photo.waitFor();
+    assert.equal(await dots.count(),0);
+    for(const [u,v] of [[.1,.2],[.9,.8]]){
+      await hit(u,v);
+      await dialog.waitFor();
+      await press(dialog.locator('.dc-enlarge'));
+      await dialog.waitFor({state:'detached'});
+    }
+    assert.deepEqual(errors,[]);
+  });
+}
 
 test('Переход к товару сообщает заголовок без рамки, клавиатурный фокус на ссылках виден',async t=>{
   const {page,origin}=await galleryPage(t);

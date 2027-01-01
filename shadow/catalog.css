@@ -241,6 +241,8 @@
 }
 .dc-detail .dc-photo img{min-height:0}
 .dc-detail button.dc-photo{cursor:zoom-in}
+.dc-detail .dc-pane>.dc-gallery:has([data-slide]) button.dc-photo{cursor:pointer}
+.dc-detail .dc-pane>.dc-gallery .dc-enlarge{cursor:zoom-in}
 .dc-detail .dc-photo .dc-enlarge{
   display:none;position:absolute;left:12px;top:12px;width:36px;height:36px;
   place-items:center;background:white;border-radius:50%;color:var(--dc-accent);box-shadow:0 1px 4px #17436314

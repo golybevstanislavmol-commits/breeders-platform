@@ -78,6 +78,16 @@ function showImage(event: Event) {
 }
 
 type Slide = { gallery: HTMLElement; index: number; focus: boolean };
+// Only the inline product photo has edge taps. The lightbox, single images
+// and keyboard activation keep the regular zoom action.
+function photoEdge(event: MouseEvent, photo: HTMLButtonElement) {
+  if (!event.detail || (event.target instanceof Element && event.target.closest('.dc-enlarge'))) return 0;
+  const { left, width } = photo.getBoundingClientRect();
+  const edge = width / 6;
+  const x = event.clientX - left;
+  return x < edge ? -1 : x > width - edge ? 1 : 0;
+}
+
 function displaySlide(root: HTMLElement, { gallery, index, focus }: Slide) {
   const pane = gallery.closest<HTMLElement>('.dc-pane');
   const img = gallery.querySelector<HTMLImageElement>('.dc-photo img');
@@ -218,6 +228,8 @@ export function useCatalogMedia(root: HTMLElement) {
       cancel();
       swiped = undefined;
       if (!(start.target instanceof Element) || !start.isPrimary || start.button !== 0) return;
+      // Pointer capture would retarget a click on the magnifier to the photo.
+      if (start.target.closest('.dc-enlarge')) return;
       const target = start.target.closest<HTMLElement>('[data-image],.dc-photo');
       if (!target) return;
       if (start.pointerType !== 'touch') {
@@ -284,8 +296,12 @@ export function useCatalogMedia(root: HTMLElement) {
       else if (control.dataset.slide) {
         const gallery = control.closest<HTMLElement>('.dc-gallery');
         if (gallery) go(gallery, Number(control.dataset.slide));
-      } else if (control instanceof HTMLButtonElement)
-        setZoom(active => active === control ? null : control);
+      } else if (control instanceof HTMLButtonElement) {
+        const gallery = control.closest<HTMLElement>('.dc-pane > .dc-gallery');
+        const direction = gallery?.querySelector('[data-slide]') ? photoEdge(event, control) : 0;
+        if (direction && gallery) go(gallery, direction);
+        else setZoom(active => active === control ? null : control);
+      }
     }, { signal });
     return () => { cancel(); events.abort(); };
   }, [root]);

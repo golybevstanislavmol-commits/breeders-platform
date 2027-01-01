@@ -215,7 +215,7 @@ function applicationApproved(data,r,positions){
   if(!u?.applicationVersion||u.applicationVersion!==r.identity_version||
       u.guest||u.approved||r.phone!==u.phone||r.epoch!==u.epoch||
       u.membership&&u.role!==r.kind)return false;
-  data.customers[position]={...u,name:clean(r.name)||u.name,city:clean(r.city)||u.city,kennel:clean(r.kennel)||u.kennel,
+  data.customers[position]={...u,name:clean(r.name)||u.name,city:clean(r.city)||u.city,kennel:u.kennel||clean(r.kennel),
     membership:'approved',approved:true,blocked:false,role:r.kind,applicationVersion:null,applicationApproved:true};
   initialOwner(data,u.id,r.manager||r.reviewer_id);
   return true;
@@ -286,7 +286,10 @@ async function readHistory(read){
       const positions=new Map(customers.map((c,i)=>[c.id,i]));
       if(mode.desk)await scan(db,`SELECT id,phone,kind,name,city,kennel,manager FROM v2.desk_clients c
         WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id)`,r=>clientAdded(people,r,positions));
-      if(mode.applications)await scan(db,`SELECT user_id,phone,kind,epoch,identity_version,name,city,kennel,status,reviewer_id,
+      if(mode.applications)await scan(db,`SELECT user_id,phone,kind,epoch,identity_version,name,city,
+        coalesce((SELECT nullif(trim(c.kennel),'') FROM v2.client_accounts c
+          WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind
+            AND a.identity_version='signup/'||c.id||'/'||c.epoch),a.kennel,'') AS kennel,status,reviewer_id,
         manager,subject,match_subject,verified_at FROM v2.client_applications a
         WHERE user_id IS NOT NULL AND status='approved' AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
           SELECT FROM v2.client_accounts c WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind))

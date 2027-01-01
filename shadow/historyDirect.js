@@ -7,6 +7,7 @@ const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
 const {phoneMatches}=require('../src/onec/retail');
 const {patterns,labels}=require('../src/onec/commentStats');
+const {commentKennels}=require('./kennelName.mts');
 const {recipientOnly}=require('./historySource');
 const {parse}=require('./addressRules.mts');
 const warehouseLabel=require('../src/warehouseLabel');
@@ -101,6 +102,7 @@ function project(r){
     store:ref(r.Склад_Key),currency:ref(r.Валюта_Key),
     order:{id,ref:key,num:text(r.Number),posted:true,date:date(r.Date),status:text(r.Статус),total:numeric(r.СуммаДокумента),
       shared:all.size>1,payment:null,name:text(note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]),
+      kennelLabels:commentKennels(note),
       kennel:clean(note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]),
       city:clean(parsed?.city),street:streetToHouse(parsed?.street),
       lines:lines.map(l=>({ref:ref(l.Номенклатура_Key),packRef:ref(l.Упаковка_Key),variantRef:ref(l.Характеристика_Key),
@@ -369,7 +371,7 @@ function merge(report,fresh,history,stage,prior){
     const order=doc.order;
     check(!seen.has(order.id));seen.add(order.id);
     const hidden=doc.all.some(n=>report.blockedPhones.has(n));
-    result.push({...order,...hidden?{name:'',kennel:'',city:'',street:''}:{},...manager(key),phones,
+    result.push({...order,...hidden?{name:'',kennel:'',kennelLabels:[],city:'',street:''}:{},...manager(key),phones,
       primary:!order.shared&&!doc.deliveryOnly&&phones.length===1?phones[0]:null,
       warehouse:warehouseLabel(fresh.stores.get(doc.store)||''),currency:fresh.currencies.get(doc.currency)||'',
       lines:order.lines.map(l=>({...l,...(fresh.products.get(l.ref)||{name:'',sku:''})}))});

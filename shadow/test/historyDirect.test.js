@@ -80,6 +80,7 @@ test('Читаем только розничные заказы за 48 ч. Из
   assert.equal(o.primary,customer);assert.equal(o.shared,false);
   assert.equal(o.name,'Иванова Анна Алексеевна');
   assert.equal(o.kennel,'Тест');
+  assert.deepEqual(o.kennelLabels,['Тест']);
   assert.equal(o.city,'Москва');assert.equal(o.street,'ул. Тестовая, д. 2');
   assert.deepEqual(o.lines,[{name:'Тестовый товар',sku:'TEST',ref:item,packRef:pack,variantRef:null,qty:6,pack:2,
     price:100,amount:195,vatTotal:195,manual:5,auto:null,cancelled:false}]);

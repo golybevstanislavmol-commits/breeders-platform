@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { KennelNames } from './KennelNames';
 import { Icon, type Icons } from './Icon';
 import { EmailField, type EmailFieldProps } from './Legal';
 import { Token } from './Login';
@@ -56,7 +57,8 @@ export function profileSettings({ title, token, owner, acting, error, name, bree
     {acting && <p className="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>}
     {error && <p role="alert">{error}</p>}
     <form className="panel" method="post" action="/profile"><Token value={token} />
-      <ProfileField name="name" label={owner ? 'Кличка' : 'Название питомника'} value={name} />
+      {owner ? <ProfileField name="name" label="Кличка" value={name} /> :
+        <KennelNames field="name" initial={name} />}
       <ProfileField name="breed" label="Порода" value={breed} optional />
       <button name="action" value="save">Сохранить</button>
     </form>
@@ -77,7 +79,7 @@ export function profileSettings({ title, token, owner, acting, error, name, bree
         <div><b>{entry.title}</b>{owner && <small>{entry.day}{entry.done ? ' · Выполнено' : ''}</small>}</div>
         {owner && <button className="quiet" name="action" value="toggle">{entry.done ? 'Вернуть' : 'Готово'}</button>}
         <button className="quiet" name="action" value="remove">Удалить</button>
-        {!owner && <Invitation entry={entry} kennel={name} />}</form>)}
+        {!owner && <Invitation entry={entry} kennel={name.split(';')[0]!.trim()} />}</form>)}
       <form className="panel" method="post" action="/profile#records"><Token value={token} />
         <ProfileField name="title" label={owner ? 'Событие' : 'Кличка питомца'} />
         {owner && <label>Дата<input name="day" type="date" required /></label>}

@@ -19,6 +19,8 @@ test('Мои адреса · объединение истории и редак
       return result;
     };
     await backfill(store,history);
+    delete store.withProfile;
+    history.kennelsChanged([{target:'user',id:buyer.id,phone:buyer.phone,epoch:buyer.epoch,kennel:'Лунный свет'}]);
     const {cookie}=await login(buyer.phone);
     const page=await browser.newPage({baseURL:origin,viewport:{width,height:844},hasTouch:width===390,
       isMobile:width===390,locale:'ru-RU',serviceWorkers:'block'});
@@ -32,6 +34,8 @@ test('Мои адреса · объединение истории и редак
       if(width===390)await el.tap();else await el.click();
     };
     await page.goto('/profile');
+    const title=page.locator('input[name=name]');
+    assert.equal(await title.inputValue(),'Лунный свет');
     const list=page.locator('#street .ll-address');
     await list.waitFor();
     assert.equal(await list.count(),1);
@@ -52,5 +56,26 @@ test('Мои адреса · объединение истории и редак
     await page.reload();
     await page.locator('#street').getByText(/Добавьте первый адрес/).waitFor();
     assert.equal(await list.count(),0);
+    const button=name=>page.getByRole('button',{name,exact:true});
+    const press=locator=>width===390?locator.tap():locator.click();
+    const save=async()=>{
+      await press(page.locator('button[value=save]'));
+      await page.waitForURL('**/account');
+      await page.goto('/profile');
+    };
+    const second=page.locator('input[name=kennelExtra1]');
+    await press(button('Добавить название'));
+    await second.fill('Морская звезда');
+    await press(button('Добавить название'));
+    await page.locator('input[name=kennelExtra2]').fill('лунныйсвет');
+    await save();
+    assert.equal(await second.inputValue(),'Морская звезда');
+    assert.equal(await title.inputValue(),'Лунный свет');
+    assert.equal(await page.locator('input[name=kennelExtra2]').count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await press(button('Удалить название 2'));
+    await save();
+    assert.equal(await second.count(),0);
+    assert.equal(await title.inputValue(),'Лунный свет');
   });
 });

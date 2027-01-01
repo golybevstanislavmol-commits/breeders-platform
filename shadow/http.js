@@ -950,12 +950,26 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(path==='/account'&&staffTasks&&registered&&orderAccess&&roles.shopper(role))
           extras.contact=await staffTasks.contact('u'+registered.id);
         if(!stillOpen())return send(403);
-        const display=customerProfile();
+        // Apply the verified directory title only to the breeder's empty field.
+        // A pet owner stores the pet's name in this same form field.
+        if(role==='breeder'&&addressOwner?.kennel&&!profile.personal.name&&
+          (path==='/account'||path==='/profile'))
+          profile.personal.name=require('./kennelName.mts').enteredNames({name:addressOwner.kennel},'name');
+        const saveTitles=post&&path==='/profile'&&b.action==='save'&&role==='breeder'&&
+          store.withProfile&&session.identity.live&&registered&&orderAccess&&!session.admin&&!session.customer;
+        const display=saveTitles?{...profile,personal:{...profile.personal}}:customerProfile();
         const response=require('./dashboard').show({path,profile:Object.keys(extras).length?{...display,...extras}:display,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:staffIndex,partial,trials:staffAccount&&staffTrials(),phoneNonce:staffAccount&&scriptNonce(),
           orderViewer:staffAccount&&require('./staffAssignment').orderViewer(staffIndex,session,store),
-          redirect:to=>{
-            if(post&&path==='/profile')savePersonal(profile.personal);
+          redirect:async to=>{
+            if(saveTitles){
+              const {name,breed}=display.personal;
+              try{
+                const saved=await require('./kennelImport.mts').editTitles(store,history,session.identity,registered,
+                  name,current,()=>savePersonal({...latestPersonal(),name,breed}));
+                if(!saved||!current())return send(403);
+              }catch{return send(503,'Не удалось сохранить названия питомников. Повторите попытку.','text/plain')}
+            }else if(post&&path==='/profile')savePersonal(profile.personal);
             if(inline){
               review.addressVersion=profile.personal.addressVersion;
               return send(200,JSON.stringify({addressVersion:review.addressVersion}),'application/json');

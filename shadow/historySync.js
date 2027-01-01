@@ -56,6 +56,7 @@ function create(store,env,{clock=Date.now,read=work=>readOnly(env.SHADOW_SOURCE_
   }
   return {start,current,refresh,state:()=>state,changed(){index=null},
     clientAdded:row=>committed(clientAdded,row),
+    kennelsChanged:rows=>committed(require('./kennelImport.mts').applyKennels,rows),
     applicationApproved:row=>committed(applicationApproved,row),
     staffChanged:(row,subjects,to)=>committed(data=>{
       data.managers=data.managers.filter(m=>m.id!==row.id);

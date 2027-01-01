@@ -92,3 +92,18 @@
 .cab-sms-entry {border-top:1px solid var(--line); margin-top:20px; padding-top:18px; text-align:center}
 .cab-sms-entry a {display:flex; min-height:46px; align-items:center; justify-content:center; margin-top:10px; border:1px solid var(--line); border-radius:12px; text-decoration:none}
 .cab-sms-entry + .switch-roles {display:block; text-align:center}
+.ll-name-list,.ll-name-row label {min-width:0}
+.ll-name-row {display:flex;align-items:flex-end;gap:8px}
+.ll-name-row label {flex:1}
+.ll-name-row+.ll-name-row label {margin-top:10px}
+.ll-name-list .ll-name-remove {width:46px;height:46px;padding:0;font-size:22px;line-height:1}
+.ll-name-actions {display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:0 8px;margin-top:3px}
+.ll-name-list .ll-name-add {
+  width:auto;display:inline-flex;align-items:center;gap:6px;min-height:44px;
+  color:var(--accent);background:transparent;padding:4px 0;font-size:14px
+}
+.ll-name-add span {font-size:20px}
+.ll-name-add:disabled {color:var(--muted);cursor:default}
+.ll-name-add:enabled:hover {text-decoration:underline}
+.ll-name-actions small {margin:0;font-variant-numeric:tabular-nums}
+.ll-name-list [role=alert] {color:#9f381c}

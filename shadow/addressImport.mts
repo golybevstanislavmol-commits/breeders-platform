@@ -5,8 +5,8 @@ import { archiveAddress } from './archiveAddress.mts';
 import { mergeAddresses, type BookAddress } from './addressMerge.mts';
 import { read, replace, type AddressBook } from './shopAddresses.mts';
 
-type Buyer = { id: number; phone: string; role?: string; guest?: boolean; matchedContact?: string; epoch: number | string };
-type Archive = { id: number; primary: string; shared: boolean; phones: string[]; city: string; street: string };
+type Buyer = { id: number; name?: string; kennel?: string; deskCreated?: boolean; applicationApproved?: boolean; roleConflict?: boolean; phone: string; role?: string; guest?: boolean; matchedContact?: string; epoch: number | string };
+type Archive = { kennelLabels?: string[]; id: number; primary: string; shared: boolean; phones: string[]; city: string; street: string };
 type Entry = { uid: number; date: string; duplicate?: string; needsReview?: boolean } & (
   { origin: 'archive'; order: Archive; sale: boolean } |
   { origin: 'site'; row: { order: { id: number; user_id: number; details: unknown } } }
@@ -21,7 +21,7 @@ type Pending = { stamp: string; addresses: BookAddress[] };
 type Purchase = { uid: number; at: string; address: BookAddress };
 type Row = DeliveryAddress & { uid: number; at: string; raw?: string; source: 'site' | 'v2' };
 type Extract = { address: string | null; note: string | null; delivery: string | null; extra: string | null };
-type Archived = Extract & { uid: number; at: string };
+type Archived = Extract & { id: number; kennel: string | null; uid: number; at: string };
 const require = createRequire(import.meta.url);
 const { stamp }: { stamp(u: Buyer): string } = require('./history');
 const { eligibleDeliveries, deliveryFields }: { eligibleDeliveries(): string; deliveryFields: string } = require('./deskBuyers');
@@ -30,9 +30,14 @@ const marker = 'address-import/orders/v1';
 const pendingKey = (id: number) => marker + '/' + id;
 const liveKey = (buyer: Buyer) => 'personal/live/' + buyer.id + '/' + buyer.role;
 
+export type { Db, Store, History, Buyer, Index, Entry };
+export function singleOwner(o: Archive, phone: string) {
+  return !o.shared && o.primary === phone && o.phones.length === 1 && o.phones[0] === phone;
+}
+
 // Start with the same visible purchases as /purchases. Never attach orders
 // by a name, address, secondary telephone or unverified contact match.
-function scope(index: Index) {
+export function scope(index: Index) {
   const people = [], archive = [], direct: Purchase[] = [];
   for (const buyer of index.cards.values()) {
     const { id: uid, phone, role, guest } = buyer;
@@ -44,7 +49,7 @@ function scope(index: Index) {
         continue;
       }
       const o = entry.order;
-      if (!entry.sale || o.shared || o.primary !== phone || o.phones.length !== 1 || o.phones[0] !== phone) continue;
+      if (!entry.sale || !singleOwner(o, phone)) continue;
       if (o.id > 0) archive.push({ uid, phone, id: o.id });
       else {
         const address = read({ city: o.city, street: o.street });
@@ -57,6 +62,10 @@ function scope(index: Index) {
   return { people, archive, direct };
 }
 
+export const v2BuyerOrders = `JOIN v2.orders o ON o.kind=p.kind AND (o.user_id=p.uid OR
+      o.user_id IS NULL AND o.channel='desk' AND o.details->>'buyerSubject'=p.contact
+        AND o.details->>'buyer_phone'=p.phone AND coalesce(o.details->>'kind',o.kind)=o.kind)
+    WHERE NOT o.acting AND o.status IN ('new','confirmed','warehouse','to_ship','prepared','shipped','delivered')`;
 
 // Only selected fields leave PostgreSQL. For V1, include local corrections
 // from the very same order projection as the customer history.
@@ -74,10 +83,7 @@ const siteSql = `WITH selected AS (
     UNION ALL
     SELECT CASE WHEN o.user_id IS NULL THEN p.contact ELSE p.subject END,
       p.uid,p.phone,o.id,o.created_at,o.details,false,'v2',NULL
-    FROM selected p JOIN v2.orders o ON o.kind=p.kind AND (o.user_id=p.uid OR
-      o.user_id IS NULL AND o.channel='desk' AND o.details->>'buyerSubject'=p.contact
-        AND o.details->>'buyer_phone'=p.phone AND coalesce(o.details->>'kind',o.kind)=o.kind)
-    WHERE NOT o.acting AND o.status IN ('new','confirmed','warehouse','to_ship','prepared','shipped','delivered')
+    FROM selected p ${v2BuyerOrders}
   ), ${eligibleDeliveries()}
   SELECT uid,source,created_at AS at,${deliveryFields},NULL::text AS raw FROM eligible
   UNION ALL
@@ -87,7 +93,7 @@ const siteSql = `WITH selected AS (
 
 // Read the original fields for every linked order. The legacy extraction
 // table covered only a subset and kept a single delivery per destination.
-const archiveSql = `SELECT p.uid,o.ordered AT TIME ZONE 'Europe/Moscow' AS at,
+const archiveSql = `SELECT p.uid,o.id,o.data->>'kennel' AS kennel,o.ordered AT TIME ZONE 'Europe/Moscow' AS at,
     o.data->>'address' AS address,o.data->>'note' AS note,
     o.data->>'delivery' AS delivery,o.data->>'extra' AS extra
   FROM jsonb_to_recordset($1::jsonb) AS p(uid int,phone text,id int)
@@ -95,7 +101,16 @@ const archiveSql = `SELECT p.uid,o.ordered AT TIME ZONE 'Europe/Moscow' AS at,
   JOIN public.archive_contacts c ON c.phone=p.phone
   WHERE (c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))
     AND o.posted AND o.total>0 AND NOT (o.data ? 'redacted')
-    AND NOT coalesce((o.data->'service') ? p.phone,false)`;
+    AND NOT coalesce((o.data->'service') ? p.phone,false)
+  ORDER BY o.ordered DESC,o.id DESC`;
+
+export async function* archiveRows(db: Db, orders: { uid: number; phone: string; id: number }[]) {
+  for (let i = 0; i < orders.length; i += 1000) {
+    const batch = orders.slice(i, i + 1000);
+    const { rows } = await db.query<Archived>(archiveSql, [JSON.stringify(batch)]);
+    yield* rows;
+  }
+}
 
 function fill(personal: Personal, book: Pending) {
   const saved = (personal.addresses ?? []).map(address => {
@@ -158,16 +173,12 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
     purchases.push({ uid: row.uid, at: row.at, address });
     counts[row.source]++;
   }
-  for (let i = 0; i < archive.length; i += 1000) {
-    const batch = archive.slice(i, i + 1000);
-    const { rows } = await db.query<Archived>(archiveSql, [JSON.stringify(batch)]);
-    for (const row of rows) {
-      const address = archiveAddress(row);
-      if (!address) continue;
-      if (!row.address?.trim() && row.note?.trim() && archiveAddress({ note: row.note })) counts.fromComments++;
-      counts.archive++;
-      purchases.push({ uid: row.uid, at: row.at, address });
-    }
+  for await (const row of archiveRows(db, archive)) {
+    const address = archiveAddress(row);
+    if (!address) continue;
+    if (!row.address?.trim() && row.note?.trim() && archiveAddress({ note: row.note })) counts.fromComments++;
+    counts.archive++;
+    purchases.push({ uid: row.uid, at: row.at, address });
   }
   const groups = new Map<number, BookAddress[]>();
   purchases.sort((a, b) => +new Date(b.at) - +new Date(a.at));
@@ -232,18 +243,20 @@ export async function backfill(store: Store, history: History) {
   return result?.counts;
 }
 
-export function start(store: Store, history: History, status: () => { readOnly: boolean; matched: boolean }) {
+export function start(store: Store, history: History, status: () => { readOnly: boolean; matched: boolean },
+    next: (store: Store, history: History) => Promise<unknown>) {
   let stopped = false, active: Promise<void> | undefined;
   async function run() {
-    if (stopped || store.profiles.get(marker)) return;
+    if (stopped) return;
     const s = status();
     if (s.readOnly && s.matched && history.current()) {
       try {
         await backfill(store, history);
+        if (!stopped) await next(store, history);
         return;
       } catch (error) {
         const code = (error as { code?: string }).code ?? '';
-        console.warn('V2 address import retry ' + (/^[A-Z0-9]{5}$/.test(code) ? code : 'snapshot'));
+        console.warn('V2 customer import retry ' + (/^[A-Z0-9]{5}$/.test(code) ? code : 'snapshot'));
       }
     }
     if (!stopped) timer = setTimeout(schedule, 15000);

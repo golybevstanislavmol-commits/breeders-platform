@@ -184,3 +184,14 @@ test('Анкета принимает свой населённый пункт �
     assert.equal(form(session('applicant'),{...data,breeds}).code,422);
   }
 });
+
+test('В анкете заводчика сохраняются все названия, у владельца список остаётся пустым',()=>{
+  const a=session('applicant'),o=session('applicant');
+  const input={...data,kennelExtra1:'Звезда',kennelExtra2:'СеверныйЛуч'};
+  assert.equal(form(a,input).code,303);
+  assert.equal(a.application.kennel,'Северный луч; Звезда');
+  assert.equal(form(o,{...input,kind:'owner'}).code,303);
+  assert.equal(o.application.kennel,'');
+  for(const extra of [{kennelExtra1:'xxx@abc.ru'},{kennelExtra1:'x'.repeat(81)},{kennelExtra0:'Гора'}])
+    assert.equal(form(session('applicant'),{...input,...extra}).code,422);
+});

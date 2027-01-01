@@ -43,7 +43,7 @@ const directory=intake=>`${latest}, ${qualify(labels.buyers)}, imported AS (
 )`:''}, active AS (
   SELECT b.subject,b.phone,b.guest,b.site_titles,b.profile,b.cid,b.uid,false AS local,
     ${intake?`coalesce(a.name,b.name) AS name,coalesce(a.city,b.city) AS city,
-    coalesce(a.kennel,b.kennel) AS kennel,a.kind AS local_kind
+    coalesce(nullif(trim(b.kennel),''),a.kennel,'') AS kennel,a.kind AS local_kind
   FROM imported b LEFT JOIN public.users u ON NOT b.guest AND u.id=b.profile
   LEFT JOIN LATERAL (SELECT name,city,kennel,kind FROM v2.client_applications
     WHERE user_id=u.id AND phone=b.phone AND epoch=u.access_epoch AND status='approved'

@@ -80,7 +80,7 @@ function start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,
   }),history?.start(),orders?.start());
   if(snapshot&&history&&store.withProfile&&env.SHADOW_MODE==='mirror'&&
      env.RAILWAY_SERVICE_NAME==='ll-shadow'&&env.RAILWAY_GIT_BRANCH==='integration/ll-v2')
-    stop.push(require('./addressImport.mts').start(store,history,status));
+    stop.push(require('./addressImport.mts').start(store,history,status,require('./kennelImport.mts').backfill));
   if(history&&snapshot)stop.push(require('./historyProbe').onReady(history,status,
     prepared?server.checkChanges:null,prepared?{store,catalog:sync.catalog,cache:photos}:null));
   if(prepared&&server.preflight)stop.push(acceptance({server,sync,history,desk,status,access,store}));

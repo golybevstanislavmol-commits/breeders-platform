@@ -1,3 +1,4 @@
+import './kennelNamesClient';
 import { hydrateRoot } from 'react-dom/client';
 import { index, type Entry, type Pet } from '../applicationRules.mts';
 import { ApplicationPicker } from './ApplicationPicker';

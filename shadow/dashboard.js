@@ -12,21 +12,24 @@ function club({token,role},submitted){
 const {orderable}=require('./catalogPrice.mts');
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.some(p=>p.id===id&&orderable(snapshot,p,role));
 function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
-  const owner=profile.role==='owner',title=owner?'Мой питомец':'Мой питомник';
+  const owner=profile.role==='owner',title=owner?'Мой питомец':data.name?.includes(';')?'Мои питомники':'Мой питомник';
   const body=reactScreen('profileSettings',{
     title,owner,token:profile.token,acting:!!profile.actingCustomer,error,
     name:data.name||'',breed:data.breed||'',addresses:addresses.sectionProps(profile,addressState),
     revision:contact?.revision||'none',emailError:contact?.error,email:mail.fieldProps(contact?.email),
     entries:data.entries.map(({id,title,day,done})=>({id,title,done,day:owner?day.split('-').reverse().join('.'):undefined}))
   });
-  const script=!owner&&data.entries.length>0&&cityNonce&&require('./uiAssets').entry('/invitationClient.js',cityNonce);
+  const script=!owner&&cityNonce&&require('./uiAssets').entry('/invitationClient.js',cityNonce);
   return frame(title,html`${body}${script}`,profile.token,false,profile.role,shop.navigation(profile,snapshot,'/profile',cityNonce));
 }
 const text=v=>typeof v==='string'&&v.trim().length<=80&&!/[<>\x00-\x1f]/.test(v)?v.trim():'';
 function update({profile,data,snapshot,b}){
   const owner=profile.role==='owner';
-  if(b.action==='save'&&text(b.name)){
-    for(const key of ['name','breed'])data[key]=text(b[key]);
+  if(b.action==='save'){
+    const name=owner?text(b.name):require('./kennelName.mts').enteredNames(b,'name');
+    if(!name)return null;
+    data.name=name;
+    data.breed=text(b.breed);
     return '/account';
   }
   if(b.action==='favorite'&&typeof b.id==='string'&&/^[1-9]\d{0,9}$/.test(b.id)&&Number(b.id)<=2147483647){
@@ -93,6 +96,8 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
       const next=update({profile,data,snapshot,b});
       if(!next){
         addresses.seed(data);
+        if(b.action==='save'&&role==='breeder')
+          return send(422,render('Укажите названия питомников. До 80 символов в каждом, до 150 в сумме с разделителями.'));
         return send(422,render('Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       }
       profile.favorites=data.favorites;

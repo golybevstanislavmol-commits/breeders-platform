@@ -1,3 +1,4 @@
+import './kennelNamesClient';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';

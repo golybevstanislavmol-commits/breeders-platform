@@ -238,4 +238,37 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       assert.equal(importBook(again.profiles,buyer,{},false),false);
     }finally{await again.close()}
   });
+
+  test('PostgreSQL V2 · названия изменяет только сам заводчик, профиль и поиск сохраняются вместе',async t=>{
+    const {db,open}=await setup(t);
+    await require('../../src/db').applySchema(db,true);
+    const {editTitles}=require('../kennelImport.mts');
+    const {lookup}=require('../liveAccess');
+    const phone='+79000000051',kennel='Лунный свет; Вега';
+    await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
+      VALUES(51,$1,'Клиент','breeder',$2,'r51')`,[phone,require('bcryptjs').hashSync('test',4)]);
+    await db.query(`INSERT INTO orders(id,user_id,items,address,total,details) VALUES(35,51,'[]','',100,'{"kind":"breeder"}')`);
+    const {identity,user}=await lookup(db,{id:51});
+    const buyer={id:51,epoch:user.access_epoch,phone};
+    const changed=[];
+    const history={kennelsChanged:rows=>changed.push(...rows)};
+    const store=await open();
+    const apply=()=>store.profiles.set('personal/live/51/breeder',{version:identity.version,data:{name:kennel}});
+    try{
+      const write=(patch={},customer=buyer,active=true)=>editTitles(store,history,{...identity,...patch},customer,kennel,()=>active,apply);
+      for(const patch of [{live:false},{customerId:52},{role:'owner'},{version:'stale'}])
+        assert.equal(await write(patch),false);
+      assert.equal(await write({},{...buyer,phone:'+79000000052'}),false);
+      assert.equal(await write({},buyer,false),false);
+      assert.equal(changed.length,0);
+      assert.equal(await write(),true);
+      assert.equal(changed.length,1);
+      assert.equal(changed[0].kennel,kennel);
+      const desk=require('../deskBuyers').create(work=>work(db));
+      assert.equal((await desk.clients({q:'Вега'})).items[0].kennel,kennel);
+    }finally{await store.close()}
+    const reopened=await open();
+    try{assert.equal(reopened.profiles.get('personal/live/51/breeder').data.name,kennel)}
+    finally{await reopened.close()}
+  });
 }

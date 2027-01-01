@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { KennelNames } from './KennelNames';
 import { ApplicationPicker } from './ApplicationPicker';
 import { Icon, type Icons } from './Icon';
 import { ClubConsent, EmailField, type Consent, type EmailFieldProps } from './Legal';
@@ -25,7 +26,7 @@ function ProfileDetails({ row, audience }: { row: Profile; audience: 'applicant'
     {live && row.phone && <><dt>Телефон</dt><dd><a href={'tel:' + row.phone}>{row.phone}</a></dd></>}
     <dt>Роль</dt><dd>{row.kindTitle}</dd><dt>Питомцы</dt><dd>{row.petTitle}</dd>
     {row.city && <><dt>Город</dt><dd>{row.city}</dd></>}
-    {row.kennel && <><dt>Питомник</dt><dd>{row.kennel}</dd></>}
+    {row.kennel && <><dt>{row.kennel.includes(';') ? 'Питомники' : 'Питомник'}</dt><dd>{row.kennel}</dd></>}
     {row.breeds && <><dt>Породы</dt><dd>{row.breeds}</dd></>}
     {row.reviewer && <><dt>Решение принял</dt><dd>{row.reviewer}</dd></>}
   </dl>{live && row.question && <p className="cab-question"><strong>Комментарий</strong>{row.question}</p>}</>;
@@ -190,8 +191,7 @@ function ApplicationForm({ data, kinds, pets, fixed, token, correction, editing,
       <input type="password" name="password" autoComplete="new-password" minLength={8} maxLength={72} required={!verifiedPhone} />
       <small>{verifiedPhone ? 'Необязательно. Можно входить по СМС.' : 'От 8 символов. После регистрации вы сможете войти по телефону и паролю.'}</small>
     </label>}
-    {fixed !== 'owner' && <label className="cab-kennel">Название питомника <small>Обязательно для заводчика</small>
-      <input name="kennel" maxLength={80} defaultValue={data.kennel} placeholder="Северная звезда" /></label>}
+    {fixed !== 'owner' && <KennelNames field="kennel" initial={data.kennel} />}
     <div className="cab-picker">
       <label id="city-label" htmlFor="application-city">Город</label>
       <div data-application-picker=""><ApplicationPicker name="city" initial={data.city || ''} entries={[]} /></div>

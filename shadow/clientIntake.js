@@ -160,7 +160,7 @@ function create({connect,env,archiveService,sms}){
     const {kind,pet}=data;
     const choices=require('./applicationChoices');
     const name=clean(data.name,120),phone=normalize(data.phone),city=choices.shortText(data.city),
-      kennel=kind==='breeder'?choices.shortText(data.kennel):'',breeds=choices.breeds(data.breeds);
+      kennel=kind==='breeder'?require('./kennelName.mts').enteredNames(data,'kennel'):'',breeds=choices.breeds(data.breeds);
     const email=require('./notificationEmail.mts').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');

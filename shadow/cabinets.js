@@ -87,6 +87,7 @@ function team({store,status,session,send,index,partial,trials:records}){
 
 const kinds={breeder:'Заводчик',owner:'Владелец'};
 const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки'};
+const {enteredNames,extraTitle}=require('./kennelName.mts');
 const fields=['city','kennel','breeds'];
 const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
 // Textareas post CRLF while the directory stores single-line notes.
@@ -202,7 +203,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
   if(!post&&!correcting&&roles.shopper(session.intended))data.kind=session.intended;
   if(!post&&fixed)data.kind=fixed;
   data.city=choices.shortText(input.city);
-  data.kennel=data.kind==='owner'?'':choices.shortText(input.kennel);
+  data.kennel=data.kind==='owner'?'':enteredNames(input,'kennel');
   data.breeds=choices.breeds(input.breeds);
   if(post){
     if(!submit&&b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
@@ -212,7 +213,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     }
     const extra=submit?['consent','consentVersion','question',...(!lockedName?['name']:[]),...(anonymous?['phone','password']:[])]:[];
     if(b.action!=='submit'||fixed&&b.kind!==fixed||
-      Object.keys(b).some(k=>!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
+      Object.keys(b).some(k=>!extraTitle.test(k)&&!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
     if((editable||Object.hasOwn(b,'correction'))&&(!editable||b.correction!==submitted.id))
       return send(409,'Анкета уже изменилась. Обновите страницу.','text/plain');
     if(submitted&&!editable)return redirect('/application');
@@ -227,7 +228,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     else if(submit&&invalidNote(question))error='Комментарий должен содержать не более 500 символов без служебных знаков.';
     else if(!data.kind||!data.pet)error='Выберите роль и вид питомца.';
     else if(!data.city||(!data.kennel&&data.kind==='breeder'))
-      error='Укажите город. Для заводчика укажите питомник. Используйте от 2 до 80 символов без контактов и ссылок.';
+      error='Укажите город. Для заводчика укажите питомник. В каждом названии от 2 до 80 символов без контактов и ссылок, в списке до 150 символов.';
     else if(!data.breeds)error='Укажите хотя бы одну породу. От 2 до 80 символов в названии, до '+choices.limit+' во всём списке.';
     else if(parsed===null)error=notificationEmail.error;
     else if(submit&&b.consent!=='yes')error='Для подачи заявки нужно согласие на обработку персональных данных.';

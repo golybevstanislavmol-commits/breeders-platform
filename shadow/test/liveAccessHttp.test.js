@@ -258,3 +258,17 @@ test('При переносе сохраняются правки адреса �
   assert.deepEqual(data.addresses,[{...old,label:'Квартира',note:'Вход справа',intercom:'10К',floor:'3'}]);
   assert.deepEqual(data.favorites,[1,2]);
 });
+
+test('Название из справочника только для заводчика. Сохранённое клиентом не затираем',async t=>{
+  const {buyer,other,history,login,visit,change,identities}=await fixture(t);
+  history.kennelsChanged([{target:'user',id:buyer.id,phone:buyer.phone,epoch:buyer.epoch,kennel:'Лунный свет'}]);
+  const view=async user=>(await visit('/profile',200,user)).body;
+  const me=await login(buyer.phone);
+  assert.match(await view(me),/value="Лунный свет"/);
+  assert.match(await view(await change(await login('administrator'),'breeder','u15')),/value="Лунный свет"/);
+  await visit('/profile',303,me,{action:'save',name:'Своё название'});
+  assert.match(await view(await login(buyer.phone)),/value="Своё название"/);
+  Object.assign(other,{role:'owner',kennel:'Скрытое название'});
+  identities.get(other.phone).role='owner';
+  assert.doesNotMatch(await view(await login(other.phone)),/Скрытое название|Лунный свет/);
+});

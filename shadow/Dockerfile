@@ -22,5 +22,5 @@ COPY shadow/replay ./replay
 COPY shadow/brand ./brand
 COPY shadow/*.js shadow/*.mts shadow/*.css shadow/desktopPets.webp ./
 COPY --from=ui /srv/shadow/dist ./dist
-RUN node -e "require('./server');require('./addressImport.mts');require('./v2Checkout').checkout().close()"
+RUN node -e "require('./server');require('./kennelImport.mts');require('./v2Checkout').checkout().close()"
 CMD ["node", "server.js"]

@@ -837,6 +837,8 @@ test('Точки под фото и отдельная строка цены з�
   const prices={'231374':['1976₽','197,6₽/кг','2080₽'],'34100009':['417,98₽','1044,95₽/кг',null],'231282':['147₽',null,null]};
   for(const role of ['owner','breeder','manager','lead','admin'])for(const width of [390,1440]){
     const page=await open(require('../discountPrice').project(snapshot,[sale],role),role,width);
+    const yellow=role==='owner'||role==='lead';
+    if(yellow)await page.goto(origin+'/catalog?flag=yellow');
     async function check(row,mode){
       const label=[role,width,mode,row.sku].join(' · ');
       const pane=page.locator('.dc-pane[data-item="'+row.id+'"]');
@@ -846,7 +848,13 @@ test('Точки под фото и отдельная строка цены з�
         const box=selector=>el.querySelector(selector).getBoundingClientRect();
         const cost=el.querySelector('.dc-cost'),unit=cost.querySelector('.dc-per-kg'),before=cost.querySelector('del');
         const compact=e=>e.innerText.replace(/\s+/gu,'');
+        const flag=el.querySelector('.dc-saving');
+        const heart=el.querySelector('.dc-favorite button')?.getBoundingClientRect();
+        const rect=flag?.getBoundingClientRect();
         return {
+          flag:flag&&[compact(flag),getComputedStyle(flag).backgroundColor],
+          clear:!flag||(!cost.contains(flag)&&rect.height>0&&rect.bottom<=box('.dc-photo').top&&
+            (!heart||rect.right<=heart.left||rect.bottom<=heart.top||rect.top>=heart.bottom)),
           prices:[compact(cost.querySelector('strong')),unit&&compact(unit),before&&compact(before)],
           perKg:(compact(cost).match(/₽\/кг/g)||[]).length,
           below:!unit||[...cost.querySelectorAll('strong,del,.dc-saving')].every(price=>
@@ -856,6 +864,9 @@ test('Точки под фото и отдельная строка цены з�
         };
       });
       assert.deepEqual(layout.prices,prices[row.sku],label);
+      assert.deepEqual(layout.flag,row.id===1&&mode!=='карточка'?
+        ['−5%',yellow?'rgb(255, 207, 51)':'rgb(206, 36, 62)']:null,label);
+      assert.ok(layout.clear,'Флажок отдельно от цены, фотографии и избранного · '+label);
       assert.equal(layout.perKg,prices[row.sku][1]?1:0,label);
       assert.ok(layout.below,'Цена за кг ниже цены упаковки · '+label);
       assert.ok(layout.dots,'Точки не накладываются на фото · '+label);

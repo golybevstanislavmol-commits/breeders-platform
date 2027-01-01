@@ -5,7 +5,7 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,tokenField,icon,emptyFilters,catalogPrice,catalogSearch,catalogSuggestions}=require('./view').helpers;
+const {html,rub,tokenField,icon,emptyFilters,catalogControls,catalogSearch,catalogSuggestions}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
@@ -306,7 +306,6 @@ const {state:priceState,priceFor,orderable}=require('./catalogPrice');
 function productActions(ctx){
   const {kind,token,profile,snapshot,priceOf,buyer,readOnly}=ctx;
   const cart=cartFor(ctx);
-  const fields=html`${tokenField(token)}${input('kind',kind)}`;
   return function actions(p){
     const price=priceOf(p);
     const allow=buyer&&profile&&token&&!readOnly&&orderable(snapshot,p,kind);
@@ -316,35 +315,17 @@ function productActions(ctx){
     const types=price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
     const dry=types.length>0&&types.every(([,value])=>value==='Сухой');
     const grams=dry&&/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
-    const seen=input('seenPrice',price??'');
-    const qty=html`<form class="dc-step" method="post" action="/cart">
-      ${fields}${seen}${input('id',p.id)}${input('qty',row?.qty)}
-      <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
-      <b>${row?.qty}</b><button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${row?.qty>=999&&'disabled'}>+</button>
-    </form>`;
-    const box=ctx.detail&&allow&&!changed&&p.boxSize;
-    return html`<div class="dc-actions" data-actions="${p.id}">
-      ${box&&html`<div class="dc-units" role="group" aria-label="Как добавить в корзину" data-price="${price}">
-        <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
-        <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
-      </div>`}
-      ${catalogPrice({
-        amount:price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену',
-        sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent}:undefined,
-        perKg:grams>0&&Number.isFinite(grams)?rub(Math.round(price*1000/grams)):undefined,
-        conditions:price&&!ctx.detail&&p.discount?.conditional?coverage(p.discount):undefined
-      })}
-      ${allow&&html`
-        <form class="dc-favorite" method="post" action="/profile">
-          ${tokenField(token)}${input('id',p.id)}${input('favoriteState',has?'0':'1')}
-          <button name="action" value="favorite" aria-pressed="${String(!!has)}" title="${has?'Удалить из избранного':'В избранное'}"
-            aria-label="${has?'Удалить из избранного':'В избранное'} · ${p.sku}">${icon('heart',20)}</button>
-        </form>
-        ${changed?html`<a class="dc-changed" href="/cart">Проверить корзину</a>`:row?qty:html`
-          <form class="dc-add" method="post" action="/cart/add">${fields}${seen}
-            <button name="id" value="${p.id}" aria-label="В корзину · ${p.sku}">${icon('shopping-basket',18)}В корзину</button>
-          </form>`}`}
-    </div>`;
+    return catalogControls({
+      id:p.id,detail:ctx.detail,
+      amount:price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену',
+      sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent}:undefined,
+      perKg:grams>0&&Number.isFinite(grams)?rub(Math.round(price*1000/grams)):undefined,
+      conditions:price&&!ctx.detail&&p.discount?.conditional?coverage(p.discount):undefined,
+      purchase:allow?{
+        token,kind,sku:p.sku||'',saved:!!has,cents:price,qty:row?.qty,changed:!!changed,
+        box:ctx.detail&&!changed?p.boxSize:undefined
+      }:undefined
+    });
   };
 }
 function categoryUrl(kind,entry){
@@ -445,7 +426,7 @@ function detailView(ctx,availability){
   }
   const {productNavigation}=require('./catalogSearch');
   const navigation=new Map(packs.map(item=>[item.id,productNavigation(snapshot,item)]));
-  const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from');
+  const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from'&&k!=='flag');
   return html`${searchBox(ctx,query.get('qs')||query.get('q')||'')}
     <nav class="dc-crumbs" aria-label="Путь к товару">
       ${!saved&&html`<a class="dc-back" data-dc-link href="${url(params)}">${icon('arrow-left',17)}

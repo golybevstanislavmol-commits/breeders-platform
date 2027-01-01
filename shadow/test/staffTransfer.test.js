@@ -57,7 +57,10 @@ test('Передача клиентов при отключении сохран
   assert.match(filtered.page,/Клиент 5/);
   assert.doesNotMatch(filtered.page,/Клиент 6/);
   assert.match(filtered.page,/Замещение менеджеров · 2/);
-  assert.match(filtered.page,/<option value="2" selected>Имя 2/);
+  assert.match(filtered.page,/<details id="coverage" class="panel st-cover" open="">/);
+  assert.match(filtered.page,/<select name="manager"[^>]*>.*?<option value="2" selected="">Имя 2/);
+  assert.match(filtered.page,/<select name="substitute"[^>]*><option value="" selected="">Выберите менеджера/);
+  assert.doesNotMatch(filtered.page,/Конверсия в заказ/);
   assert.equal((await show('2',{role:'manager',identity:await auth.login(phone(2),'testtest')})).status,403);
   const original=await one("SELECT * FROM v2.first_contacts WHERE subject='u5'");
   for(const to of [null,2,1,5,999])await assert.rejects(transfer(to),err=>[409,422].includes(err.iamStatus));

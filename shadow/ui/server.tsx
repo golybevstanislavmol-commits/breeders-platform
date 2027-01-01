@@ -5,6 +5,9 @@ import { ApplicationPicker, type FieldName } from './ApplicationPicker';
 import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 export { customerHistory, staffHeaders, staffOrderRow, productThumb } from './CustomerHistory';
 export { staffList, historyControls } from './StaffList';
+export { discountAdmin } from './DiscountAdmin';
+export { staffTasks } from './StaffTasks';
+export { catalogControls } from './CatalogControls';
 
 // Only the V2 server supplies these fragments. They come from the existing
 // escaping template helpers. Never pass a database field as a fragment.
@@ -73,19 +76,6 @@ export function emptyFilters({ labels, hasProducts, paths }: {
     {labels.length > 0 && <div>{labels.map((label, i) => <span key={i}>{label}</span>)}</div>}
     <p>{labels.length ? 'Нажмите «Сбросить», чтобы выбрать фильтры по всему каталогу.'
       : 'В каталоге пока нет доступных характеристик для фильтрации.'}</p>
-  </div>);
-}
-
-type CatalogPrice = {
-  amount: string; perKg?: string; conditions?: string;
-  sale?: { before: number; amount: string; percent: number };
-};
-export function catalogPrice({ amount, sale, perKg, conditions }: CatalogPrice) {
-  return renderToStaticMarkup(<div className="dc-cost">
-    <strong>{amount}</strong>
-    {sale && <><del data-before={sale.before}>{sale.amount}</del><b className="dc-saving">−{sale.percent}%</b></>}
-    {perKg && <small className="dc-per-kg">{perKg}/кг</small>}
-    {conditions && <small className="dc-conditions">{conditions}</small>}
   </div>);
 }
 

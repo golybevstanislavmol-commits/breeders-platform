@@ -102,6 +102,7 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
   const load = useCallback((path: string, mode: Mode = 'navigate', origin?: HTMLElement) => {
     const url = new URL(path, location.href);
     if (url.origin !== location.origin || !['/catalog', '/favorites'].includes(url.pathname)) return;
+    if (url.pathname === '/catalog' && root.dataset.flag === 'yellow') url.searchParams.set('flag', 'yellow');
     if (url.pathname.length + url.search.length > 3500) return report('Слишком много условий. Снимите часть фильтров.');
     report();
     setFailed(false);

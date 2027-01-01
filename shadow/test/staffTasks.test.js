@@ -79,8 +79,18 @@ test('Задачи после одобрения, замещения и конв
     const page=(await get(2)).page;
     assert.match(page,/Клиент 5/);
     assert.match(page,/&lt;img&gt;/);
-    assert.doesNotMatch(page,/Конверсия|Кто отсутствует/);
-    assert.match((await get(1)).page,/Конверсия/);
+    assert.doesNotMatch(page,/Конверсия|Кто отсутствует|Сменить ответственного|value="ordered"/);
+    assert.match(page,/Связаться до · 16\.02\.2026, 10:30/);
+    const admin=(await get(1)).page;
+    assert.match(admin,/Конверсия/);
+    const forms=admin.match(/<form [^>]*action="\/tasks"[^>]*>.*?<\/form>/gs);
+    assert.ok(forms.some(form=>form.includes('value="cover"')));
+    for(const action of ['result','reassign']){
+      const form=forms.find(form=>form.includes('value="'+action+'"'));
+      assert.ok(form.includes('name="token" value="'+session[1].token+'"'));
+      assert.ok(form.includes('name="task" value="'+task+'"'));
+      assert.match(form,/name="revision" value="0"/);
+    }
     await post(3,result(0,'consulted'),403);
     await post(2,result(0,'ordered'),409);
     await post(2,{action:'reassign',manager:'3',task,revision:'0'},403);
@@ -97,6 +107,10 @@ test('Задачи после одобрения, замещения и конв
     await post(1,cover);
     assert.equal(await service.count(session[2]),0);
     assert.equal(await service.count(session[3]),1);
+    const substitute=(await get(3)).page;
+    assert.match(substitute,/Менеджер · Имя 2 · заменяет Имя 3/);
+    assert.match(substitute,/Действует · /);
+    assert.doesNotMatch(substitute,/value="end"|value="cover"|value="reassign"/);
     assert.deepEqual(await service.contact('u5'),{name:'Имя 3',phone:'+79990005555'});
     await post(2,result(0,'consulted'),403);
     await post(3,result(0,'missed'));
@@ -114,6 +128,8 @@ test('Задачи после одобрения, замещения и конв
     assert.ok((await state()).done_at);
     assert.equal(await service.count(session[2]),0);
     assert.match((await get(4)).page,/Не дозвонились · 3 из 3/);
+    assert.doesNotMatch((await get(4)).page,/Исключить из статистики|Сохранить результат/);
+    assert.match((await get(1)).page,/Исключить из статистики/);
     const amend={action:'exclude',task,revision:'3',note:'Внутренняя проверка'};
     await post(4,amend,403);
     await post(1,{...amend,note:''},422);

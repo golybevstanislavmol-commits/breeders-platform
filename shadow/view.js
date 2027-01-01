@@ -48,6 +48,8 @@ const paths=require('./icons');
 const screens=require('./dist/server.cjs');
 const withIcons=render=>props=>new Markup(render({...props,paths}));
 const filterAdmin=withIcons(screens.filterAdmin);
+const discountAdmin=withIcons(screens.discountAdmin);
+const staffTasks=props=>new Markup(screens.staffTasks(props));
 const emptyFilters=withIcons(screens.emptyFilters);
 const customerHistory=withIcons(screens.customerHistory);
 const staffHeaders=withIcons(screens.staffHeaders);
@@ -55,7 +57,7 @@ const staffOrderRow=withIcons(screens.staffOrderRow);
 const productThumb=withIcons(screens.productThumb);
 const staffList=withIcons(screens.staffList);
 const historyControls=withIcons(screens.historyControls);
-const catalogPrice=props=>new Markup(screens.catalogPrice(props));
+const catalogControls=withIcons(screens.catalogControls);
 const catalogSearch=withIcons(screens.catalogSearch);
 const catalogSuggestions=withIcons(screens.catalogSuggestions);
 const accountScreen=withIcons(screens.account);
@@ -596,13 +598,14 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,filterAdmin,emptyFilters,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogPrice,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,filterAdmin,discountAdmin,staffTasks,emptyFilters,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');
   const content=storefront.render(options);
   const embedded=storefront.hasShopHeader(options);
-  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
+  const yellow=options.query?.get('flag')==='yellow';
+  return frame(storefront.pageTitle(options),html`<div id="ll-catalog"${yellow&&html` data-flag="yellow"`}>${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${require('./uiAssets').entry('/uiRuntime.js',catalogNonce)}

@@ -114,3 +114,35 @@ test('Проверка входных данных и точной фасовк�
   assert.equal(read().revision,1);
   assert.equal(post({action:'edit',id,revision:'1'}).status,200);
 });
+
+test('Редактор сохраняет поля и фасовки после ошибки, экранирует данные и разделяет формы',t=>{
+  const {ctx,post,save,read}=fixture(t);
+  const hostile='"><img src=x onerror=alert(1)>';
+  require('../deskLookup').catalog(ctx.snapshot).find(p=>p.id===2).name=hostile;
+  const draft={...save,name:hostile,enabled:'1'};
+  const {status,body}=post({...draft,end:draft.start});
+  assert.equal(status,422);
+  assert.equal(read().revision,0);
+  assert.match(body,/Проверьте даты и время/);
+  assert.doesNotMatch(body,/<img src=x|private-item|private-pack/);
+  const form=body.match(/<form id="da-editor".*?<\/form>/s)[0];
+  assert.match(form,/name="token" value="token"/);
+  assert.match(form,/name="revision" value="0"/);
+  assert.match(form,/name="name" value="&quot;&gt;&lt;img/);
+  assert.match(form,/data-choices="[^"]*SKU101[^"]*&lt;img/);
+  assert.match(form,/name="percent" value="12"/);
+  for(const key of ['owner','desk','enabled','breeder','shop']){
+    const field=form.match(new RegExp('<input[^>]*name="'+key+'"[^>]*>'))[0];
+    assert.equal(field.includes('checked'),['owner','desk','enabled'].includes(key));
+  }
+  assert.doesNotMatch(form,/id="df-filters"/);
+  assert.equal(body.match(/id="df-filters"/g).length,1);
+  assert.equal(body.match(/id="df-picker"/g).length,1);
+  assert.equal(post(draft,{authorName:hostile}).status,303);
+  const list=admin.handle(ctx).body;
+  assert.doesNotMatch(list,/<img src=x/);
+  assert.match(list,/value="stop"/);
+  const ended=admin.handle({...ctx,now:read().campaigns[0].end}).body;
+  assert.match(ended,/Завершённые · 1/);
+  assert.doesNotMatch(ended,/value="(?:stop|enable)"/);
+});

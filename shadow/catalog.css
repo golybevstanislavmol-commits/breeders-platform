@@ -418,7 +418,8 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   .dc-grid.is-list .dc-stock dt{text-align:left}
   #ll-catalog .dc-grid.is-list .dc-gallery{align-self:stretch;position:relative;min-height:120px}
   #ll-catalog .dc-grid.is-list .dc-photo{position:absolute;inset:0 0 var(--dot-strip,0);height:auto;aspect-ratio:auto}
-  #ll-catalog .dc-grid.is-list .dc-favorite{position:absolute;grid-area:auto;top:10px;left:calc(var(--thumb) - 29px);right:auto}
+  #ll-catalog .dc-grid.is-list .dc-favorite{position:absolute;grid-area:auto;top:10px;right:0}
+  #ll-catalog .dc-grid.is-list .dc-card:has(.dc-favorite) h2{padding-right:36px}
   #ll-catalog .dc-grid.is-list .dc-favorite button{width:32px;height:32px}
   #ll-catalog .dc-grid.is-list .dc-cost strong{font-size:18px}
   #ll-catalog .dc-grid.is-list .dc-add button{font-size:13px;padding-inline:4px}
@@ -488,6 +489,26 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 #ll-catalog .dc-cost del{color:var(--muted);font-size:14px;font-weight:570;white-space:nowrap}
 #ll-catalog .dc-cost:has(del) strong{color:#08765c}
 .dc-saving{background:#e3f6ef;color:#06634f;border-radius:6px;padding:2px 6px;font-size:13px;white-space:nowrap}
+/* The flag sits in the card's photo column, outside the gallery, so it
+   can't cover a slide or steal a tap. Keep the slot when changing packs. */
+.dc-grid{--flag-height:28px;--flag-gap:7px;--flag-top:8px}
+.dc-grid .dc-card:has(.dc-saving) .dc-gallery{
+  margin-top:calc(var(--flag-top) + var(--flag-height) + var(--flag-gap))
+}
+#ll-catalog .dc-grid .dc-saving{
+  grid-area:photo;place-self:start;display:inline-flex;align-items:center;
+  height:var(--flag-height);margin-top:var(--flag-top);padding:0 1.22em 0 .78em;
+  clip-path:polygon(0 0,100% 0,calc(100% - .58em) 50%,100% 100%,0 100%);
+  border-radius:0;background:#ce243e;color:#fff;font-size:15px;font-weight:780;line-height:1;
+  pointer-events:none;white-space:nowrap
+}
+#ll-catalog[data-flag=yellow] .dc-grid .dc-saving{background:#ffcf33;color:#183852}
+.dc-grid.is-list{--flag-top:0px;--flag-height:23px;--flag-gap:4px}
+#ll-catalog .dc-grid.is-list .dc-saving{font-size:13px}
+@media(max-width:700px){
+  .dc-grid:not(.is-list){--flag-top:6px;--flag-height:25px;--flag-gap:5px}
+  #ll-catalog .dc-grid:not(.is-list) .dc-saving{font-size:14px}
+}
 .dc-promotion{margin-top:12px;background:#eaf8f3;border-radius:12px;padding:12px 14px;display:grid;gap:4px;line-height:1.45;letter-spacing:normal;text-transform:none}
 .dc-promotion b{font-size:15px;color:#075c49}
 .dc-promotion span{font-size:13px;color:#345951}

@@ -110,8 +110,10 @@ test('Скидка от настройки администратором до �
       assert.equal(await money(cost.locator('strong')),reduced?unit:base,role+' · '+page.url());
       if(reduced){
         assert.equal(await money(cost.locator('del')),base);
-        assert.equal(await money(cost.locator('.dc-saving')),'−17%');
-      }else assert.equal(await cost.locator('del,.dc-saving').count(),0);
+        assert.equal(await cost.locator('.dc-saving').count(),0);
+        if(await area.locator('h1').count())assert.equal(await area.locator('.dc-saving').count(),0);
+        else assert.equal(await money(area.locator('.dc-saving')),'−17%');
+      }else assert.equal(await area.locator('del,.dc-saving').count(),0);
     }
     async function catalog(role,reduced){
       await page.goto('/catalog');

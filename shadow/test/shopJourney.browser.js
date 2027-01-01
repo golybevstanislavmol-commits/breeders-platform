@@ -1120,8 +1120,20 @@ test('Скидки в каталоге, карточке и корзине. Пр
       }
       assert.equal(await money(card.locator('strong')),'249₽');
       assert.equal(await money(card.locator('del')),'300₽');
-      assert.equal(await money(card.locator('.dc-saving')),'−17%');
-      await page.goto(origin+'/catalog?id=3');
+      assert.equal(await money(page.locator('[data-item="3"] .dc-saving')),'−17%');
+      assert.equal(await card.locator('.dc-saving').count(),0);
+      await page.goto(origin+'/catalog?flag=yellow');
+      const tile=page.locator('.dc-grid [data-item="3"]');
+      const heart=tile.locator('.dc-favorite button');
+      if(await heart.getAttribute('aria-pressed')==='false')await press(heart);
+      await tile.locator('.dc-favorite [name="favoriteState"][value="0"]').waitFor({state:'attached'});
+      assert.equal(await money(tile.locator('.dc-saving')),'−17%');
+      await press(page.locator('.ll-nav [data-section=favorites]'));
+      await page.waitForURL(origin+'/favorites');
+      await page.locator('.dc-saved [data-item="3"]').waitFor();
+      assert.equal(await money(tile.locator('.dc-saving')),'−17%');
+      await press(tile.locator('h2 a'));
+      await page.locator('.dc-detail').waitFor();
       const pane=page.locator('.dc-pane:not([hidden])');
       const info=await pane.locator('.dc-promotion').innerText();
       assert.match(info,/Скидка 17% · Весенняя акция/);

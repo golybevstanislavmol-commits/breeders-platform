@@ -8,7 +8,7 @@ const {transaction}=require('./v2Ledger');
 const {normalize}=require('./deskPhone');
 const {orderScope}=require('./liveAccess');
 const roles=require('./roles');
-const {html,frame,tokenField,time,phoneMask}=require('./view').helpers;
+const {html,frame,staffTasks,time,phoneMask}=require('./view').helpers;
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 const check=(ok,text,status=422)=>{if(!ok)cal.stop(status,text)};
 const changed='Задача уже изменилась. Откройте список заново.';
@@ -279,13 +279,13 @@ function create({connect,env,store,clock=Date.now,archiveService}){
   }
   return {count,counters,contact,handle};
 }
-function dashboard(tasks,open,intake){
+function dashboard(tasks,intake){
   const stats=new Map();
   let converted=0,unreached=0,late=0;
   for(const t of tasks){
     let p=stats.get(t.manager);
     if(!p){
-      p={name:t.owner||'Сотрудник № '+t.manager,total:0,reached:0,ordered:0,late:0,drafts:0};
+      p={id:t.manager,name:t.owner||'Сотрудник № '+t.manager,total:0,reached:0,ordered:0,late:0,drafts:0};
       stats.set(t.manager,p);
     }
     p.total++;
@@ -296,127 +296,32 @@ function dashboard(tasks,open,intake){
     if(t.draft)p.drafts++;
   }
   const pct=(n,total)=>total?Math.round(100*n/total)+' %':'—';
-  return html`<section class="panel st-overview">
-    <div class="st-numbers">
-      <a href="/applications"><b>${intake.pending}</b>Ждут решения${intake.overdue>0&&html`<small>Просрочено · ${intake.overdue}</small>`}</a>
-      <span><b>${open.length}</b>Открыто задач</span>
-      <span><b>${late}</b>Просрочено</span>
-      <span><b>${unreached}</b>Не связались</span>
-      <span><b>${tasks.length-converted}</b>Без первого заказа</span>
-      <span><b>${pct(converted,tasks.length)}</b>Конверсия в заказ</span>
-    </div>
-    ${tasks.length>0&&html`<details><summary>По менеджерам</summary>
-      <p>Учитываем первый заказ после одобрения анкеты. Отмены и черновики в конверсию не входят.</p>
-      ${[...stats.values()].map(p=>html`<div class="st-person">
-        <strong>${p.name}</strong>
-        <span>Одобрено · ${p.total}</span><span>Связались · ${p.reached}</span>
-        <span>Просрочено · ${p.late}</span><span>Без заказа · ${p.total-p.ordered}</span>
-        <span>Черновики · ${p.drafts}</span><b>Заказали · ${p.ordered} (${pct(p.ordered,p.total)})</b>
-      </div>`)}
-    </details>`}
-  </section>`;
+  return {intake,late,unreached,withoutOrder:tasks.length-converted,conversion:pct(converted,tasks.length),
+    managers:Array.from(stats.values(),p=>({...p,conversion:pct(p.ordered,p.total)}))};
 }
-function choices(staff,skip,selected){
-  return html`<option value="">Выберите менеджера</option>
-    ${staff.filter(p=>p.id!==skip).map(p=>html`<option value="${p.id}" ${p.id===selected&&'selected'}>${p.name||'Сотрудник № '+p.id}</option>`)}`;
-}
-function coverage({staff,covers,personal,person},token){
-  return html`<section class="st-tools">
-    ${(staff||covers.length>0)&&html`<details id="coverage" class="panel st-cover" ${(!staff||!!person)&&'open'}>
-      <summary>Замещение менеджеров${covers.length>0&&html` · ${covers.length}`}</summary>
-      <p>На время отсутствия менеджера его задачи и обращения переходят к коллеге. После окончания срока они вернутся автоматически.</p>
-      ${covers.map(c=>html`<div class="st-cover-row">
-        <div><strong>${c.owner}</strong> → ${c.replacement}
-          <p>${c.planned?'Запланировано':'Действует'} · ${time(c.starts_at)} — ${time(c.until_at)}</p></div>
-        ${staff&&html`<form method="post" action="/tasks">${tokenField(token)}
-          <input type="hidden" name="cover" value="${c.id}">
-          <button class="quiet" name="action" value="end">${c.planned?'Отменить':'Завершить'}</button>
-        </form>`}</div>`)}
-      ${staff&&html`<form method="post" action="/tasks" class="st-fields">${tokenField(token)}
-        <label>Кто отсутствует<select name="manager" required>${choices(staff,null,person?.id)}</select></label>
-        <label>Кто заменяет<select name="substitute" required>${choices(staff)}</select></label>
-        <label>С какого времени · МСК<input type="datetime-local" name="starts"><small>Пусто — с текущего момента</small></label>
-        <label>До какого времени · МСК<input type="datetime-local" name="until" required></label>
-        <button name="action" value="cover">Назначить замещение</button>
-      </form>`}
-    </details>`}
-    ${personal&&html`<details class="panel"><summary>Мой рабочий телефон</summary>
-      <p>Этот номер видят закреплённые за вами клиенты. Чтобы скрыть его, очистите поле и сохраните.</p>
-      <form method="post" action="/tasks" class="st-fields">${tokenField(token)}
-        <label>Телефон для связи<input type="tel" data-phone="buyer" name="phone" autocomplete="off" value="${personal.phone}"></label>
-        <button class="quiet" name="action" value="phone">Сохранить телефон</button>
-      </form>
-    </details>`}
-  </section>`;
-}
-function card(t,staff,token,admin=false){
-  const key=html`${tokenField(token)}<input type="hidden" name="task" value="${t.application_id}">
-    <input type="hidden" name="revision" value="${t.revision}">`;
+function taskView(t,admin){
   const orderPath=t.ledger?t.checkout_key&&'/v2/orders/'+t.checkout_key:'/orders/'+t.purchased;
-  const order=html`Первый заказ · ${t.number}`;
-  return html`<article data-task="${t.application_id}" class="panel st-task">
-    <div class="st-title">
-      <div><h3><a href="/history/${t.subject}">${t.name}</a></h3>
-        <p>${[t.kennel,t.city].filter(Boolean).join(' · ')}</p></div>
-      ${t.done_at?html`<span class="tag">${results[t.result]}</span>`:
-        html`<span class="tag ${t.overdue?'warn':'ready'}">${t.overdue?'Просрочено':'Связаться до'} · ${time(t.due_at)}</span>`}
-    </div>
-    <div class="st-meta">
-      <a href="tel:${t.phone}">${t.phone}</a>
-      <span>Создана · ${time(t.created_at)}</span>
-      <span>Менеджер · ${t.owner||'№ '+t.manager}${t.substitute&&html` · заменяет ${t.replacement}`}</span>
-      ${t.missed>0&&html`<span>Не дозвонились · ${t.missed} из 3</span>`}
-      ${t.done_at&&html`<span>Завершена · ${time(t.done_at)}</span>`}
-    </div>
-    ${t.question&&html`<p><b>Комментарий клиента</b> · ${t.question}</p>`}
-    <div class="actions">
-      ${t.purchased?(orderPath?html`<a href="${orderPath}">${order}</a>`:order):
-        html`<a href="/manager/v2-orders/new?subject=${t.subject}">Создать заказ</a>`}
-      ${t.draft&&html`<a href="/manager/v2-orders/${t.draft}">Черновик заказа</a>`}
-    </div>
-    ${!t.done_at&&html`<form method="post" action="/tasks" class="st-fields st-result">${key}
-      <label>Результат связи<select name="result" required>
-        <option value="">Выберите результат</option>
-        ${Object.entries(results).filter(([k])=>k!=='ordered'||t.purchased).map(([k,v])=>html`<option value="${k}">${v}</option>`)}
-      </select></label>
-      <label class="st-next">Следующий звонок · МСК<input name="next" type="datetime-local"></label>
-      <label>Комментарий<input type="text" name="note" maxlength="500" placeholder="О чём договорились"></label>
-      <button name="action" value="result">Сохранить результат</button>
-    </form>`}
-    ${staff&&staff.some(p=>p.id!==t.manager)&&html`<details><summary>Сменить ответственного</summary>
-      <form method="post" action="/tasks" class="st-fields">${key}
-        <label>Новый менеджер клиента<select name="manager" required>${choices(staff,t.manager)}</select></label>
-        <button class="quiet" name="action" value="reassign">Передать клиента</button>
-      </form>
-    </details>`}
-    ${t.excluded&&html`<p>Исключена из статистики отдела</p>`}
-    ${admin&&t.done_at&&!t.purchased&&html`<details>
-      <summary>${t.excluded?'Вернуть в статистику':'Исключить из статистики'}</summary>
-      <p>Это изменит показатели отдела. Карточка клиента и история звонков сохранятся.</p>
-      <form method="post" action="/tasks" class="st-fields">${key}
-        <label>Причина<input name="note" required maxlength="500"></label>
-        <button class="quiet" name="action" value="${t.excluded?'include':'exclude'}">Подтвердить</button>
-      </form>
-    </details>`}
-    ${t.events?.length>0&&html`<details><summary>История · ${t.events.length}</summary>
-      ${t.events.map(e=>html`<div class="st-event">
-        <b>${results[e.action]||({include:'Возврат в статистику',exclude:'Исключение из статистики'})[e.action]||'Смена менеджера'}</b> · ${time(e.at)} · ${e.name}
-        ${e.note&&html`<p>${e.note}</p>`}
-      </div>`)}
-    </details>`}
-  </article>`;
+  return {
+    id:t.application_id,revision:t.revision,subject:t.subject,name:t.name,phone:t.phone,
+    location:[t.kennel,t.city].filter(Boolean).join(' · '),question:t.question,
+    created:time(t.created_at),due:time(t.due_at),overdue:t.overdue,missed:t.missed,
+    done:t.done_at?time(t.done_at):null,result:results[t.result],
+    manager:t.manager,owner:t.owner||'№ '+t.manager,replacement:t.substitute?t.replacement:null,
+    order:t.purchased?{number:t.number,href:orderPath}:null,draft:t.draft,
+    excluded:t.excluded,canAdjust:admin&&!!t.done_at&&!t.purchased,
+    events:(t.events||[]).map(e=>({name:e.name,at:time(e.at),note:e.note,
+      label:results[e.action]||({include:'Возврат в статистику',exclude:'Исключение из статистики'})[e.action]||'Смена менеджера'}))
+  };
 }
-function page(data,session,nonce){
-  const {tasks,intake,staff,person}=data,open=tasks.filter(t=>!t.done_at),done=tasks.filter(t=>t.done_at);
-  return frame('Задачи',html`<div class="st-board">
-    <h1>${person?'Задачи · '+(person.name||'Сотрудник № '+person.id):staff?'Задачи отдела':'Мои задачи'}</h1>
-    ${person?html`<a href="/tasks">Все задачи отдела</a>`:staff&&dashboard(tasks.filter(t=>!t.excluded),open,intake)}
-    ${coverage(data,session.token)}
-    <h2 id="contacts">Первый контакт · ${open.length}</h2>
-    <p>Первый звонок в течение двух рабочих часов. Если клиент не отвечает, повторите звонок в следующий рабочий день. После трёх попыток задача закроется.</p>
-    ${open.length?open.map(t=>card(t,staff,session.token)):html`<div class="panel">Нет открытых задач</div>`}
-    ${done.length>0&&html`<details class="st-closed"><summary>Завершённые задачи · ${done.length}</summary>
-      ${done.map(t=>card(t,staff,session.token,session.role==='admin'))}</details>`}
-  </div>`,session.token,true,session.role,{},'tasks',phoneMask(nonce));
+function page({tasks,intake,staff,person,covers,personal},session,nonce){
+  const rows=tasks.map(t=>taskView(t,session.role==='admin'));
+  const content=staffTasks({
+    token:session.token,results,staff,person,personal,
+    open:rows.filter(t=>!t.done),done:rows.filter(t=>t.done),
+    overview:intake?dashboard(tasks.filter(t=>!t.excluded),intake):null,
+    covers:covers.map(c=>({id:c.id,owner:c.owner,replacement:c.replacement,planned:c.planned,
+      starts:time(c.starts_at),until:time(c.until_at)}))
+  });
+  return frame('Задачи',content,session.token,true,session.role,{},'tasks',phoneMask(nonce));
 }
 module.exports={install,activated,orderPlaced,activeCoverage,create,eligible};

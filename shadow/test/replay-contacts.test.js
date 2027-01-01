@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const replay = require('../replay/contacts');
+const replay = require('../replay/contacts.cts');
 
 function sample(){
   const line = {id:1, qty:3, cash:3111, lineId:'one'};

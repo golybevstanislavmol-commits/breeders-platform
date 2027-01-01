@@ -6,10 +6,10 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {page:deskPage}=require('../desk');
-const {base,assets}=require('../v2Checkout');
+const {page:deskPage}=require('../desk.cts');
+const {base,assets}=require('../v2Checkout.cts');
 const defaults=require('../deskDefaults.mts');
-const acting=require('../acting');
+const acting=require('../acting.cts');
 
 for(const alias of [null,'manager','lead'])test(
   'Одна форма сохраняет покупателя, цену и серии при смене ширины экрана · '+(alias?'администратор в роли '+alias:'менеджер'),

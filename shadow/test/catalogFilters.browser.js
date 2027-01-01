@@ -6,13 +6,13 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {readFileSync,existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {catalog}=require('../view');
-const {build,orderable}=require('../catalog');
+const {catalog}=require('../view.cts');
+const {build,orderable}=require('../catalog.cts');
 const {handle}=require('../storefront.mts');
-const {configure,featureKey,settings}=require('../catalogSearch');
+const {configure,featureKey,settings}=require('../catalogSearch.cts');
 const {stores}=require('../../src/cities');
 
-const origin='https://shadow.invalid',style=require('../styles').css;
+const origin='https://shadow.invalid',style=require('../styles.cts').css;
 const photoUrl=id=>'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/'+id+'/'+id+'.970.jpg';
 const ready=total=>'.dc-apply[data-total="'+total+'"]:not([aria-busy])';
 async function fixture(t){
@@ -32,7 +32,7 @@ async function fixture(t){
       const request=route.request(),url=new URL(request.url());
       if(url.origin!==origin)return route.abort();
       if(url.pathname.startsWith('/brand-logos/')){
-        const image=require('../catalogBrandLogos').asset(url.pathname);
+        const image=require('../catalogBrandLogos.cts').asset(url.pathname);
         return image?route.fulfill({contentType:image.type,body:image.body}):route.fulfill({status:404});
       }
       if(url.pathname.startsWith('/catalog-photo/'))
@@ -516,7 +516,7 @@ test('XML · иконки категорий, списки животных и �
     'P10220','UC-005252','75250','121002','578908'].map((sku,i)=>({
     id:i+1,sku,brand:'Старое название',name:'Товар №'+(i+1),cents:12000+i,linked:true
   }));
-  const source=require('../catalogXml').create().enrich({source:'test',readOnly:true,expected:rows.length,rows});
+  const source=require('../catalogXml.cts').create().enrich({source:'test',readOnly:true,expected:rows.length,rows});
   const brands=[...new Set(source.rows.map(row=>row.xmlCatalog.vendor))];
   const [byVendor,byParam]=['vendor','param'].map(kind=>{
     // An explicit XML param named «Бренд» takes priority over vendor.

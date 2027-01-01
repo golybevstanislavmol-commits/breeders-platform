@@ -3,8 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const actions=require('../orderActions.mts');
-const changes=require('../orderChanges');
-const repeats=require('../deskRepeat');
+const changes=require('../orderChanges.cts');
+const repeats=require('../deskRepeat.cts');
 
 const ready={status:'new',warehouse:'clear',bank:false,lines:[{qty:1}],total:1200,paid:0,due:1200};
 const flags=({canRepeat,canEdit,canPay})=>[canRepeat,canEdit,canPay];
@@ -84,7 +84,7 @@ test('Одинаковые данные для списка, карточки и
   const index={byId:new Map([['5',e]]),cards:new Map([[8,buyer]]),visible:[e],forUser:()=>[e]};
   const record={id:'5',buyerSubject:'u8',total:15,items:[{qty:3,price:5}],
     details:{version:2,feeCents:0,payment:'qr_cash',method:'pickup',managerName:'Новое имя',onec_manager_id:7}};
-  const revision={origin:require('../siteEligibility').eligibility(row).version,record,modifiedContent:true,version:2};
+  const revision={origin:require('../siteEligibility.cts').eligibility(row).version,record,modifiedContent:true,version:2};
   const store={changes:{get:()=>revision,ids:()=>['5']}};
   const ctx={store,session:{role:'manager'},orderAccess:{role:'manager'},orders:{
     health:()=>({enabled:false,confirmed:false}),staffHistory:async(scope,index)=>index}};

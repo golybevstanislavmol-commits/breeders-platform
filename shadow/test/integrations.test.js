@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const checks=require('../replay/integrations');
-const {delivery,stock}=require('../replay/fieldReads');
+const checks=require('../replay/integrations.cts');
+const {delivery,stock}=require('../replay/fieldReads.cts');
 const guid=n=>'12345678-0000-4000-9000-'+String(n).padStart(12,'0');
 const zero='00000000-0000-0000-0000-000000000000';
 const ref=guid(9),version='test',address='Private, 86';

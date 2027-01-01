@@ -3,9 +3,9 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {search,suggest}=require('../catalogSearch');
-const {build}=require('../catalog');
-const {products}=require('../deskLookup');
+const {search,suggest}=require('../catalogSearch.cts');
+const {build}=require('../catalog.cts');
+const {products}=require('../deskLookup.cts');
 
 const photo='https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/3/images/4/4.970.jpg';
 const second=photo.replace('4/4.970','5/5.970');

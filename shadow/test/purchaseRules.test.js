@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {validQty, pieceOptions, deskPrice} = require('../purchaseRules.mts');
-const {rub} = require('../view').helpers;
+const {rub} = require('../view.cts').helpers;
 const notes = require('../noteRules.mts');
 
 test('Шоубокс · шаг, скидка и копейки меняют только следующую операцию', () => {

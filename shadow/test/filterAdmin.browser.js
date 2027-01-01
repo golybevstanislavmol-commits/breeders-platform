@@ -5,7 +5,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {readFileSync,existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {page}=require('../filterAdmin');
+const {page}=require('../filterAdmin.cts');
 
 test('Настройка фильтров на телефоне и ПК сохраняет полный порядок и не отправляет скрытые служебные поля',async t=>{
   const browser=await chromium.launch({

@@ -1,10 +1,10 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
-const {claim,inspect}=require('../returningAccess');
-const {validateBuyer}=require('../liveAccess');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
+const {claim,inspect}=require('../returningAccess.cts');
+const {validateBuyer}=require('../liveAccess.cts');
 const phone=n=>'+7900000'+String(n).padStart(4,'0');
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 
@@ -23,7 +23,7 @@ test('Первый вход по подтверждённому СМС с сущ
   const unknown={id:114,order:{...existing.order,user_id:14,details:{}},
     related:{buyer:{...legacy,id:14,phone:phone(14).slice(1),name:'Гость без роли'}}};
   const store={profiles:new Map(),currentOrders:()=>[existing,unknown]};
-  const archive=require('../historySync').create(store,{},{read,direct:{refresh:async data=>data}});
+  const archive=require('../historySync.cts').create(store,{},{read,direct:{refresh:async data=>data}});
   const run=(n,approval)=>ledger.transaction(db,()=>claim(db,phone(n),archive,approval));
   const check=n=>read(db=>inspect(db,phone(n),archive));
   const candidate={name:'Контакт без роли',subject:'c13',orders:1};
@@ -216,7 +216,7 @@ test('Первый вход по подтверждённому СМС с сущ
   await t.test('Очередь СМС принимает только свежее обращение для подтверждённой пары телефон и профиль',async()=>{
     // Simulate only the SMS provider. Access checks, transactions, the queue
     // and the post-commit history update all use the normal implementation.
-    const service=require('../smsAccess').create({
+    const service=require('../smsAccess.cts').create({
       connect:work=>work(db),env:{SHADOW_PHONE:phone(1)},archiveService:archive,
       sms:{issue:async input=>input,verify:(input,consume)=>ledger.transaction(db,()=>consume(db,input))}
     });

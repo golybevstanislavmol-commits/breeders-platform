@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const {show}=require('../dashboard');
-const {handle,last,size}=require('../shop');
-const {html,catalog}=require('../view');
+const {build}=require('../catalog.cts');
+const {show}=require('../dashboard.cts');
+const {handle,last,size}=require('../shop.cts');
+const {html,catalog}=require('../view.cts');
 const repeatSummary=/Доступно для повтора|Товары в корзине после повтора|Доставку рассчитаем при оформлении/;
 
 function fixture(role='owner'){

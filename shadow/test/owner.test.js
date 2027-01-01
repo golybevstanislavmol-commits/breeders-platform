@@ -6,7 +6,7 @@ const { randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Client } = require('pg');
-const { readOwner, scan } = require('../source');
+const { readOwner, scan } = require('../source.cts');
 
 const phone = '+79000000010';
 const offline = 'postgres://reader:dummy@test.invalid/legacy';

@@ -2,9 +2,9 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {editRecord}=require('../deskRepeat');
-const {page,submit,editDraft}=require('../desk');
-const {checkout}=require('../v2Checkout');
+const {editRecord}=require('../deskRepeat.cts');
+const {page,submit,editDraft}=require('../desk.cts');
+const {checkout}=require('../v2Checkout.cts');
 const {terms}=require('../deskTerms.mts');
 
 const {fixture,reopened,subject,manager,key}=require('./changeFixture');
@@ -142,7 +142,7 @@ test('Быстрое обновление принимает последнюю 
 
 async function persisted(t){
   const secret=()=>require('node:crypto').randomBytes(32).toString('base64url');
-  const store=require('../store').openStore(':memory:',secret());
+  const store=require('../store.cts').openStore(':memory:',secret());
   t.after(()=>store.close());
   const ctx=await fixture(),sid=secret(),origin='https://shadow.invalid';
   let now=Date.now();

@@ -4,12 +4,10 @@
 // It cannot open an account, save a cart, register a payment or send a job.
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { selectable } from './catalog.js';
 import { ref, variant } from '../src/onec/identity.js';
 import { checkoutPayments, onReceipt, paymentOption } from '../src/paymentMethods.js';
 import { shopper, type ShopperRole } from './roles.mts';
 import type { Point } from './checkoutTypes.mts';
-import type { Pack } from './discountRules.mts';
 import { band } from '../src/services/v2/sku.js';
 import manual from '../src/services/v2/ordManual.js';
 import ship from '../src/services/v2/ship.js';
@@ -23,9 +21,7 @@ type Buyer = {
 };
 type Product = Record<ShopperRole, number | null> & { id: number; discount?: { before: number } };
 type Snapshot = { products: readonly Product[] };
-type CheckoutPack = Pack & {
-  name: string; cents: number; item: string; unit: string; variant?: string | null; factor: number;
-};
+type CheckoutPack = import('./catalog.cts').CheckoutPack;
 type Projection = { byId: Map<number, CheckoutPack>; offers: Map<number, Product> };
 type Rate = { id: number; from: number; to: number };
 type Fields = Record<string, string>;
@@ -56,8 +52,9 @@ type Preflight = {
 
 // The shared JS services expose untyped lists. Constrain them here so each
 // quote uses the same private pack projection and selection rules as the desk.
-const packsFor: (snapshot: Snapshot) => readonly CheckoutPack[] = selectable;
 const require = createRequire(import.meta.url);
+const { selectable }: import('./catalog.cts').Module = require('./catalog.cts');
+const packsFor: (snapshot: Snapshot) => readonly CheckoutPack[] = selectable;
 const stop: (status: number, message: string) => never = require('../src/services/v2/crmCalendar').stop;
 const { customerText }: { customerText(row: Row): Row } = require('../src/services/v2/iamShop');
 const ord: {

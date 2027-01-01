@@ -1,9 +1,9 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {stamp}=require('../history');
-const {orderScope}=require('../liveAccess');
+const {stamp}=require('../history.cts');
+const {orderScope}=require('../liveAccess.cts');
 const {fixture}=require('./liveAccessFixture');
 
 test('Рабочие, личные и тестовые входы не делят профиль, историю, срок действия и полномочия',async t=>{
@@ -258,7 +258,7 @@ test('При переносе сохраняются правки адреса �
   const key='personal/live/15/breeder';
   const old={id:'primary',label:'Дом',note:'',city:'Москва',street:'Почтовая, 5',flat:'20',floor:'',entrance:'',intercom:''};
   store.profiles.set(key,{version:identity.version,data:{addresses:[old],favorites:[1]}});
-  t.mock.method(require('../liveAccess'),'lookup',async()=>{
+  t.mock.method(require('../liveAccess.cts'),'lookup',async()=>{
     const latest=store.profiles.get(key);
     latest.data.favorites.push(2);
     Object.assign(latest.data.addresses[0],{label:'Квартира',note:'Вход справа',intercom:'10К'});

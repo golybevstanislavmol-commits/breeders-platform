@@ -5,8 +5,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {create}=require('../logistics');
-const {css}=require('../styles');
+const {create}=require('../logistics.cts');
+const {css}=require('../styles.cts');
 const rules=require('../../src/delivery/config');
 
 
@@ -32,7 +32,7 @@ test('Логистика на ПК и телефоне работает с ло�
     if(/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory_xact_lock)/.test(sql))return {};
     throw Error('Unexpected database operation');
   }};
-  const geo=require('../logisticsGeo').create({},{request(){throw Error('External request')}});
+  const geo=require('../logisticsGeo.cts').create({},{request(){throw Error('External request')}});
   geo.status={...geo.status,suggestYandex:true,private:'never-render'};
   const {assets,handle}=create({},{connect:work=>work(db),geo});
   const invoke=(path,b)=>handle({path,post:!!b,session,b,nonce,secure:true,current:()=>true,

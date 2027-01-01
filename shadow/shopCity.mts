@@ -20,7 +20,7 @@ type Change<T> = {
   redirect(to: string): T;
 };
 const require = createRequire(import.meta.url);
-const history: { refFromPath(path: string): unknown } = require('./customerHistory');
+const history: { refFromPath(path: string): unknown } = require('./customerHistory.cts');
 const known=stores.map(id=>({id,name:warehouseLabel(id)}));
 const normalize=(s: unknown)=>String(s||'').trim().toLowerCase().replace(/^(?:г\.|г\s+|город\s+)/u,'').replace(/[\s.-]+/gu,'');
 

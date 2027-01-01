@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { openStore } = require('../store');
+const { openStore } = require('../store.cts');
 const sessions = require('../sessions.mts');
 const carts = require('../savedCart.mts');
 

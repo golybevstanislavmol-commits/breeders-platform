@@ -5,8 +5,8 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
 
 test('После ошибки входа достаточно исправить только пароль',async t=>{
   const password=randomUUID(),phone='+7 (999) 000-00-01',staff='sales.rep';

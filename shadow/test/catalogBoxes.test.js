@@ -2,8 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {size}=require('../catalogBoxes.mts');
-const rows=require('../catalogBoxData');
-const {create}=require('../catalogXml');
+const rows=require('../catalogBoxData.cts');
+const {create}=require('../catalogXml.cts');
 
 const single={external_id:'6541',sku:'231251',brand:'KLATZ!',pack:'75 г',linked:true,onec_units:1};
 

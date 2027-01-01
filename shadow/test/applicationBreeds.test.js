@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const breeds=require('../applicationBreeds');
+const breeds=require('../applicationBreeds.cts');
 
 test('Породы для анкеты имеют уникальные названия, подходящие для сохранения через запятую',()=>{
   const labels=new Set();
@@ -39,7 +39,7 @@ test('Подсказки в анкете разделены по видам и �
 });
 
 test('Подбор учитывает питомца, псевдонимы и уже добавленные породы',()=>{
-  const fields=require('../applicationChoices');
+  const fields=require('../applicationChoices.cts');
   const all=Object.entries(breeds).flatMap(([type,rows])=>fields.index(rows,type));
   const names=(...args)=>fields.suggest(all,...args).map(row=>row.name);
   for(const {name} of all)assert.equal(fields.breeds(name),name);
@@ -51,7 +51,7 @@ test('Подбор учитывает питомца, псевдонимы и у
 });
 
 test('Все породы доступны по алфавиту, а результаты поиска по породам не обрезаются',()=>{
-  const fields=require('../applicationChoices');
+  const fields=require('../applicationChoices.cts');
   const all=Object.entries(breeds).flatMap(([type,rows])=>fields.index(rows,type));
   const names=rows=>rows.map(row=>row.name);
   for(const pet of ['cat','dog','both',undefined]){

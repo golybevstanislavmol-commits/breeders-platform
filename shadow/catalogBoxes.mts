@@ -79,16 +79,16 @@ function generate(files: string[]) {
   const rows = [...singles.values()].filter(row => row !== null)
     .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
   if (!rows.length) throw Error('No matching single offers');
-  return "'use strict';\n// node shadow/catalogBoxes.mts LIGALAP.xml KM1.xml KM2.xml > shadow/catalogBoxData.js\n" +
+  return "'use strict';\n// node shadow/catalogBoxes.mts LIGALAP.xml KM1.xml KM2.xml > shadow/catalogBoxData.cts\n" +
     "// LigaLap offer ID, SKU, brand, grams per item, pieces per group, KotMatros offer ID\n" +
-    'module.exports=[\n' + rows.map(r => '  ' + JSON.stringify(r)).join(',\n') + '\n];\n';
+    'const api: [string, string, string, number, number, string][] = [\n' + rows.map(r => '  ' + JSON.stringify(r)).join(',\n') + '\n];\nexport type Module = typeof api;\nmodule.exports = api;\n';
 }
 
 if (import.meta.main) {
   process.stdout.write(generate(process.argv.slice(2)));
 } else {
   // Running the generator may redirect stdout to this file. Load only in the app.
-  const rows: BoxRow[] = require('./catalogBoxData.js');
+  const rows: BoxRow[] = require('./catalogBoxData.cts');
   for (const [id, sku, brand, g, units] of rows) {
     if (byOffer.has(id) || !Number.isSafeInteger(units) || units < 2) throw Error('Invalid group size data');
     byOffer.set(id, { sku: norm(sku), brand: norm(brand), grams: g, units });

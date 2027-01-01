@@ -6,8 +6,8 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {Client}=require('pg');
-const {openStore}=require('../store');
-const {attach}=require('../statePostgres');
+const {openStore}=require('../store.cts');
+const {attach}=require('../statePostgres.cts');
 async function setup(t){
   const u=new URL(process.env.TEST_DATABASE_URL);
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(u.hostname)&&u.pathname==='/postgres');
@@ -128,7 +128,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
   });
   test('The bounded reader pool preserves read-only isolation and discards failed transactions',async t=>{
     const {url}=await setup(t);
-    const {enableReadPool,readOnly}=require('../source');
+    const {enableReadPool,readOnly}=require('../source.cts');
     const close=enableReadPool(url);
     try{
       const read=work=>readOnly(url,undefined,work);
@@ -168,7 +168,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
 test('Повтор с той же ревизией корзины и без цены возвращает только свой принятый заказ',t=>{
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(()=>store.close());
-  const save=require('../priceOrders').save;
+  const save=require('../priceOrders.cts').save;
   const input={key:randomUUID(),actor:{id:5},customer:{id:5,phone:'+79000000005',name:'Клиент'},
     record:{details:{kind:'owner'},items:[{id:31,unit:null,qty:1}]}};
   const first=save(store,input);
@@ -239,11 +239,48 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
     }finally{await again.close()}
   });
 
+  test('PostgreSQL V2 · породы клиента и решения администратора сохраняются после перезапуска',async t=>{
+    const {open}=await setup(t);
+    const review=require('../breedReview.mts');
+    const key='personal/live/51/breeder';
+    const data={name:'Северная звезда',breed:'Речной спаниель, Горная кошка, Зимний терьер'};
+    const store=await open();
+    try{
+      await store.withProfile(async()=>data,personal=>{
+        store.profiles.set(key,{version:'v1',data:personal});
+        review.propose(store.profiles,personal.breed);
+      });
+    }finally{await store.close()}
+    const moderation=await open();
+    try{
+      const {profiles}=moderation;
+      assert.deepEqual(profiles.get(key).data,data);
+      assert.deepEqual(review.published(profiles),require('../applicationBreeds.cts'));
+      const rows=review.pending(profiles);
+      assert.deepEqual(rows.map(row=>row.name),data.breed.split(', '));
+      const session={role:'admin',identity:{role:'admin'},token:randomUUID()};
+      for(const [row,action] of [[rows[0],'approve'],[rows[1],'reject']]){
+        const b={id:row.id,action,pet:'dog',token:session.token};
+        assert.equal(review.handle({session,profiles,b,post:true,publish(){},send:assert.fail,redirect:to=>to}),review.path);
+      }
+      await moderation.drain();
+    }finally{await moderation.close()}
+    const restored=await open();
+    try{
+      const {profiles}=restored;
+      assert.deepEqual(profiles.get(key).data,data);
+      review.propose(profiles,data.breed);
+      assert.deepEqual(review.pending(profiles).map(row=>row.name),['Зимний терьер']);
+      const base=require('../applicationBreeds.cts');
+      assert.deepEqual(review.published(profiles),{cat:base.cat,dog:[...base.dog,['Речной спаниель']]});
+    }finally{await restored.close()}
+  });
+
   test('PostgreSQL V2 · названия изменяет только сам заводчик, профиль и поиск сохраняются вместе',async t=>{
     const {db,open}=await setup(t);
     await require('../../src/db').applySchema(db,true);
     const {editTitles}=require('../kennelImport.mts');
-    const {lookup}=require('../liveAccess');
+    const {lookup}=require('../liveAccess.cts');
     const phone='+79000000051',kennel='Лунный свет; Вега';
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
       VALUES(51,$1,'Клиент','breeder',$2,'r51')`,[phone,require('bcryptjs').hashSync('test',4)]);
@@ -264,7 +301,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       assert.equal(await write(),true);
       assert.equal(changed.length,1);
       assert.equal(changed[0].kennel,kennel);
-      const desk=require('../deskBuyers').create(work=>work(db));
+      const desk=require('../deskBuyers.cts').create(work=>work(db));
       assert.equal((await desk.clients({q:'Вега'})).items[0].kennel,kennel);
     }finally{await store.close()}
     const reopened=await open();

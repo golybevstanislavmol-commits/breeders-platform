@@ -2,12 +2,12 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openStore,mismatch}=require('../store');
-const {context}=require('../replay/context');
-const {ledger,rehearse}=require('../replay/recovery');
-const {audit,summary}=require('../replay');
-const {cjm,detail}=require('../view');
-const {synchronizer}=require('../sync');
+const {openStore,mismatch}=require('../store.cts');
+const {context}=require('../replay/context.cts');
+const {ledger,rehearse}=require('../replay/recovery.cts');
+const {audit,summary}=require('../replay/index.cts');
+const {cjm,detail}=require('../view.cts');
+const {synchronizer}=require('../sync.cts');
 const stamp='2026-12-29T02:01:03Z';
 const blocked='secret-draft';
 function record(id=756781){
@@ -23,7 +23,7 @@ function make(t){
   return s;
 }
 test('V2 rule bundle is derived from this checkout without loading the shop',()=>{
-  require('node:child_process').execFileSync(process.execPath,[require.resolve('../compile-rules'),'--check']);
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('../compile-rules.cts'),'--check']);
 });
 test('Legacy shipping included once, V2 shipping and points already included',()=>{
   const row=record();
@@ -157,8 +157,8 @@ test('A stale debt is not used for reminders. SMS acceptance never qualifies as 
   row.related.ut_payment={ref:'abc',state:'partial',total:'955000',paid:'30000',due:'925000',stale:false,source_version:'s:1:confirmed:1'};
   row.related.sms={attempts:2,accepted:1,uncertain:1,other:true};
   row.events=[{id:'v2-22',note:'accepted'},{id:'v2-23',note:'accepted'}];
-  const c=await require('../replay/contacts')(row,context(row));
-  const u=await require('../replay/ut')(row,context(row));
+  const c=await require('../replay/contacts.cts')(row,context(row));
+  const u=await require('../replay/ut.cts')(row,context(row));
   assert.equal(u['UT-04'].conflict,true);
   assert.equal(u['UT-07'].observed,false);
   assert.equal(c['MSG-05'].observed,false);
@@ -171,7 +171,7 @@ test('Сверка отличает пустую выборку, обновле�
   s.page([record()]);s.publish(reports,stamp);
   const at=Date.parse('2026-11-11T07:12:00Z'),fields={mini:new Map(),products:new Map([[23,{valid:true,at,stores:{Варшавка:9}}]])};
   const source=await audit(s,{control,fields},stamp);
-  const report=require('../replay/integrations').withAvailability(source,
+  const report=require('../replay/integrations.cts').withAvailability(source,
     {products:[{id:23,sku:'SKU<test>'}]},{stocks:new Map([[23,{Варшавка:4,СПБ:0}]]),at:stamp,
       hasStock:(id,store)=>id===23&&store==='Варшавка'},[{id:'Варшавка'},{id:'СПБ'}]);
   report.integrations.diffs=[{id:'22',site:3270100,total:3270100,bill:3622200},{id:'34',cancelled:true,total:0,printed:201600}];

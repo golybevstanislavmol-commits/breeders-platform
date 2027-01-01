@@ -33,6 +33,6 @@ export function fieldProps(value?: unknown) {
 }
 
 export function field(value?: unknown) {
-  const reactScreen: FieldRenderer = require('./view').helpers.reactScreen;
+  const reactScreen: FieldRenderer = require('./view.cts').helpers.reactScreen;
   return reactScreen('notificationField', fieldProps(value));
 }

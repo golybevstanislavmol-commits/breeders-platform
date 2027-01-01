@@ -3,8 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {base,assets}=require('../v2Checkout');
-const {editDraft}=require('../desk');
+const {base,assets}=require('../v2Checkout.cts');
+const {editDraft}=require('../desk.cts');
 const {fixture,reopened,key}=require('./changeFixture');
 
 test('Редактирование заказа с телефона и ПК сохраняет правки в текущем сеансе и прекращается при потере доступа',async t=>{

@@ -3,8 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {page:deskPage}=require('../desk');
-const {base,assets}=require('../v2Checkout');
+const {page:deskPage}=require('../desk.cts');
+const {base,assets}=require('../v2Checkout.cts');
 
 test('Заказ менеджера на ПК и телефоне. Смена роли обновляет цену, ручная цена важнее скидки',async t=>{
   const warehouse='Варшавка',origin='https://shadow.invalid';

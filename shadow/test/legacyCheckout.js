@@ -5,8 +5,8 @@ const {readFileSync}=require('node:fs');
 const {Worker}=require('node:worker_threads');
 const {randomBytes}=require('node:crypto');
 const {html,raw}=require('../../src/html');
-const {forCheckout}=require('../catalog');
-const {layout,base}=require('../v2Checkout');
+const {forCheckout}=require('../catalog.cts');
+const {layout,base}=require('../v2Checkout.cts');
 const frame=content=>layout({content:String(content)});
 
 function checkout(){

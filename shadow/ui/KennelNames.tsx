@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { Item } from '../applicationRules.mts';
-import type { KennelBreeds } from '../kennelName.mts';
+import type { Item, KennelBreeds } from '../applicationRules.mts';
 import { ApplicationPicker, pickerId, type FieldName } from './ApplicationPicker';
 import { enter } from './motion';
 
@@ -101,7 +100,7 @@ export function KennelFields({ field, initial, entries }: { field: Field; initia
           <label id={breedField + '-label'} htmlFor={pickerId(breedField)}>
             {index ? 'Породы питомника ' + (index + 1) : 'Породы'}
           </label>
-          {!index && <small id="breeds-hint">Можно указать несколько пород или добавить свою</small>}
+          {!index && <small id="breeds-hint">Можно указать несколько пород. Новую породу сохраним у вас и отправим администратору на проверку.</small>}
           <ApplicationPicker name={breedField} initial={breeds} entries={entries}
             required={!profile && !index} disabled={owner && index > 0} />
         </div>

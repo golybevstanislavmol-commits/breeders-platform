@@ -14,7 +14,7 @@ export type Change = { id: number; phone: string; epoch?: number | string; kenne
 type ArchiveBook = Parameters<typeof fillContacts>[1][number];
 type Candidate = { values: string[]; comments: string[]; name: string; buyer: Buyer | Contact };
 type Personal = { version: string; data?: { name?: string } };
-const { directory }: { directory(index: Index): (Contact | Buyer)[] } = require('./clients');
+const { directory }: { directory(index: Index): (Contact | Buyer)[] } = require('./clients.cts');
 
 // This never edits a public kennel site, an application, an order or an
 // access decision. Automatic backfill only fills empty titles. Reviewed
@@ -165,7 +165,7 @@ async function plan(db: Db, store: Store, index: Index) {
     }
   }
   const updates: Change[] = [], fromComments = new Set<Change>();
-  const { lookup } = require('./liveAccess');
+  const { lookup } = require('./liveAccess.cts');
   for (const { buyer, values, comments } of candidates.values()) {
     let name = historicalNames(values).join('; ');
     if (buyer.id !== undefined && !buyer.guest) {
@@ -213,7 +213,7 @@ export async function editTitles(store: Store, history: DirectoryHistory, identi
       identity.id !== String(buyer.id) || identity.epoch !== String(buyer.epoch) ||
       !kennel || enteredNames({ name: kennel }, 'name') !== kennel) return false;
   const changed = await store.withProfile(async db => {
-    const user = await require('./liveAccess').validate(db, identity);
+    const user = await require('./liveAccess.cts').validate(db, identity);
     if (!user || user.id !== buyer.id || user.phone !== buyer.phone || !current()) return;
     const [row] = await save(db, [{ id: buyer.id, phone: buyer.phone, epoch: buyer.epoch, kennel,
       target: identity.version.startsWith('signup/') ? 'account' : 'user', edited: true }]);

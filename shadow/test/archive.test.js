@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {archive,names}=require('../replay/archive');
+const {archive,names}=require('../replay/archive.cts');
 function schema(){
   const fields={
     archive_orders:'id ref ordered posted status total num phones group_id data imported_at',

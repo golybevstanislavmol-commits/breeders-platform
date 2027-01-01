@@ -84,7 +84,7 @@ test('Сервис читает только известные фото тек�
 test('Фото требуют входа и отдаются с кэшированием отдельно от страницы',async t=>{
   const input=await jpeg();
   const photos=create({request:async()=>new Response(input)});
-  const server=require('../http').web({catalog:()=>snapshot,store:{},photos,status:()=>({}),
+  const server=require('../http.cts').web({catalog:()=>snapshot,store:{},photos,status:()=>({}),
     access:{login:async()=>({id:1,epoch:'1'}),current:async()=>true}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(()=>{server.close();server.closeAllConnections();photos.close()});

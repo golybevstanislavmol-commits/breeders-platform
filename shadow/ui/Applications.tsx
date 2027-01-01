@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { KennelNames } from './KennelNames';
-import type { KennelBreeds } from '../kennelName.mts';
+import type { KennelBreeds } from '../applicationRules.mts';
 import { ApplicationPicker } from './ApplicationPicker';
 import { Icon, type Icons } from './Icon';
 import { ClubConsent, EmailField, type Consent, type EmailFieldProps } from './Legal';
@@ -247,4 +247,31 @@ export function applicationNotice({ error }: { error?: string }) {
         <p>Если у вас уже есть кабинет, войдите с прежним паролем и проверьте статус анкеты.</p>
         <a href="/login">К странице входа</a></>}
   </section>);
+}
+
+export function breedReview({ token, path, entries }: Signed & {
+  path: string; entries: { id: string; name: string; pet: 'cat' | 'dog' | null }[];
+}) {
+  return renderToStaticMarkup(<div className="ll-dash cab-breed-review">
+    <a href="/account">← Мой кабинет</a>
+    <h1>Новые породы</h1>
+    {!entries.length ? <p role="status">Нет пород на проверке.</p> : <>
+      <p>Проверьте название и вид животного. После одобрения порода появится в подсказках для всех.
+        При отказе название останется у клиента.</p>
+      {entries.map(({ id, name, pet }) => <form key={id} className="panel" aria-label={name} method="post" action={path}>
+        <Token value={token} /><input type="hidden" name="id" value={id} />
+        <h2>{name}</h2>
+        <label>Вид животного
+          <select name="pet" required defaultValue={pet ?? ''}>
+            <option value="" disabled>Выберите вид</option>
+            <option value="cat">Кошки</option><option value="dog">Собаки</option>
+          </select>
+        </label>
+        <div className="actions">
+          <button name="action" value="approve">Добавить в справочник</button>
+          <button className="quiet" name="action" value="reject" formNoValidate>Отклонить</button>
+        </div>
+      </form>)}
+    </>}
+  </div>);
 }

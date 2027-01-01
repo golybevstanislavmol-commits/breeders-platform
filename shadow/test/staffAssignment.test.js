@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {compile}=require('../history');
+const {compile}=require('../history.cts');
 const {client,order,current}=require('../staffAssignment.mts');
 
 const ref=n=>'abbaabcd-aaaa-bbbb-cccc-'+String(n).padStart(12,'0');

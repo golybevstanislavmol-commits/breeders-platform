@@ -1,13 +1,13 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 // Real form handlers, an in-memory test store and a stand-in for the V2 database.
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {web}=require('../http');
-const {openStore}=require('../store');
+const {web}=require('../http.cts');
+const {openStore}=require('../store.cts');
 
-const accepted={consent:'yes',consentVersion:require('../privacy').versions.club};
+const accepted={consent:'yes',consentVersion:require('../privacy.cts').versions.club};
 const fields={action:'submit',kind:'owner',pet:'dog',breeds:'Бигль',city:'Казань',...accepted};
 const guest={...fields,name:'  Иван  Петров ',phone:'8 (900) 000-00-20',email:' IVAN@Example.Ru ',
   password:' 12345678 ',question:'  Когда мне позвонят?  '};
@@ -49,7 +49,7 @@ async function start(t){
     const {password,correction,...values}=data;
     const request={...values,id:randomUUID(),status:'pending',managers,verified_at:new Date(now).toISOString(),
       created_at:'2026-12-30T15:00:00Z',due_at:'2026-12-31T15:00:00Z'};
-    const identity=session?.identity||require('../liveAccess').applicantIdentity(100+accounts.size,0);
+    const identity=session?.identity||require('../liveAccess.cts').applicantIdentity(100+accounts.size,0);
     const profile=accounts.get(identity.id)||{name:data.name,phone:data.phone,intended:data.kind,email:data.email};
     if(correction)profile.application.status='superseded';
     profile.application=request;
@@ -379,7 +379,7 @@ test('Ранее поданную анкету можно подтвердить
 
 test('Политика и самостоятельные согласия открываются без входа, не затрагивают заявку и доступны из кабинета',async t=>{
   const {visit,login,submitted}=await start(t);
-  const docs=require('../privacy');
+  const docs=require('../privacy.cts');
   assert.notEqual(docs.versions.kennel,docs.versions.club);
   const paths=['/privacy','/consent','/consent/kennel','/privacy/rights'];
   for(const path of paths){

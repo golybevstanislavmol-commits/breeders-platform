@@ -1,9 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const {editRecord}=require('../deskRepeat');
-const {page}=require('../desk');
+const {build}=require('../catalog.cts');
+const {editRecord}=require('../deskRepeat.cts');
+const {page}=require('../desk.cts');
 const {config,terms}=require('../deskTerms.mts');
 
 const buyer={id:27,name:'Тестовый клиент',kind:'breeder',phone:'+79000000001',city:'Москва'};

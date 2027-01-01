@@ -3,9 +3,9 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {request}=require('node:http');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const {paymentPage}=require('../v2PaymentPage');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const {paymentPage}=require('../v2PaymentPage.cts');
 
 test('Платёжная страница на локальном HTTP. Только ссылка V2, состав по телефону, подтверждение и возврат',async t=>{
   const key=()=>randomBytes(32).toString('base64url');
@@ -32,7 +32,7 @@ test('Платёжная страница на локальном HTTP. Толь
   };
   const access={login:async()=>null,current:async()=>false};
   const image='https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg';
-  const snapshot=require('../catalog').build({readOnly:true,source:'test',expected:1,rows:[{
+  const snapshot=require('../catalog.cts').build({readOnly:true,source:'test',expected:1,rows:[{
     id:5,sku:'123',name:'Товар',image,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,cents:1
   }]},'test',Date.now());
   const server=web({publicHost:host,store,access,liveAccess:access,status:store.status,catalog:()=>snapshot,

@@ -3,10 +3,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {web}=require('../http');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {base}=require('../v2Checkout');
+const {web}=require('../http.cts');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {base}=require('../v2Checkout.cts');
 
 const warehouse='Варшавка',manager={id:7,revision:1,name:'Тестовый менеджер',value:'7:1'};
 const lot={key:'1'.repeat(32),label:'Тестовая серия',packs:3,freeUnits:3};
@@ -199,7 +199,7 @@ test('Вход открывает единый экран, поиск клиен
 test('Рабочая форма менеджера создаёт заказ без подсказок о черновике',async()=>{
   const options=await mockDesk().options();
   const session={role:'manager',token:'local',identity:{id:manager.id}};
-  const html=require('../desk').page({...options,working:true},session);
+  const html=require('../desk.cts').page({...options,working:true},session);
   assert.match(html,/class="df-submit"[^>]*>Создать заказ</);
   assert.match(html,/В 1С уйдёт текст из этих полей/);
   assert.doesNotMatch(html,/data-draft-only|черновик|тенев|пробны|не поступит в обработку/i);
@@ -207,8 +207,8 @@ test('Рабочая форма менеджера создаёт заказ б�
 
 test('Подбор возвращает серии только для своей страницы, склада и даты, без повторного запроса к источнику',async t=>{
   const {visit,login,desk,report,stale}=await fixture(t);
-  const {refresher}=require('../deskRefresh');
-  const {preview}=require('../deskData');
+  const {refresher}=require('../deskRefresh.cts');
+  const {preview}=require('../deskData.cts');
   const expiry=require('../../src/delivery/runs').moscowDay(10);
   const lotId=randomUUID(),products=[...report.rows,...report.excluded];
   let now=Date.now();
@@ -285,7 +285,7 @@ test('Подбор покупателя по части телефона сох�
   const rows=phones.map((phone,i)=>({id:String(101+i),order:{id:101+i,user_id:1+i},
     related:{buyer:{id:1+i,name:'Клиент '+i,phone}}}));
   const store={currentOrders:()=>rows};
-  const search=q=>require('../deskLookup').clients(store,{q}).items.map(c=>c.subject).sort();
+  const search=q=>require('../deskLookup.cts').clients(store,{q}).items.map(c=>c.subject).sort();
   assert.deepEqual(search('890123'),['u4']);
   assert.deepEqual(search('8900000'),['u1','u2']);
 });
@@ -513,7 +513,7 @@ test('При повторном выборе покупателя доступн
   assert.deepEqual(await lookup(),latest);
   assert.deepEqual(await (await visit(base+'/addresses',{token:first.token,subject:'u28'})).json(),{items:[]});
   assert.doesNotMatch(await (await visit(base+'/clients',{token:first.token,q:'№ 42'})).text(),/Новая|007К|0003|домофон|intercom/);
-  const {addresses}=require('../deskLookup');
+  const {addresses}=require('../deskLookup.cts');
   assert.equal(addresses(store,client,null,'manager').items.length,1);
   assert.equal(addresses(store,client).items.length,1);
   assert.deepEqual(store.get('42'),before);
@@ -587,7 +587,7 @@ test('Нельзя продать прошлый автоподарок или �
   const {report}=await fixture(t);
   const snapshot=build(report,'test',Date.now());
   const p=report.rows[0],packKey=[p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units].join('/');
-  const {linesOf}=require('../deskRepeat');
+  const {linesOf}=require('../deskRepeat.cts');
   const line={id:p.id,sku:p.sku,qty:3,autoGift:1,packKey};
   const [current]=linesOf(snapshot,[line]);
   assert.equal(current.p.id,p.id);
@@ -676,7 +676,7 @@ test('Правки в Shadow используют исходный номер, �
   assert.deepEqual(store.get('42'),before);
   assert.deepEqual(store.trials(),[]);
   const e={ref:'42',origin:'site',row:before,total:635400};
-  const projection=require('../orderChanges').project({visible:[e],byId:new Map([['42',e]]),forUser:()=>[e]},store);
+  const projection=require('../orderChanges.cts').project({visible:[e],byId:new Map([['42',e]]),forUser:()=>[e]},store);
   for(const entry of [projection.visible[0],projection.byId.get('42'),projection.forUser(27)[0]]){
     assert.equal(entry.total,1270800);
     assert.equal(entry.row.order.details.payment,'online');

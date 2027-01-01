@@ -2,11 +2,11 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
-const changes=require('../v2Changes');
-const {submit}=require('../v2Orders');
-const {create,orderScope}=require('../liveAccess');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
+const changes=require('../v2Changes.cts');
+const {submit}=require('../v2Orders.cts');
+const {create,orderScope}=require('../liveAccess.cts');
 
 test('Журнал отражает суммы и серии без телефонов, адреса, заметок и ключей серий',()=>{
   const old={items:[{id:3,unit:1500,qty:1,sku:'A',seriesChoice:[{key:'e'.repeat(32),packs:1}]}],
@@ -40,8 +40,8 @@ test('V2 до отправки. Редактор и способ оплаты р
   const one=async(sql,...args)=>(await db.query(sql,args)).rows[0];
   await db.query('CREATE SCHEMA v2');
   await ledger.install(db);
-  await require('../v2Bank').install(db);
-  await require('../v2Onec').install(db);
+  await require('../v2Bank.cts').install(db);
+  await require('../v2Onec.cts').install(db);
   const password=randomUUID(),hash=require('bcryptjs').hashSync(password,4);
   const phone=id=>'+7900000000'+id;
   const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
@@ -97,7 +97,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     }
   });
   await t.test('Одна карточка сотрудника выводит действия единожды, покупатель не видит редактор',async()=>{
-    const card=async who=>(await require('../v2Receipts').receipt(db,who,key,env,'csrf',null,null,true)).rendered;
+    const card=async who=>(await require('../v2Receipts.cts').receipt(db,who,key,env,'csrf',null,null,true)).rendered;
     const staff=await card(session);
     for(const action of ['Изменить заказ','Изменить оплату','Повторить заказ'])assert.equal(staff.split(action).length,2);
     assert.ok(staff.includes('?edit=v2-'+key));
@@ -105,18 +105,18 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.doesNotMatch(await card(client),/Изменить заказ|Изменить оплату|История изменений|payment-method/);
   });
   await t.test('Повтор через v2-UUID. Общая история, права клиента, актуальные цены и неизменность исходного заказа',async()=>{
-    const repeats=require('../deskRepeat');
+    const repeats=require('../deskRepeat.cts');
     const before=await one('SELECT * FROM v2.orders WHERE id=$1',id);
     const product={id:p.id,sku:p.sku,name:'Тест',brand:'Корм',pack:'17 кг',cents:750000,active:true,linked:true,
       onec_ref:p.item,onec_pack:p.unit,onec_units:p.factor};
-    const snapshot=require('../catalog').build({expected:1,rows:[product],source:'test',readOnly:true},'test',Date.now());
+    const snapshot=require('../catalog.cts').build({expected:1,rows:[product],source:'test',readOnly:true},'test',Date.now());
     const card={...buyer,role:'breeder',subject:'u4'};
-    const index=require('../history').compile({orders:[],managers:[],contacts:[],customers:[card]},
+    const index=require('../history.cts').compile({orders:[],managers:[],contacts:[],customers:[card]},
       {profiles:new Map(),currentOrders:()=>[]});
     const ctx={session,orderAccess:session,id:'v2-'+key,key:'u4',snapshot,archiveService:{current:()=>index},
       desk:{stocks:async()=>new Map(),buyers:{client:async()=>card}},
       orders:{loadChange:(who,uuid)=>changes.load(db,who,uuid,env,false),
-        staffHistory:(who,index)=>require('../v2Receipts').staffHistory(db,who,index,env)}};
+        staffHistory:(who,index)=>require('../v2Receipts.cts').staffHistory(db,who,index,env)}};
     const run=params=>repeats.load({...ctx,...params});
     const list=()=>repeats.history({},ctx.desk,'u4',ctx.archiveService,ctx);
     const state=await ctx.orders.loadChange(session,key);
@@ -149,7 +149,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     const completed=await run();
     assert.equal(completed.repeat.label,'№ 101 — 123');
     assert.equal((await list())[0].label,completed.repeat.label);
-    const receipt=await require('../v2Receipts').receipt(db,session,key,env,'csrf',null,null,true);
+    const receipt=await require('../v2Receipts.cts').receipt(db,session,key,env,'csrf',null,null,true);
     assert.match(receipt.rendered,/<h1[^>]*>Заказ № 101 — 123<\/h1>/);
     assert.doesNotMatch(receipt.rendered,/Изменить заказ|Изменить оплату/);
     assert.ok(receipt.rendered.includes('?repeat=v2-'+key));
@@ -216,7 +216,7 @@ test('V2 до отправки. Редактор и способ оплаты р
   await t.test('Покупательский заказ доступен для смены оплаты только сотруднику с правом на этот заказ',async()=>{
     const owner={id:'1',epoch:'0'},admin={...owner,role:'admin'};
     const role='breeder',card={role,id:4,phone:phone(4),epoch:0};
-    const customer={role,subject:'u4',phone:card.phone,stamp:require('../history').stamp(card)};
+    const customer={role,subject:'u4',phone:card.phone,stamp:require('../history.cts').stamp(card)};
     const acting=orderScope({role,admin,customer,identity:{role,id:'acting.breeder',owner}},card);
     const staff=orderScope({role:'admin',identity:admin});
     const order=structuredClone(initial);
@@ -277,7 +277,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.equal(Number(stored.total_cents),801700);
     assert.equal((await get(session)).version,2);
     assert.equal(await get(client),null);
-    const view=await require('../v2Receipts').receipt(db,client,order.key,env,'token',null,null,true);
+    const view=await require('../v2Receipts.cts').receipt(db,client,order.key,env,'token',null,null,true);
     assert.ok(view.rendered.includes('Заказ № '+accepted.id));
     assert.doesNotMatch(view.rendered,/Исключить|deskEditor|Изменить заказ|Изменить оплату/);
   });

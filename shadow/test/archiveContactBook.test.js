@@ -8,7 +8,7 @@ const { list } = require('../../src/services/clientAddresses');
 
 async function setup(t) {
   if (process.env.NODE_ENV !== 'test' || !process.env.TEST_DATABASE_URL) {
-    const db = await require('../v2Memory').openMemory();
+    const db = await require('../v2Memory.cts').openMemory();
     t.after(() => db.close());
     return db;
   }

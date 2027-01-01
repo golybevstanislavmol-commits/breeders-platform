@@ -5,7 +5,7 @@ const https=require('node:https');
 const {randomUUID}=require('node:crypto');
 const {Readable}=require('node:stream');
 const {EventEmitter}=require('node:events');
-const {create}=require('../historyDirect');
+const {create}=require('../historyDirect.cts');
 
 const env={SHADOW_MODE:'mirror',SHADOW_ONEC_URL:'https://example.invalid/ut/odata/$metadata',
   SHADOW_ONEC_USER:'fixture',SHADOW_ONEC_PASSWORD:'fixture-password'};

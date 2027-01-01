@@ -22,6 +22,7 @@ export function breeds(value: unknown) {
   return result.length <= limit ? result : '';
 }
 
+export type KennelBreeds = { name: string; breeds: string };
 export type Pet = 'cat' | 'dog';
 export type Entry = string | [string, ...string[]];
 export type Item = { name: string; type: Pet | undefined; keys: string[] };

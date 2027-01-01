@@ -32,7 +32,9 @@ test('Генератор шоубоксов учитывает только од
   const output = execFileSync(process.execPath, [require.resolve('../catalogBoxes.mts'), single, first, second], {
     encoding: 'utf8'
   });
-  const rows = JSON.parse(output.split('module.exports=')[1].trim().slice(0, -1));
+  const generated = join(dir.path, 'catalogBoxData.cts');
+  writeFileSync(generated, output);
+  const rows = require(generated);
   assert.deepEqual(rows, [['2', 'D', 'Brand', 100, 6, '22'], ['10', 'A', 'Brand', 75, 28, '20']]);
 });
 

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {inspectSales}=require('../sales');
+const {inspectSales}=require('../sales.cts');
 
 const id='a0000000-0000-0000-0000-000000000001';
 const currency='b0000000-0000-0000-0000-000000000002';

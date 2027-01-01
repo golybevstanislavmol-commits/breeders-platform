@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {check}=require('../managerProbe');
-const {build}=require('../catalog');
-const {refresher}=require('../deskRefresh');
-const {preview}=require('../deskData');
+const {check}=require('../managerProbe.cts');
+const {build}=require('../catalog.cts');
+const {refresher}=require('../deskRefresh.cts');
+const {preview}=require('../deskData.cts');
 
 async function fixture(xml=false){
   const stores=['Варшавка','Краснодар'];

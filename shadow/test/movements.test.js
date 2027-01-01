@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {movements}=require('../movements');
+const {movements}=require('../movements.cts');
 const order='Document_ЗаказКлиента',link='Catalog_ОбъектыРасчетов',key='ОбъектРасчетов_Key';
 const ledger='AccumulationRegister_РасчетыСКлиентами_RecordType',rest='AccumulationRegister_РасчетыСКлиентами/Balance';
 const bank='Document_ПоступлениеБезналичныхДенежныхСредств',card='Document_ОперацияПоПлатежнойКарте';

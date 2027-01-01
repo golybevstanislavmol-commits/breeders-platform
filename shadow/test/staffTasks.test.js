@@ -3,10 +3,10 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
-const tasks=require('../staffTasks');
-const access=require('../liveAccess');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
+const tasks=require('../staffTasks.cts');
+const access=require('../liveAccess.cts');
 
 test('Задачи после одобрения, замещения и конверсия по первому заказу',async t=>{
   const db=await openMemory();

@@ -3,7 +3,7 @@ WORKDIR /srv/shadow
 COPY shadow/package.json shadow/package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
 COPY shadow/ui ./ui
-COPY shadow/checks/build.mjs ./checks/build.mjs
+COPY shadow/checks/build.mts ./checks/build.mts
 COPY shadow/tsconfig.json shadow/*.mts ./
 COPY src/delivery/geo.js /srv/src/delivery/geo.js
 RUN npm run build
@@ -20,7 +20,10 @@ COPY public ./public
 WORKDIR /srv/shadow
 COPY shadow/replay ./replay
 COPY shadow/brand ./brand
-COPY shadow/*.js shadow/*.mts shadow/*.css shadow/desktopPets.webp ./
+COPY shadow/*.cts shadow/*.mts shadow/*.css shadow/desktopPets.webp ./
 COPY --from=ui /srv/shadow/dist ./dist
-RUN node -e "require('./server');require('./kennelImport.mts');require('./v2Checkout').checkout().close()"
-CMD ["node", "server.js"]
+# Keep the existing Railway start command compatible with rollbacks. Node
+# follows the symlink and loads the same CommonJS TypeScript entry point.
+RUN ln -s server.cts server.js
+RUN node -e "require('./server.js');require('./kennelImport.mts');require('./v2Checkout.cts').checkout().close()"
+CMD ["node", "server.cts"]

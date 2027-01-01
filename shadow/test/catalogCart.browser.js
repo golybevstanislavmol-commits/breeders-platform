@@ -1,5 +1,5 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 
 // node --test test/catalogCart.browser.js
 // A real loopback server and a disposable account. Hold one write before
@@ -9,9 +9,9 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const {build}=require('../catalog');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const {build}=require('../catalog.cts');
 
 async function fixture(t,role,group=false){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));

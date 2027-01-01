@@ -1,5 +1,5 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {setup}=require('./actingFixture');

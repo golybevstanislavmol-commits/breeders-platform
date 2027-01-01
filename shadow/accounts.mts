@@ -96,7 +96,7 @@ export function create({ access, profiles, expire }: Options) {
     if (session.role !== 'admin' || session.identity.role !== 'admin') return send(403);
     const owner = principal(session.identity);
     if (!profiles || !owner?.id) return send(503);
-    const { frame, reactScreen }: Renderer = require('./view').helpers;
+    const { frame, reactScreen }: Renderer = require('./view.cts').helpers;
     if (post) {
       if (!localRole(b.role) || (b.action !== 'issue' && b.action !== 'revoke') ||
         Object.keys(b).some(k => !allowedFields.has(k))) return send(400);

@@ -1,10 +1,10 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {update,render,assets}=require('../logisticsPickup');
+const {update,render,assets}=require('../logisticsPickup.cts');
 const {config,dayOptions,deliveryPrice}=require('../../src/checkout');
 const {locations}=require('../../src/pickup');
-const {page:deskPage}=require('../desk');
+const {page:deskPage}=require('../desk.cts');
 const {shopScreen}=require('../dist/server.cjs');
 const {moscowDay}=require('../../src/delivery/runs');
 

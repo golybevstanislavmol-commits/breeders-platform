@@ -3,10 +3,10 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {base,assets}=require('../v2Checkout');
+const {base,assets}=require('../v2Checkout.cts');
 const {fixture,manager}=require('./changeFixture');
-const {page:deskPage}=require('../desk');
-const {linesOf}=require('../deskRepeat');
+const {page:deskPage}=require('../desk.cts');
+const {linesOf}=require('../deskRepeat.cts');
 
 test('Повтор берёт действующую скидку, подтверждает смену цены и сохраняет ручную цену при повторной отправке',async t=>{
   const origin='https://shadow.invalid';

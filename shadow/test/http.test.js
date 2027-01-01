@@ -2,9 +2,9 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openStore}=require('../store');
-const {validate}=require('../server');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {validate}=require('../server.cts');
+const {web}=require('../http.cts');
 const secret=()=>randomBytes(32).toString('base64url');
 const {ownerAccess}=require('../access.mts');
 const bcrypt=require('bcryptjs');
@@ -89,7 +89,7 @@ test('Готовность V2 ждёт локальные данные, посл
 });
 
 test('Состояние источников только у администратора, без текста внешних ошибок',()=>{
-  const render=(role,last)=>require('../view').cjm({role,token:'token',status:{training:false},
+  const render=(role,last)=>require('../view.cts').cjm({role,token:'token',status:{training:false},
     stock:{last,fresh:false,at:'2026-12-30T08:05:43Z'},snapshot:{xmlAt:'2026-12-25T11:06:16+03:00',xmlSource:'cache'}});
   assert.match(render('admin','HTTP403'),/30.12.2026, 11:05 МСК[\s\S]+HTTP 403[\s\S]+не подтверждена[\s\S]+сохранённая копия/);
   assert.doesNotMatch(render('lead','HTTP403'),/Источники данных|HTTP 403/);

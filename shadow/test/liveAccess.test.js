@@ -3,8 +3,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {create,validate,validateBuyer}=require('../liveAccess');
+const {openMemory}=require('../v2Memory.cts');
+const {create,validate,validateBuyer}=require('../liveAccess.cts');
 
 const phone=id=>'+7900000'+String(id).padStart(4,'0');
 // Only the configuration check sees this synthetic URL. All reads are injected

@@ -2,9 +2,9 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {build,orderable,withPrices}=require('../catalog');
-const {settings,configure,featureKey,search,productNavigation}=require('../catalogSearch');
-const {products}=require('../deskLookup');
+const {build,orderable,withPrices}=require('../catalog.cts');
+const {settings,configure,featureKey,search,productNavigation}=require('../catalogSearch.cts');
+const {products}=require('../deskLookup.cts');
 
 const size=featureKey('Размер породы'),purpose=featureKey('Назначение');
 const item=(id,features,props={})=>({
@@ -199,7 +199,7 @@ test('Все значения, включая длинные, повторные
 });
 
 test('Управление категориями и всеми XML-параметрами в админке, сохранение порядка и границы с подбором',()=>{
-  const s=xmlSample(),before=settings(s),{detailRows}=require('../catalogPreferences');
+  const s=xmlSample(),before=settings(s),{detailRows}=require('../catalogPreferences.cts');
   assert.equal(before.find(g=>g.key===dept).canDetail,false);
   assert.equal(before.find(g=>g.key===animal).canDetail,true);
   assert.ok(before.every(g=>g.enabled));
@@ -298,7 +298,7 @@ test('XML · ручная цена учитывается в фильтрах и
   assert.match(staff,/Цену назначит менеджер/);
   assert.doesNotMatch(staff,/dc-excluded|Товар снят с продажи/);
   assert.ok(base.excluded.some(p=>p.sku===manual.sku));
-  const {detailRows}=require('../catalogPreferences');
+  const {detailRows}=require('../catalogPreferences.cts');
   for(const role of ['owner','breeder'])for(const snapshot of [s,cart]){
     const all=search(snapshot,role,{});
     const run=query=>search(snapshot,role,query).list.map(p=>p.id);
@@ -321,7 +321,7 @@ test('XML · ручная цена учитывается в фильтрах и
 });
 
 test('Проверка снимка сравнивает одинаковые карточки без изменения настроек и вывода содержимого',async()=>{
-  const {check}=require('../catalogCheck');
+  const {check}=require('../catalogCheck.cts');
   const pack=(id,label)=>item(id,[],{xmlCatalog:{path:['Корма'],vendor:'Секрет',features:[['Тара',label]]}});
   const rows=Array.from({length:75},(_,i)=>pack(i+1,'Пакет'));
   const excluded=[{...pack(76,'Банка'),unpriced:true,active:false,cents:0}];

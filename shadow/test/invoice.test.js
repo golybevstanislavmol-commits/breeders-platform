@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {inspectInvoice}=require('../invoice');
+const {inspectInvoice}=require('../invoice.cts');
 const orderId='40000000-0000-0000-0000-000000000001';
 const billId='40000000-0000-0000-0000-000000000002';
 const product='40000000-0000-0000-0000-000000000003';

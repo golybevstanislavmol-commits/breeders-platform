@@ -2,9 +2,9 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const {checkout}=require('../v2Checkout');
-const {handle,size,last}=require('../shop');
+const {build}=require('../catalog.cts');
+const {checkout}=require('../v2Checkout.cts');
+const {handle,size,last}=require('../shop.cts');
 
 function fixture(kind='owner'){
   const row={id:11,sku:'P-11',name:'Корм <test>',brand:'Тест',pack:'3 кг',cents:103425,
@@ -400,7 +400,7 @@ test('Повтор покупки не переносит состав межд�
     assert.equal((await go('/cart',repeat)).status,409);
     p[k]=original;
   }
-  const raw=require('../catalog').forCheckout(snapshot)[0],original=raw.unit;
+  const raw=require('../catalog.cts').forCheckout(snapshot)[0],original=raw.unit;
   raw.unit=randomUUID();
   assert.equal((await go('/cart',repeat)).status,409);
   raw.unit=original;
@@ -768,7 +768,7 @@ test('Настройки и самовывоз в одном снимке. Но�
     assert.fail(sql);
   });
   const counts=()=>[connections,settings,zones,staff];
-  ctx.desk=require('../deskData').createDesk({SHADOW_SOURCE_URL:'postgres://reader:example@127.0.0.1/test'});
+  ctx.desk=require('../deskData.cts').createDesk({SHADOW_SOURCE_URL:'postgres://reader:example@127.0.0.1/test'});
   await add();
   const initial=await review();
   assert.deepEqual(counts(),[1,1,1,0]);
@@ -782,7 +782,7 @@ test('Настройки и самовывоз в одном снимке. Но�
   assert.match((await go('/checkout',{...next,expected_delivery:'0'})).body,/Пункт самовывоза изменился/);
   assert.deepEqual(counts(),[4,4,4,0]);
   assert.equal(purchases.length,0);
-  const options=await require('../desk').optionsFor(ctx.desk);
+  const options=await require('../desk.cts').optionsFor(ctx.desk);
   assert.deepEqual(counts(),[5,5,5,1]);
   assert.equal(options.managers[0].value,'3:2');
   assert.equal(options.settings.courier_price,300);

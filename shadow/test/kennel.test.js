@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {createServer,request}=require('node:http');
 const {readFileSync}=require('node:fs');
 const {PGlite}=require('@electric-sql/pglite');
-const {create,matches}=require('../kennel');
+const {create,matches}=require('../kennel.cts');
 
 test('Маршруты питомников не перехватывают оплату и другие разделы',()=>{
   for(const path of ['/app/site','/app/site/animals/new','/k/iris','/k/iris/apply?litter=12','/p/xxx-t.webp?v=2','/kennel.css?v=6'])
@@ -34,7 +34,7 @@ test('Питомник · черновик, публикация, фото, по
   await memory.exec(`CREATE TABLE import_state(singleton boolean PRIMARY KEY,version integer,counts jsonb);
     INSERT INTO import_state VALUES(true,1,'{}');
     INSERT INTO inquiries(user_id,name) VALUES(2,'Прежняя заявка')`);
-  for(let i=0;i<2;i++)await require('../siteDatabase').install(memory);
+  for(let i=0;i<2;i++)await require('../siteDatabase.cts').install(memory);
   assert.deepEqual((await memory.query(`SELECT consent_version,consent_at,consent_kennel_title,consent_owner_id
     FROM inquiries`)).rows,[{consent_version:null,consent_at:null,consent_kennel_title:null,consent_owner_id:null}]);
   const db={async query(...args){
@@ -57,8 +57,8 @@ test('Питомник · черновик, публикация, фото, по
   assert.equal(kennel.subdomain('iris.ligalap.ru'),true);
   for(const name of ['test.ligalap.ru','www.ligalap.ru','foo.iris.ligalap.ru','iris.ligalap.ru.other'])
     assert.equal(kennel.subdomain(name),false);
-  const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
-  const shadow=require('../http').web({store,kennel,sites:{health:()=>({ready:true})},training:true,
+  const store=require('../store.cts').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+  const shadow=require('../http.cts').web({store,kennel,sites:{health:()=>({ready:true})},training:true,
     publicHost:'example.invalid',access:{login:async()=>null,current:async()=>false},status:()=>({})});
   await new Promise(resolve=>shadow.listen(0,'127.0.0.1',resolve));
   t.after(()=>{shadow.close();shadow.closeAllConnections();store.close()});
@@ -180,7 +180,7 @@ test('Питомник · черновик, публикация, фото, по
     assert.match(checkbox,/\srequired\b/);
     assert.doesNotMatch(checkbox,/\schecked\b/);
     const read=name=>markup.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
-    assert.equal(read('consentVersion'),require('../privacy').versions.kennel);
+    assert.equal(read('consentVersion'),require('../privacy.cts').versions.kennel);
     return {consent:'1',consentVersion:read('consentVersion'),consentRecipient:read('consentRecipient')};
   }
   const fromChild={name:'Тест',email:'host@example.invalid',...agreement(await child('/apply?kid=1'))};

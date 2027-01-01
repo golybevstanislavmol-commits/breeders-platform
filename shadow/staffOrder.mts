@@ -5,7 +5,6 @@ import { normalize, phoneSearch } from './phoneRules.mts';
 import { order as assignedOrder, type AssignmentIndex, type Client } from './staffAssignment.mts';
 import { orderStatus, ORDER_STATUS } from '../src/orderStatus.js';
 import { paymentLabel } from '../src/paymentMethods.js';
-import { currentBalance, invoiceReason } from './replay/evidence.js';
 import { amounts } from './amount.mts';
 import { validDay } from '../src/delivery/runs.js';
 import { toHouse } from '../src/delivery/geo.js';
@@ -53,6 +52,10 @@ export type Entry = {
   statusLabel?: string; exchangeState?: string; paymentReason?: string;
   duplicate?: boolean; needsReview?: boolean; decided?: boolean;
 };
+const { currentBalance, invoiceReason }: {
+  currentBalance(row: Row): boolean;
+  invoiceReason(row: Row): keyof import('./replay/evidence.cts').Evidence['reasons'] | null;
+} = require('./replay/evidence.cts');
 type Index = AssignmentIndex & { contacts?: { size: number } };
 type Contact = Client & { subject: string; orders: readonly Entry[] };
 type NumberQuery = { pair?: boolean; site?: string | undefined; doc?: string; pricing?: string | undefined };
@@ -103,7 +106,7 @@ export function contactFor(index: Index | undefined, e: Entry | undefined) {
   if (!contacts) {
     contacts = new Map<string, Contact>();
     // Resolve the directory lazily, as it uses the history module itself.
-    const { directory }: { directory(index: Index): readonly Contact[] } = require('./clients');
+    const { directory }: { directory(index: Index): readonly Contact[] } = require('./clients.cts');
     for (const u of directory(index)) {
       if (u.subject.startsWith('c')) for (const order of u.orders) contacts.set(order.ref, u);
     }
@@ -118,7 +121,7 @@ function person(e: Entry, index?: Index): Person {
   const u = (e.uid == null ? undefined : index?.cards?.get(e.uid)) || (e.origin === 'archive' && contactFor(index, e)) ||
     (e.origin === 'draft' || e.origin === 'v2' ? e.contact : undefined);
   const subject = u ? (u.subject || 'u' + e.uid) : '';
-  const buyer: Pick<Client, 'name' | 'phone'> | undefined = r?.order && require('./view').helpers.buyerOf(r);
+  const buyer: Pick<Client, 'name' | 'phone'> | undefined = r?.order && require('./view.cts').helpers.buyerOf(r);
   return {
     subject, name: u?.name || legacy?.name || buyer?.name || r?.order?.details?.buyerName || '',
     kennel: u?.kennel || legacy?.kennel || b?.kennel || r?.order?.details?.kennel || '',
@@ -170,7 +173,7 @@ function settlement(e: Entry, provisional: boolean) {
   if (p) {
     const total = Number(p.total), paid = Number(p.paid), due = Number(p.due);
     const state = paid === 0 ? 'unpaid' : due === 0 ? 'paid' : due < 0 ? 'extra' : 'partial';
-    if (provisional || !currentBalance(r) || total !== e.total || total <= 0 || paid < 0 || total - paid !== due || p.state !== state ||
+    if (provisional || !r || !currentBalance(r) || total !== e.total || total <= 0 || paid < 0 || total - paid !== due || p.state !== state ||
       due > 0 && (bank?.state === 'paid' || related.payments?.some(a => a.bank_state === 'paid'))) return paidStates.review;
     return paidStates[state];
   }

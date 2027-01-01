@@ -1,6 +1,6 @@
 import { profilePages } from '../profilePages.mts';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { KennelBreeds } from '../kennelName.mts';
+import type { KennelBreeds } from '../applicationRules.mts';
 import { KennelNames } from './KennelNames';
 import { Icon, type Icons } from './Icon';
 import { EmailField, type EmailFieldProps } from './Legal';

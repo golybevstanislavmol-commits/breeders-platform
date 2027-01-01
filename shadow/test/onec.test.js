@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const https = require('node:https');
 const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
-const { createOnec } = require('../onec');
+const { createOnec } = require('../onec.cts');
 
 const ref = '00000000-2222-3333-4444-9999999999aa';
 const product = '00000000-2222-3333-4444-9999999999bb';
@@ -177,7 +177,7 @@ test('Расширенная сверка читает два документа
 });
 
 test('Счётчики GET ограничены пятью минутами, не содержат запросов и не меняют число обращений',async t=>{
-  const {metrics}=require('../onecRead');
+  const {metrics}=require('../onecRead.cts');
   let now=Date.parse('2050-01-01T12:00:00Z');
   t.mock.method(Date,'now',()=>now);
   const calls=fake(t,[page(order),page(bill),page(order),page(bill),
@@ -208,7 +208,7 @@ test('Счётчики GET ограничены пятью минутами, н�
 });
 
 test('Общая граница GET не допускает смену узла и ограничивает учёт повторов',async t=>{
-  const {reader,metrics}=require('../onecRead');
+  const {reader,metrics}=require('../onecRead.cts');
   t.mock.method(Date,'now',()=>Date.parse('2050-01-02T12:00:00Z'));
   const calls=fake(t,Array.from({length:1027},()=>page()));
   const options={source:'documents',check:assert.ok,maxBytes:1024};

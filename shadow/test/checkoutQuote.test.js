@@ -2,8 +2,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {checkout}=require('../v2Checkout');
-const {build}=require('../catalog');
+const {checkout}=require('../v2Checkout.cts');
+const {build}=require('../catalog.cts');
 const pricing=require('../discountPrice.mts');
 
 function fixture(size=2){

@@ -1,11 +1,11 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
-const {web}=require('../http');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
+const {web}=require('../http.cts');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
 const roles=require('../roles.mts');
 
 function fixture(t,xml=false){
@@ -291,9 +291,9 @@ test('Шесть изолированных логинов. Доступы вы�
 });
 test('Проверка выпуска не публикует данные клиентов и не сохраняет покупки',async t=>{
   const ctx=fixture(t);
-  const checkout=require('../v2Checkout').checkout();
+  const checkout=require('../v2Checkout.cts').checkout();
   t.after(()=>checkout.close());
-  const flags=await require('../roleChecks').check({...ctx,checkout});
+  const flags=await require('../roleChecks.cts').check({...ctx,checkout});
   assert.deepEqual(Object.keys(flags).sort(),[...roles.names,...roles.names.map(role=>role+'Account'),
     'previewRoles','previewCustomer','previewExit','ownerCities','breederCities','ownerCart','breederCart',
     'roleLogin','managerDefaults','leadDefaults','archivePhone','orderDetail','ownerProfile','breederProfile','ownerPurchase','breederPurchase','ownerSupply','breederSupply','applicationReview','isolated','singleRole','revocation'].sort());
@@ -306,7 +306,7 @@ test('Проверка выпуска не публикует данные кл�
 
 test('Проверка кабинетов разделяет свои заказы и заказы коллег, включая отсутствие назначений',async t=>{
   const ctx=fixture(t),{store}=ctx;
-  const checkout=require('../v2Checkout').checkout();
+  const checkout=require('../v2Checkout.cts').checkout();
   t.after(()=>checkout.close());
   const base=store.get('17'),buyer={...base.related.buyer,role:'breeder',verified:[]};
   const managers=[{id:10,name:'Сотрудник'},{id:11,name:'Коллега'}];
@@ -314,10 +314,10 @@ test('Проверка кабинетов разделяет свои заказ
     order:{...base.order,id:17+n,onec_manager_id:id,created_at:new Date(2026,11,10+n).toISOString()}})));
   store.publish({count:2,readOnly:true,source:'test'},new Date().toISOString());
   for(const group of [managers,[]]){
-    const index=require('../history').compile({customers:[buyer],contacts:[],managers:group,
+    const index=require('../history.cts').compile({customers:[buyer],contacts:[],managers:group,
       orders:[],owners:new Map()},store);
     assert.equal(index.visible.length,2);
-    const flags=await require('../roleChecks').check({...ctx,checkout,index});
+    const flags=await require('../roleChecks.cts').check({...ctx,checkout,index});
     for(const role of ['manager','lead','admin'])assert.equal(flags[role+'Account'],true,role);
   }
   assert.equal(store.trials().length,0);
@@ -326,11 +326,11 @@ test('Проверка кабинетов разделяет свои заказ
 test('Проверка ролей учитывает XML, склад и действующий тариф для товара под обеспечение',async t=>{
   const ctx=fixture(t,true);
   const {desk,snapshot,store}=ctx;
-  const checkout=require('../v2Checkout').checkout();
+  const checkout=require('../v2Checkout.cts').checkout();
   t.after(()=>checkout.close());
   const terms=require('../deskTerms.mts');
   const settings=terms.config({paymentOptionsVersion:3,payments:['online'],courier_price:250,free_from:5000});
-  assert.equal(require('../catalogSearch').search(snapshot,'owner',{}).xml,true);
+  assert.equal(require('../catalogSearch.cts').search(snapshot,'owner',{}).xml,true);
   const options=await desk.options(),checked=[];
   desk.terms={settings:async()=>settings,quote:async()=>({quote:{price:250,dates:[]}}),
     validate:async(b,goods,entry)=>{
@@ -339,7 +339,7 @@ test('Проверка ролей учитывает XML, склад и дейс
     }};
   for(const pickup of [[],[{point:'Варшавка',city:'Москва',address:'Пример, 7'}]]){
     desk.options=async()=>({...options,pickup});
-    const flags=await require('../roleChecks').check({...ctx,checkout});
+    const flags=await require('../roleChecks.cts').check({...ctx,checkout});
     assert.deepEqual(Object.keys(flags).filter(k=>!flags[k]),[]);
     assert.equal(store.trials().length,0);
   }

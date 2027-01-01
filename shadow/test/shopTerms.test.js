@@ -3,10 +3,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {checkout}=require('../v2Checkout');
-const {build}=require('../catalog');
+const {checkout}=require('../v2Checkout.cts');
+const {build}=require('../catalog.cts');
 const {create}=require('../deskTerms.mts');
-const {handle,size}=require('../shop');
+const {handle,size}=require('../shop.cts');
 const {moscowDay}=require('../../src/delivery/runs');
 
 const prepaid='custom_p_0000000000000001',disabled='custom_r_0000000000000002';
@@ -117,7 +117,7 @@ test('Комментарий покупателя хранится в заказ
     const draft=trial.session.shop.history[0];
     assert.equal(draft.orderNote,'Для щенка\nМожно позвонить');
     assert.equal(draft.addr_note,form.addr_note);
-    const card=require('../customerHistory').card(trial.session,draft,role).content;
+    const card=require('../customerHistory.cts').card(trial.session,draft,role).content;
     assert.match(card,/Для щенка\nМожно позвонить/);
     assert.match(card,/Вторая дверь/);
     assert.equal((await trial.go('/cart',{action:'repeat',id:String(draft.number),key:draft.repeatKey})).location,'/cart');

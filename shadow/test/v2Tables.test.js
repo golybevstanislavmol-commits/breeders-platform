@@ -3,12 +3,12 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {PGlite}=require('@electric-sql/pglite');
 const {Client}=require('pg');
-const {tables}=require('../v2Tables');
-const {copyOnce}=require('../v2Import');
-const {openMemory}=require('../v2Memory');
-const {readHistory}=require('../historySource');
-const {validateBuyer}=require('../liveAccess');
-const source=require('../source');
+const {tables}=require('../v2Tables.cts');
+const {copyOnce}=require('../v2Import.cts');
+const {openMemory}=require('../v2Memory.cts');
+const {readHistory}=require('../historySource.cts');
+const {validateBuyer}=require('../liveAccess.cts');
+const source=require('../source.cts');
 
 test('Переносятся только явно разрешённые поля. Нет сессий, очередей, кодов входа и платёжных ссылок',()=>{
   for(const name of ['session','sessions','login_attempts','phone_challenges','iam_sms_outbox','ord_attempts',
@@ -129,7 +129,7 @@ test('Синтетическая копия V1 в отдельную памят�
   assert.equal(h.orders[0].street,'Улица, 1');
   assert.equal(h.orders[0].lines[0].price,11.25);
   for(const n of [3,4,5,8])assert.ok(h.blockedRefs.has(uuid(n)));
-  const desk=require('../deskBuyers').create(reader(dst));
+  const desk=require('../deskBuyers.cts').create(reader(dst));
   assert.equal((await desk.clients({q:'100',query:require('../staffOrder.mts').numberQuery('100'),ids:[]})).items[0].subject,'u1');
   assert.equal((await desk.addresses('u1')).items[0].city,'Москва');
   assert.equal((await desk.archive('a1','u1')).items[0].qty,2);

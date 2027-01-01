@@ -2,9 +2,9 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {client,clients,addresses,resolveBuyer,products}=require('../deskLookup');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {client,clients,addresses,resolveBuyer,products}=require('../deskLookup.cts');
 
 const phone='+79000000001',stamp='2026-12-29T00:00:00.000Z';
 function order(id,{uid=27,buyer={},details={},order={}}={}){

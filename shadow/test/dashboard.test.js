@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {show}=require('../dashboard');
-const {application}=require('../cabinets');
+const {show}=require('../dashboard.cts');
+const {application}=require('../cabinets.cts');
 function fixture(role) {
   const profile={role,token:'csrf',personal:{entries:[],favorites:[]}};
   const snapshot={readOnly:true,products:[{id:3,sku:'sample',name:'Корм & коты',pack:'4 кг',linked:true,owner:100,breeder:100},
@@ -125,7 +125,7 @@ test('Для всех ролей выход доступен только в к�
   for(const role of roles.names){
     const {profile,render}=account(role);
     const body=render();
-    const other=roles.staff(role)?require('../view').list({status:{},rows:[],total:0,role,token:profile.token}):
+    const other=roles.staff(role)?require('../view.cts').list({status:{},rows:[],total:0,role,token:profile.token}):
       fixture(role).go(role==='applicant'?'/club':'/profile').body;
     for(const page of [body,other]){
       const header=page.match(/<header\b[^]*?<\/header>/)?.[0];

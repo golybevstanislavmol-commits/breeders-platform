@@ -3,10 +3,10 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http');
 const {randomBytes}=require('node:crypto');
-const {web}=require('../http');
-const {discrepancy}=require('../replay/discrepancy');
-const {begin,observe,finish,aggregate,keys}=require('../replay/research');
-const {detail}=require('../view');
+const {web}=require('../http.cts');
+const {discrepancy}=require('../replay/discrepancy.cts');
+const {begin,observe,finish,aggregate,keys}=require('../replay/research.cts');
+const {detail}=require('../view.cts');
 const stamp='2026-12-29T01:00:00.000Z';
 function order(){
   return {id:'72',revision:3,order:{id:72,status:'delivered',total:1800,items:[{sku:'L1',qty:1,price:1800}]},
@@ -91,8 +91,8 @@ test('Unchanged quantity in the legacy journal is a price change, only exact sum
   assert.equal(discrepancy(row,[]).changed.items,undefined);
 });
 test('Review groups never expose references and do not mix amounts from different orders',async()=>{
-  const {prepare,run,stats,receipts}=require('../replay/archiveReview');
-  const {inspectPrices}=require('../replay/priceHistory');
+  const {prepare,run,stats,receipts}=require('../replay/archiveReview.cts');
+  const {inspectPrices}=require('../replay/priceHistory.cts');
   const ref='70000000-0000-0000-0000-000000000001',number='00УТ-00022';
   const item={Номенклатура_Key:ref,Упаковка_Key:ref,ВидЦены_Key:ref,Цена:60,Сумма:120,Отменено:false};
   const doc={Ref_Key:ref,Number:number,СуммаДокумента:120,Posted:true,DeletionMark:false,Товары:[item]};
@@ -129,5 +129,5 @@ test('Legacy quantity edits without a structured item are traced and the warehou
   assert.match(page,/Сверить счёт/);
   assert.match(page,/Отгружен/);
   assert.match(page,/Артикул A4 · 4 → 3 шт./);
-  assert.equal(require('../replay/history').historyEvidence(row,[]).cues['RET-03'].cue,'quantityCut');
+  assert.equal(require('../replay/history.cts').historyEvidence(row,[]).cues['RET-03'].cue,'quantityCut');
 });

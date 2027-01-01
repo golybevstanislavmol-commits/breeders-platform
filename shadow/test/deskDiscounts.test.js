@@ -3,10 +3,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const lookup=require('../deskLookup');
-const form=require('../desk');
-const {checkout}=require('../v2Checkout');
+const {build}=require('../catalog.cts');
+const lookup=require('../deskLookup.cts');
+const form=require('../desk.cts');
+const {checkout}=require('../v2Checkout.cts');
 
 const item={id:1,sku:'34200059',pack:'17 кг'};
 const priced={...item,price:101.05,qty:3},manual={id:2,sku:'34100028',price:0,qty:1,customPrice:'8017,77'};
@@ -128,7 +128,7 @@ test('Редактор сохраняет согласованную акцию 
   desk.terms={validate:async()=>({workerPayment:'qr_cash',payment:'qr_cash',fee:0})};
   const store={profiles:new Map(),currentOrders:()=>[]};
   const winner={...discounts[0],id:randomUUID(),percent:15};
-  const repeat=require('../deskRepeat');
+  const repeat=require('../deskRepeat.cts');
   async function place(line,campaigns,edit,street='Дом 1'){
     form.page(options,session,client,edit,campaigns);
     const key=Array.from(session.forms.keys()).at(-1);

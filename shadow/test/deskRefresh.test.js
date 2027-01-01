@@ -2,8 +2,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {refresher}=require('../deskRefresh');
-const {build}=require('../catalog');
+const {refresher}=require('../deskRefresh.cts');
+const {build}=require('../catalog.cts');
 
 const stores=['Варшавка','СПБ'];
 const pack=(id,unpriced)=>({id,sku:String(id),active:!unpriced,linked:true,unpriced,
@@ -101,7 +101,7 @@ test('Сроки годности только из доступных сери�
 });
 
 test('Зашифрованный снимок переживает перезапуск. Новый склад и новая фасовка не получают чужих серий',async t=>{
-  const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+  const store=require('../store.cts').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
   t.after(()=>store.close());
   const p=pack(1,false),z=pack(2,true),snapshot=report(p,z);
   const expires=require('../../src/delivery/runs').moscowDay(12);

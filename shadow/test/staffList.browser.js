@@ -5,8 +5,8 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
 
 test('Заказы коллеги из кабинета, списка отдела и поиска клиентов',async t=>{
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -19,7 +19,7 @@ test('Заказы коллеги из кабинета, списка отдел
       status:'new',created_at:new Date(Date.UTC(2027,0,30-n)).toISOString()}}));
   store.page(rows);store.publish({count:rows.length,readOnly:true,source:'test'},new Date().toISOString());
   const original=store.get('44');
-  const history=require('../historySync').create(store,{},{
+  const history=require('../historySync.cts').create(store,{},{
     load:async()=>({customers:[buyer],orders:[],contacts:[],managers,owners:new Map([['u15',{id:10}]])}),direct:{refresh:async x=>x}});
   await history.refresh();
   const identity=role=>({live:true,id:'10',epoch:'4',staffEpoch:'2',version:'fixture',role});

@@ -2,11 +2,11 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const {web}=require('../http');
-const {openStore}=require('../store');
-const {create,matches}=require('../logistics');
-const geo=require('../logisticsGeo');
+const {openMemory}=require('../v2Memory.cts');
+const {web}=require('../http.cts');
+const {openStore}=require('../store.cts');
+const {create,matches}=require('../logistics.cts');
+const geo=require('../logisticsGeo.cts');
 const {allowed}=require('../roles.mts');
 
 const zone={id:'central',name:'Внутри кольца',warehouse:'Москва',active:true,
@@ -109,7 +109,7 @@ test('Зоны и самовывоз в изолированной V2. Пров�
   assert.ok(current.zones.enabled);
   assert.equal(current.zones.zones[0].price,250.75);
   await db.query('CREATE SCHEMA v2');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   const result=await logistics.probe({
     terms:require('../deskTerms.mts').create(fn=>fn(db),{}),
     options:async()=>({pickup:[{point:'Варшавка'}]})
@@ -134,7 +134,7 @@ test('Зоны и самовывоз в изолированной V2. Пров�
 
 test('Экран карты сохраняет исходные кольца и передаёт только доступность провайдеров',()=>{
   const {mkadTemplate,ckadTemplate}=require('../../src/delivery/config');
-  const {render,assets}=require('../logisticsMap');
+  const {render,assets}=require('../logisticsMap.cts');
   const mkad=mkadTemplate(),ckad=ckadTemplate();
   const edited={...ckad,polygon:zone.polygon,name:'Рейс «А» <1> & "Б"'};
   const config={enabled:true,zones:[mkad,edited]};

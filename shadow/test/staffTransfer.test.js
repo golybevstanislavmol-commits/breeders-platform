@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const {install,transaction}=require('../v2Ledger');
-const {summary,disable,links}=require('../staffTransfer');
-const tasks=require('../staffTasks');
+const {openMemory}=require('../v2Memory.cts');
+const {install,transaction}=require('../v2Ledger.cts');
+const {summary,disable,links}=require('../staffTransfer.cts');
+const tasks=require('../staffTasks.cts');
 const admin={role:'admin',token:'test',identity:{role:'admin',epoch:'0',id:'1'}};
 
 test('Передача клиентов при отключении сохраняет историю, срок и попытки связи',async t=>{
@@ -14,7 +14,7 @@ test('Передача клиентов при отключении сохран
   await db.exec('CREATE SCHEMA v2');
   await install(db);
   const phone=n=>'+7900000'+String(n).padStart(4,'0');
-  const auth=require('../liveAccess').create({SHADOW_MODE:'mirror',
+  const auth=require('../liveAccess.cts').create({SHADOW_MODE:'mirror',
     SHADOW_SOURCE_URL:'postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2',
     SHADOW_LIVE_URL:'postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2',
     SHADOW_PHONE:phone(1)},{read:work=>work(db)});
@@ -83,10 +83,10 @@ test('Передача клиентов при отключении сохран
 });
 
 test('Ссылка сотрудника использует действующий фильтр раздела клиентов',async()=>{
-  const index=require('../history').compile({customers:[5,6].map(id=>({id,name:'Клиент '+id,phone:'+7900000000'+id})),
+  const index=require('../history.cts').compile({customers:[5,6].map(id=>({id,name:'Клиент '+id,phone:'+7900000000'+id})),
     orders:[],contacts:[],managers:[{id:2,name:'Имя 2'},{id:3,name:'Имя 3'}],
     owners:new Map([['u5',{id:2}],['u6',{id:3}]])},{profiles:new Map(),currentOrders:()=>[]});
-  const show=session=>require('../staffList').handle({index,session,kind:'clients',employee:'2',
+  const show=session=>require('../staffList.cts').handle({index,session,kind:'clients',employee:'2',
     send:(status,page)=>({status,page})});
   const {status,page}=await show(admin);
   assert.equal(status,200);

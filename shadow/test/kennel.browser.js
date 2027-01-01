@@ -27,7 +27,7 @@ test('Питомник · общая форма, подтверждение, а�
     consent:{version:'version',proof:'proof'},litters:[]});
   const litter=siteViews.publicLitter({s:site,base:origin,l:{id:7,status:'born',available:2},
     photos:[{key:'adult'}],kids:['iris','mars'].map((name,i)=>({name,id:i+1,status:'available',sex:'f',photos:[name,name+'-next']}))});
-  const styles={'/v2Base.css':readFileSync(__dirname+'/../../public/style.css'),'/style.css':require('../styles').css,
+  const styles={'/v2Base.css':readFileSync(__dirname+'/../../public/style.css'),'/style.css':require('../styles.cts').css,
     '/kennel.css':readFileSync(__dirname+'/../../public/kennel.css'),'/kennel-cabinet.css':readFileSync(__dirname+'/../kennel.css'),
     '/shadow-shell.css':readFileSync(__dirname+'/../shell.css')};
   const scripts={'/uiRuntime.js':read('runtime'),'/kennel.js':read('kennel'),'/deskPhone.js':read('phone')};

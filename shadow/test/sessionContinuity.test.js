@@ -6,8 +6,8 @@ const {mkdtempSync,readFileSync,rmSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {request}=require('node:http');
-const {openStore}=require('../store');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
 const roles=require('../roles.mts');
 
 const day=86400000;

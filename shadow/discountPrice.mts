@@ -58,7 +58,7 @@ type Catalog = {
 const require = createRequire(import.meta.url);
 
 export function active(store: Store, now = Date.now()): SavedCampaign[] {
-  const admin: { read(store: Store): { campaigns: SavedCampaign[] } } = require('./discountAdmin');
+  const admin: { read(store: Store): { campaigns: SavedCampaign[] } } = require('./discountAdmin.cts');
   const { campaigns } = admin.read(store);
   return campaigns.filter(c => c.stoppedAt == null && c.start <= now && now < c.end);
 }
@@ -68,7 +68,7 @@ const snapshots = new WeakMap<Snapshot, Map<Scope, { stamp: string; value: Snaps
 
 export function project(snapshot: Snapshot, campaigns: readonly Campaign[] | null | undefined, role: ShopperRole | StaffRole): Snapshot {
   if (!campaigns?.length) return snapshot;
-  const catalog: Catalog = require('./catalog');
+  const catalog: Catalog = require('./catalog.cts');
   if (!catalog.ready(snapshot)) return snapshot;
   const forStaff = staff(role);
   const scope = forStaff ? 'staff' : role;

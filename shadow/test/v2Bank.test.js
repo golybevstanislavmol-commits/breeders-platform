@@ -3,8 +3,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {PGlite}=require('@electric-sql/pglite');
-const ledger=require('../v2Ledger');
-const {create,install}=require('../v2Bank');
+const ledger=require('../v2Ledger.cts');
+const {create,install}=require('../v2Bank.cts');
 const root='https://ll-shadow-production.up.railway.app';
 const env={V2_SBER_ENABLED:'1',V2_SBER_USERNAME:'test-terminal-v2',V2_SBER_PASSWORD:'secret-pass',
   V2_SBER_SECRET:randomUUID(),SBER_PROD_USERNAME:'wrong',SBER_PROD_PASSWORD:'wrong',

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {team,application,reviewApplication}=require('../cabinets');
+const {team,application,reviewApplication}=require('../cabinets.cts');
 const send=(code,html)=>({code,html:html?.replaceAll('\u00a0',' ')});
 const redirect=location=>({code:303,location});
 const session=role=>({role,token:'csrf-sample'});

@@ -1,9 +1,9 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {synchronizer}=require('../sync');
-const {web}=require('../http');
-const {build,summary,mediaSample}=require('../catalog');
+const {synchronizer}=require('../sync.cts');
+const {web}=require('../http.cts');
+const {build,summary,mediaSample}=require('../catalog.cts');
 const src='https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg';
 const product={id:11,name:'Курица',brand:'Тест',pack:'85 г × 24',sku:'C-24',variant_group:1,in_stock:true,
   image:src.replace('970','400'),images:[src],cents:'123499',onec_ref:'internal',secret:'not for output'};

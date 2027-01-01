@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {eligibility}=require('../siteEligibility');
+const {eligibility}=require('../siteEligibility.cts');
 const ref='a9ad3044-9f5e-48e0-937e-d76491b573f8',bill='e14f3d35-211a-4d6d-b36d-c457f7e62a12';
 
 function site(){
@@ -116,7 +116,7 @@ test('На независимой БД дата импорта подтверж�
   t.mock.method(Client.prototype,'query',(sql,params)=>db.query(sql,params));
   async function sample(independent=true){
     const rows=[];
-    await require('../source').scan('postgresql://reader:pw@example.invalid/copy',page=>rows.push(...page),{independent});
+    await require('../source.cts').scan('postgresql://reader:pw@example.invalid/copy',page=>rows.push(...page),{independent});
     const p=rows[0].related.ut_payment;
     assert.equal(p.stale,true);
     assert.equal(p.checked_at,undefined);
@@ -133,7 +133,7 @@ test('На независимой БД дата импорта подтверж�
 });
 
 test('Смена оплаты фиксирует только способ для остатка. Запоздалый банк, другой статус и отзыв прав останавливают сохранение',async()=>{
-  const commands=require('../orderChanges');
+  const commands=require('../orderChanges.cts');
   const row=linked(),buyer={id:9,name:'Тест',phone:'+79000000001'};
   row.related.buyer=buyer;
   Object.assign(row.related.ut_payment,{paid:'80000',due:'22400',state:'partial'});
@@ -147,7 +147,7 @@ test('Смена оплаты фиксирует только способ дл�
   const key='site-10',s=await commands.load(ctx,key);
   assert.equal(s.canEdit,false);
   assert.equal(s.due,22400);
-  assert.match(require('../orderChangeView').actions(s,'token').content,/остатка · 224/);
+  assert.match(require('../orderChangeView.cts').actions(s,'token').content,/остатка · 224/);
   const pay=()=>commands.payment(ctx,{order:key,proof:commands.proof(s),payment:'online'},code=>code,url=>url);
   row.related.payments.push({bank_state:'pending'});
   assert.equal(await pay(),409);

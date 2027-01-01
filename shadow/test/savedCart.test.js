@@ -1,5 +1,5 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 // Only loopback HTTP, synthetic customers and a private, disposable SQLite file.
 const test=require('node:test');
 const assert=require('node:assert/strict');
@@ -8,9 +8,9 @@ const {mkdtempSync,rmSync}=require('node:fs');
 const {tmpdir}=require('node:os');
 const {join}=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {web}=require('../http.cts');
 
 async function fixture(t){
   const dir=mkdtempSync(join(tmpdir(),'ll-saved-cart-')),file=join(dir,'mirror.sqlite');
@@ -41,7 +41,7 @@ async function fixture(t){
     const port=server?.address().port||0;
     await close();
     store=openStore(file,secret);
-    const history=require('../historySync').create(store,{},{
+    const history=require('../historySync.cts').create(store,{},{
       load:async()=>({customers,orders:[],contacts:[],managers:[]}),direct:{refresh:async x=>x}});
     await history.refresh();
     assert.equal(history.state(),'ready');
@@ -209,7 +209,7 @@ test('Повтор №100 сохраняет фасовку 34100028 без це
     const key='personal/'+role;
     const account=()=>({role,identity:{version:'v1'},profile:{role,token:randomUUID()}});
     const first=account(),second=account();
-    const visit=(user,fields,path='/cart')=>require('../shop').handle({
+    const visit=(user,fields,path='/cart')=>require('../shop.cts').handle({
       session:user.profile,role,kind:role,storage:attach(user,key),snapshot,current:()=>true,
       path,post:!!fields,b:fields&&{token:user.profile.token,kind:role,...fields},
       checkout:{place:()=>assert.fail('До назначения цены не запускаем платное оформление')},
@@ -346,7 +346,7 @@ test('Приглашение и рабочий вход одного покуп�
   const {visit,login,customers,add,check}=await fixture(t);
   const [buyer]=customers;
   const grant=await visit('/history/access',200,await login('root'),{action:'issue',version:'none',
-    uid:buyer.id,role:buyer.role,stamp:require('../history').stamp(buyer)});
+    uid:buyer.id,role:buyer.role,stamp:require('../history.cts').stamp(buyer)});
   const password=issuedPassword(grant.body);
   const personal=()=>login('customer.'+buyer.id,password);
   await add(await personal(),'breeder');

@@ -4,11 +4,11 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const access=require('../liveAccess');
-const {stamp}=require('../history');
-const {install}=require('../v2Ledger');
-const {buyerHistory,staffHistory,receipt}=require('../v2Receipts');
-const {openMemory}=require('../v2Memory');
+const access=require('../liveAccess.cts');
+const {stamp}=require('../history.cts');
+const {install}=require('../v2Ledger.cts');
+const {buyerHistory,staffHistory,receipt}=require('../v2Receipts.cts');
+const {openMemory}=require('../v2Memory.cts');
 
 test('V2. Просмотр заказов отдела и персональные права на действия',async t=>{
   const db=await openMemory();
@@ -69,7 +69,7 @@ test('V2. Просмотр заказов отдела и персональны
   const bank={offer:async(client,id)=>{assert.equal(client,db);calls.push(id);return offer}};
   const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce');
 
-  const index=require('../history').compile({customers:[4,5].map(id=>({
+  const index=require('../history.cts').compile({customers:[4,5].map(id=>({
     id,phone:phone(id),role:id===4?'breeder':'owner',name:'Имя '+id
   })),orders:[],contacts:[],managers:[]},{profiles:new Map(),currentOrders:()=>[]});
   await t.test('URL без авторизации, чужой заказ, учебные логины и подмена роли не раскрывают данные или ссылку',async()=>{
@@ -190,7 +190,7 @@ test('V2. Просмотр заказов отдела и персональны
     await db.query("UPDATE v2.orders SET channel='shop',actor_role='breeder' WHERE id=108");
     const directory={...index,owners:new Map([['u4',{id:3}]]),
       managers:new Map([2,3,6].map(id=>[id,{id,name:'Имя '+id}]))};
-    const {select,read}=require('../staffList');
+    const {select,read}=require('../staffList.cts');
     for(const session of [manager,stranger,author,{identity:admin,role:'admin'}]){
       const team=await staffHistory(db,session,directory,env);
       assert.equal(team.visible.length,4);
@@ -208,12 +208,12 @@ test('V2. Просмотр заказов отдела и персональны
 
   await t.test('Единый список в обратном порядке, без чужих заказов и внутренних комментариев',async()=>{
     const list=await buyerHistory(db,owner,index,env);
-    const rows=require('../history').purchases(list,5,null);
+    const rows=require('../history.cts').purchases(list,5,null);
     assert.deepEqual(rows.map(x=>x.ref),['v103','v102']);
     assert.equal(rows[1].provisional,true);
     assert.match(rows[0].address,/Пункт выдачи 5/);
     assert.doesNotMatch(JSON.stringify(rows),/Тестовая|Покупатель|только для отдела|7900000/);
-    const block=require('../customerHistory').view({role:'owner',purchases:rows},'owner').content;
+    const block=require('../customerHistory.cts').view({role:'owner',purchases:rows},'owner').content;
     assert.ok(block.includes('/v2/orders/'+other));
     assert.ok(!block.includes('/v2/orders/'+key));
     assert.match(block,/Без доставки/);

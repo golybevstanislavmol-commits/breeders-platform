@@ -7,10 +7,10 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {openMemory}=require('../v2Memory');
-const {web}=require('../http');
-const {create}=require('../logistics');
+const {openStore}=require('../store.cts');
+const {openMemory}=require('../v2Memory.cts');
+const {web}=require('../http.cts');
+const {create}=require('../logistics.cts');
 
 async function fixture(t){
   const db=await openMemory();
@@ -28,7 +28,7 @@ async function fixture(t){
     await db.close();
   });
   await db.query('CREATE SCHEMA v2');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
     courier:true,courier_price:200,payments:['online'],paymentOptionsVersion:3,days:4
   })]);

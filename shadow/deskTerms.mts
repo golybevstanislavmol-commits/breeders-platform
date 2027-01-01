@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { configure } from '../src/paymentSettings.js';
 import { load } from '../src/delivery/config.js';
 import { createRequire } from 'node:module';
-import logisticsGeo from './logisticsGeo.js';
 import {
   dayOptions, deliveryPrice, editPaymentConfig, moscowDay, onReceipt, paymentOption, validDay, warehouseLabel
 } from './checkoutTerms.mts';
@@ -45,11 +44,12 @@ type Directory = { divisions: { id: string; name: string }[]; defaults: Record<s
 type WarehouseSettings = { ONEC_PICKUP_WAREHOUSES: string | undefined };
 type Routing = { method: string | undefined; division?: { name: string } };
 const require = createRequire(import.meta.url);
+const logisticsGeo: import('./logisticsGeo.cts').Module = require('./logisticsGeo.cts');
 const { createOnec }: {
   createOnec(options: { url: string; user: string | undefined; password: string | undefined }): {
     directory(config: WarehouseSettings): Promise<Directory>;
   };
-} = require('./onec');
+} = require('./onec.cts');
 const routing: {
   apply(details: Routing, body: { orderWarehouse: string | undefined }, order: object,
     get: () => Promise<Directory>, settings: WarehouseSettings): Promise<string | undefined>;

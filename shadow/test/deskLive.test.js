@@ -5,7 +5,7 @@ const https=require('node:https');
 const {randomUUID}=require('node:crypto');
 const {Readable}=require('node:stream');
 const {EventEmitter}=require('node:events');
-const {createInventory}=require('../deskLive');
+const {createInventory}=require('../deskLive.cts');
 const {zero}=require('../../src/onec/identity');
 const {forProduct}=require('../../src/deskSeries');
 

@@ -36,7 +36,7 @@ type Renderer = {
 };
 
 const require = createRequire(import.meta.url);
-const { reactScreen, frame }: Renderer = require('./view').helpers;
+const { reactScreen, frame }: Renderer = require('./view.cts').helpers;
 
 function binding({ role, identity }: Account) {
   if (!isManager(role) || !identity?.id || identity.role !== role || !identity.version) return null;

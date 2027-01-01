@@ -1,5 +1,5 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 
 // node --test test/shopJourney.browser.js
 // The real HTTP handlers, cart store and trial checkout run on loopback.
@@ -9,9 +9,9 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {web}=require('../http.cts');
 const {create}=require('../accounts.mts');
 const {title}=require('../roles.mts');
 
@@ -388,7 +388,7 @@ test('Единая шапка магазина · кабинет, профиль
       });
       const [links,inline,first,bytes]=await historyCSS();
       assert.deepEqual([links,inline],[1,0]);
-      assert.ok(first>0&&bytes===Buffer.byteLength(require('../styles').purchases));
+      assert.ok(first>0&&bytes===Buffer.byteLength(require('../styles.cts').purchases));
       await navigate('/cart');
       await navigate('/purchases');
       assert.deepEqual(await historyCSS(),[1,0,0,bytes],'Повторный переход не скачивает стили заново');

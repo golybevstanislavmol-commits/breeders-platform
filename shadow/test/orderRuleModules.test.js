@@ -32,7 +32,7 @@ test('Ручная цена и зафиксированная сумма не п
 
 test('Смена цвета и роли обновляет представление скидки, исходный каталог не меняется', () => {
   const item = { id: 4, sku: 'S4', pack: '1 кг' };
-  const source = require('../catalog').build({
+  const source = require('../catalog.cts').build({
     readOnly: true, source: 'test', expected: 1, rows: [{ ...item, name: 'Корм', linked: true, cents: 1100 }]
   }, 'test', 1);
   const campaign = {

@@ -149,7 +149,7 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
   // Warm just the first screen and common phone sizes. An open catalogue
   // takes precedence over warming. Other packs are prepared on first use.
   async function warm(snapshot: Snapshot) {
-    const { list }: { list: Product[] } = require('./catalogSearch.js').search(snapshot, 'breeder', {});
+    const { list }: { list: Product[] } = require('./catalogSearch.cts').search(snapshot, 'breeder', {});
     for (const product of list.slice(0, 12)) {
       if (closed || pending.size >= 6) return;
       const src = gallery(product)[0];

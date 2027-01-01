@@ -8,10 +8,10 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openMemory}=require('../v2Memory');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const {base}=require('../v2Checkout');
+const {openMemory}=require('../v2Memory.cts');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const {base}=require('../v2Checkout.cts');
 
 const phone=n=>'+7900000'+String(n).padStart(4,'0');
 const warehouse='Варшавка';
@@ -55,7 +55,7 @@ async function fixture(t){
   const manager={name:'Сотрудник отдела',id:2,revision:1,value:'2:1'};
   const point={point:warehouse,city:'Москва',address:'Пример, 1',hours:'9–18',note:''};
   await db.exec('CREATE SCHEMA v2');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   for(const [id,role,name] of [[2,'manager',manager.name],[3,'lead_manager','Руководитель отдела'],
       [4,'manager','Замещающий сотрудник'],[5,'breeder','Другой покупатель']]){
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
@@ -71,18 +71,18 @@ async function fixture(t){
   const p=product;
   await db.query(`INSERT INTO products(id,sku,name,brand,pack,active,price,onec_ref,onec_pack,onec_units)
     VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,1)`,[p.id,p.sku,p.name,p.brand,p.pack,p.cents/100,p.onec_ref,p.onec_pack]);
-  const snapshot=require('../catalog').build({source:'local',readOnly:true,expected:1,rows:[p],excluded:[]},'local',Date.now());
-  const history=require('../historySync').create(store,env,{read,direct:{refresh:async report=>report}});
-  const orders=await require('../v2Runtime').create(env,{connect,archiveService:history,store,smsRequest});
+  const snapshot=require('../catalog.cts').build({source:'local',readOnly:true,expected:1,rows:[p],excluded:[]},'local',Date.now());
+  const history=require('../historySync.cts').create(store,env,{read,direct:{refresh:async report=>report}});
+  const orders=await require('../v2Runtime.cts').create(env,{connect,archiveService:history,store,smsRequest});
   await history.refresh();
   assert.equal(history.state(),'ready');
   assert.equal(orders.health().enabled,false);
-  const liveAccess=require('../liveAccess').create(env,{read});
+  const liveAccess=require('../liveAccess.cts').create(env,{read});
   const stock=new Map([[p.id,{[warehouse]:3}]]);
   // Only warehouse availability is synthetic. Customer lookup, current
   // prices, phone conflict checks and shipping use the normal form handlers.
   const desk={
-    buyers:require('../deskBuyers').create(read,history,true),
+    buyers:require('../deskBuyers.cts').create(read,history,true),
     terms:require('../deskTerms.mts').create(read,env),
     warehouses:[{id:warehouse,name:'Москва'}],
     async options(){return {warehouses:this.warehouses,managers:[manager],pickup:[point]}},
@@ -165,7 +165,7 @@ async function accessCustomers(one,width,password){
     await one(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,
         user_id,kind,items,details,goods_cents,fee_cents,total_cents,status)
       VALUES($1,$2,$3,repeat('a',64),'desk',2,'manager',false,$1,$4,$5,$6,30015,0,30015,'confirmed')`,
-      [id,require('../v2Ledger').number(id),key,kind,JSON.stringify([{name:product.name,sku:product.sku,qty:1,unit:30015}]),
+      [id,require('../v2Ledger.cts').number(id),key,kind,JSON.stringify([{name:product.name,sku:product.sku,qty:1,unit:30015}]),
         {buyerSubject:'u'+id,buyer_phone:phone(id),kind,method:'delivery',street:'Пример, '+id,payment:'qr_cash'}]);
   }
   return {existing,guest,pending,disputed,fresh,keys};
@@ -349,7 +349,8 @@ test('Покупатели V2 в браузере',async t=>{
     }
     const remove=breed=>form.locator('[aria-label="Удалить породу '+breed+'"]');
     await remove('Бигль').waitFor();
-    const custom='Своя порода';
+    const custom=mobile?'Своя порода':'Редкая порода';
+    const proposed=()=>require('../breedReview.mts').pending(store.profiles).filter(row=>row.name===custom);
     const addCustom=async()=>{
       await breeds.fill(custom);
       await select(form.locator('#breeds-options [role=option]').filter({hasText:'Добавить «'+custom+'»'}));
@@ -400,6 +401,7 @@ test('Покупатели V2 в браузере',async t=>{
     const otp=applicant.locator('[name=code][autocomplete=one-time-code]');
     const verify=applicant.locator('button[value=verifySms]');
     const unregistered=async()=>{
+      assert.deepEqual(proposed(),[]);
       assert.equal(await otp.isVisible(),true);
       assert.equal(await one('SELECT 1 FROM v2.client_accounts WHERE phone=$1',[customer]),undefined);
       assert.equal(await one('SELECT 1 FROM v2.client_applications WHERE phone=$1',[customer]),undefined);
@@ -427,6 +429,7 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(pending.city,'Москва');
     assert.equal(pending.breeds,kind==='breeder'?kennels.map(row=>row.breeds).join(', '):kennels[0].breeds);
     if(kind==='breeder')assert.deepEqual(pending.kennel_breeds,kennels);
+    assert.deepEqual(proposed().map(row=>row.pet),['dog']);
     await fits(applicant);
     assert.equal((await applicant.goto('/catalog')).status(),403);
     assert.equal((await applicant.goto('/cart')).status(),403);

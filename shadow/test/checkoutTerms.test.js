@@ -51,7 +51,7 @@ test('При правке адреса сохраняются введённые
 });
 
 test('Повтор после переезда склада просит выбрать пункт заново и не копирует получателя и служебный текст',()=>{
-  const {page}=require('../desk');
+  const {page}=require('../desk.cts');
   const options={working:true,settings:config(),pickup:points,warehouses:[],managers:[]};
   const previous={method:'pickup',point:points[1].point,payment:'cash',
     pickup_location:{city:'Москва',address:'Старый дом, 1'},for_other:true,name:'Другой получатель',

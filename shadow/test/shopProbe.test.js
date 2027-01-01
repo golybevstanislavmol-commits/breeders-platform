@@ -3,8 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const {check}=require('../shopProbe');
+const {build}=require('../catalog.cts');
+const {check}=require('../shopProbe.cts');
 
 function fixture(){
   const rows=[1,2].map(id=>({id,sku:id===1?'230339':'230340',pack:id===1?'10 кг':'2 кг',brand:'Лига',
@@ -26,7 +26,7 @@ test('Только внутренняя проверка входит по HTTP 
   ctx.desk.health=()=>({fresh});
   const publicHost='shadow.example.test',host='ll-shadow.railway.internal:8080';
   const store={profiles:new Map([['owner',{id:'untouched'}]])},before=structuredClone(store);
-  const server=require('../http').web({...ctx,publicHost,store});
+  const server=require('../http.cts').web({...ctx,publicHost,store});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.close();server.closeAllConnections()});
   const probe=extra=>new Promise((resolve,reject)=>{

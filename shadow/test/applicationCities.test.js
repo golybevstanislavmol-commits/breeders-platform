@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const cities=require('../applicationCities');
+const cities=require('../applicationCities.cts');
 
 test('Подсказки в анкете содержат крупные и малые города за пределами городов складов',()=>{
   assert.ok(cities.length>1100);
@@ -32,7 +32,7 @@ test('Названия помещаются в поле города и оста
 });
 
 test('Поиск города без ё и дефисов, с приоритетом точного совпадения',()=>{
-  const fields=require('../applicationChoices'),index=fields.index(cities);
+  const fields=require('../applicationChoices.cts'),index=fields.index(cities);
   assert.deepEqual(fields.suggest(index,''),index.slice(0,8));
   for(const city of cities)assert.equal(fields.shortText(city),city);
   for(const [query,expected] of [['орел','Орёл'],['Санкт Пет','Санкт-Петербург'],['Москва','Москва']]){

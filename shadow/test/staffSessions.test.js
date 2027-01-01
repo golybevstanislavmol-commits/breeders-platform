@@ -7,12 +7,12 @@ const {randomBytes,randomUUID}=require('node:crypto');
 const {Readable}=require('node:stream');
 const {ServerResponse}=require('node:http');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {tables}=require('../v2Tables');
-const {openStore}=require('../store');
-const {web}=require('../http');
+const {openMemory}=require('../v2Memory.cts');
+const {tables}=require('../v2Tables.cts');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
 const {ownerAccess}=require('../access.mts');
-const {create,validate}=require('../liveAccess');
+const {create,validate}=require('../liveAccess.cts');
 
 test('Рабочие сотрудники V2 — смена пароля, роли и отключение отзывают все старые сеансы',async t=>{
   const db=await openMemory();
@@ -22,7 +22,7 @@ test('Рабочие сотрудники V2 — смена пароля, рол
   await db.exec(`ALTER TABLE public.users RENAME TO original_users;
     CREATE TABLE public.users AS SELECT ${tables.users.columns.join(',')} FROM public.original_users;
     CREATE SCHEMA v2; SET search_path=pg_catalog`);
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
   const phone='+79000000002',env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:'+79000000001'};
   const password=randomUUID(),next=randomUUID();
@@ -56,7 +56,7 @@ test('Рабочие сотрудники V2 — смена пароля, рол
     assert.match((await visit('/account',303,session)).setCookie,/Max-Age=0/);
     await visit('/account',403,session);
   };
-  const sms=require('../smsAccess').create({connect,env,
+  const sms=require('../smsAccess.cts').create({connect,env,
     archiveService:{current:()=>assert.fail('Номер сотрудника не должен открывать поиск клиента в архиве')},
     sms:{issue:payload=>payload,verify:(payload,done)=>done(db,payload)}
   });

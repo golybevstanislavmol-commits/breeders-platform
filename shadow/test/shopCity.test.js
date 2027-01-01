@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {prepare,change,matchesPickup}=require('../shopCity.mts');
-const {navigation}=require('../shop');
+const {navigation}=require('../shop.cts');
 const warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}];
 
 test('Выбор склада учитывает только доступные города и не изменяет адрес',()=>{

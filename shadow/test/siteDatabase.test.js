@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {Client}=require('pg');
-const {install,create}=require('../siteDatabase');
+const {install,create}=require('../siteDatabase.cts');
 
 test('Нет запуска редактора на старой базе или при неподтверждённом назначении',()=>{
   const db='postgres://test:test@postgres.railway.internal/railway';

@@ -6,8 +6,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {page:deskPage}=require('../desk');
-const {assets}=require('../v2Checkout');
+const {page:deskPage}=require('../desk.cts');
+const {assets}=require('../v2Checkout.cts');
 
 async function fixture(t){
   const browser=await chromium.launch({

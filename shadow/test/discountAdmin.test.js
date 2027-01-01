@@ -2,9 +2,9 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const admin=require('../discountAdmin');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const admin=require('../discountAdmin.cts');
 const prices=require('../discountPrice.mts');
 
 const now=Date.parse('2030-05-01T09:00:00Z');
@@ -108,7 +108,7 @@ test('Проверка входных данных и точной фасовк�
   assert.equal(read().revision,0);
   assert.equal(post(save).status,303);
   const {id}=read().campaigns[0];
-  require('../deskLookup').catalog(ctx.snapshot).find(p=>p.id===2).pack='15 кг';
+  require('../deskLookup.cts').catalog(ctx.snapshot).find(p=>p.id===2).pack='15 кг';
   assert.equal(post({...save,id,revision:'1'}).status,409);
   assert.equal(post({action:'enable',id,revision:'1'}).status,409);
   assert.equal(read().revision,1);
@@ -118,7 +118,7 @@ test('Проверка входных данных и точной фасовк�
 test('Редактор сохраняет поля и фасовки после ошибки, экранирует данные и разделяет формы',t=>{
   const {ctx,post,save,read}=fixture(t);
   const hostile='"><img src=x onerror=alert(1)>';
-  require('../deskLookup').catalog(ctx.snapshot).find(p=>p.id===2).name=hostile;
+  require('../deskLookup.cts').catalog(ctx.snapshot).find(p=>p.id===2).name=hostile;
   const draft={...save,name:hostile,enabled:'1'};
   const {status,body}=post({...draft,end:draft.start});
   assert.equal(status,422);

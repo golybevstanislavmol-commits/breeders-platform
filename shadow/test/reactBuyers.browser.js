@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {existsSync} = require('node:fs');
 const {chromium} = require('playwright');
-const {assets} = require('../v2Checkout');
+const {assets} = require('../v2Checkout.cts');
 
 test('Смена запроса и покупателя отменяет поиск и загрузку истории, сохраняя фокус и права', async t => {
   const browser = await chromium.launch({

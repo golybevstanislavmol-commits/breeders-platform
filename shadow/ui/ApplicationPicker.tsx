@@ -87,6 +87,39 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
   }, [chosen]);
 
   useLayoutEffect(() => {
+    if (!visible) return;
+    const field = input.current!;
+    const menu = list.current!;
+    const viewport = window.visualViewport;
+    const nav = document.querySelector('.ll-nav');
+    function place(event?: Event) {
+      // Mobile keyboards can shrink or pan just the visual viewport.
+      const box = field.getBoundingClientRect();
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = Math.min(top + (viewport?.height ?? innerHeight),
+        nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : innerHeight);
+      const above = box.top - top;
+      const below = bottom - box.bottom;
+      // A keyboard can leave the focused input under the fixed navigation
+      // until the first keystroke. Never override manual scrolling or zoom.
+      if (event?.type === 'resize' && below < 0 && viewport?.scale === 1 && document.activeElement === field)
+        window.scrollBy({ top: Math.ceil(8 - below), behavior: 'instant' });
+      // Prefer the space below when at least three rows fit.
+      const up = below < 150 && above > below;
+      menu.classList.toggle('cab-above', up);
+      menu.style.setProperty('--cab-room', (up ? above : below) + 'px');
+      menu.style.setProperty('--cab-input-height', box.height + 'px');
+    }
+    place();
+    const events = new AbortController();
+    for (const target of [window, viewport]) {
+      target?.addEventListener('resize', place, { signal: events.signal });
+      target?.addEventListener('scroll', place, { signal: events.signal });
+    }
+    return () => events.abort();
+  }, [visible]);
+
+  useLayoutEffect(() => {
     if (!visible || !list.current) return;
     if (active < 0) list.current.scrollTop = 0;
     else list.current.children[active]?.scrollIntoView({ block: 'nearest' });
@@ -115,7 +148,9 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
     setValue(text);
     setShown(batch);
     setActive(-1);
-    setOpen(!composing);
+    // A keyboard may keep the entire word in composition. Show matches
+    // immediately, but wait for committed text before accepting separators.
+    setOpen(true);
   }
   function navigate(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;

@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {compile,stats,purchases,key}=require('../history');
-const {build}=require('../catalog');
+const {compile,stats,purchases,key}=require('../history.cts');
+const {build}=require('../catalog.cts');
 
 const admin={id:50,role:'admin'};
 const phone='+79000000001',alternate='+79000000002',other='+79000000003';
@@ -266,7 +266,7 @@ test('Клиент получает сумму и цену из истории. 
 test('Синхронизация публикует целый индекс, обновляет решения и закрывает устаревшее представление',async()=>{
   let now=Date.UTC(2025,0,1),failed=false;
   const rows=[],f=fixture([archive(1)],rows);
-  const service=require('../historySync').create(f.store,{},{
+  const service=require('../historySync.cts').create(f.store,{},{
     clock:()=>now,read:()=>assert.fail('В тесте нет внешнего источника'),
     load:async()=>{if(failed)throw Error('offline');return structuredClone(f.data)},
     direct:{refresh:async report=>report}

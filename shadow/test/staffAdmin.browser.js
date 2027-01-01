@@ -4,11 +4,11 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
 const {chromium}=require('playwright');
-const {web}=require('../http');
-const {openMemory}=require('../v2Memory');
-const {openStore}=require('../store');
-const {tables}=require('../v2Tables');
-const records=require('../staffRecords');
+const {web}=require('../http.cts');
+const {openMemory}=require('../v2Memory.cts');
+const {openStore}=require('../store.cts');
+const {tables}=require('../v2Tables.cts');
+const records=require('../staffRecords.cts');
 
 test('Сотрудники на телефоне и ПК — от создания до отключения и восстановления',async t=>{
   const db=await openMemory();
@@ -17,7 +17,7 @@ test('Сотрудники на телефоне и ПК — от создани
     ALTER TABLE public.${name} RENAME TO original_${name};
     CREATE TABLE public.${name} AS SELECT ${tables[name].columns.join(',')} FROM public.original_${name}`);
   await db.exec('CREATE SCHEMA v2; SET search_path=pg_catalog');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   await records.install(db);
   const url='postgres://local:fixture@postgres-gegq.railway.internal/ligalap_v2';
   const phone='+79000000001',password=randomUUID(),hash=require('bcryptjs').hashSync(password,4);
@@ -27,12 +27,12 @@ test('Сотрудники на телефоне и ПК — от создани
     (2,'Второй менеджер','+79000000002','manager',false,$2,false,0,0)`,[phone,hash]);
   const connect=fn=>fn(db);
   const access=require('../access.mts').ownerAccess(env,async()=>({id:'1',epoch:'0',hash}));
-  const liveAccess=require('../liveAccess').create(env,{read:connect});
+  const liveAccess=require('../liveAccess.cts').create(env,{read:connect});
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(()=>store.close());
   const person={label:'Новый сотрудник 1С',ref:randomUUID()};
   const directory={byId:async id=>id===person.ref?person:null,search:async q=>q==='сотрудник'?[person]:[]};
-  const employees=require('../staffAdmin').create({env,store,connect,directory});
+  const employees=require('../staffAdmin.cts').create({env,store,connect,directory});
   const desk={warehouses:[{id:'Варшавка',name:'Москва'}]};
   const server=web({access,liveAccess,store,desk,orders:{employees},status:store.status});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

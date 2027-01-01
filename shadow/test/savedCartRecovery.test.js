@@ -5,8 +5,8 @@ const {randomUUID,randomBytes}=require('node:crypto');
 const {create,reconcile}=require('../savedCart.mts');
 
 test('Перезапуск после фиксации заказа очищает только купленную ревизию своего покупателя',async t=>{
-  const db=await require('../v2Memory').openMemory();
-  const store=require('../store').openStore(':memory:',randomBytes(32).toString('base64url'));
+  const db=await require('../v2Memory.cts').openMemory();
+  const store=require('../store.cts').openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(async()=>{store.close();await db.close()});
   await db.exec(`CREATE SCHEMA v2;
     CREATE TABLE v2.state_profiles (name text PRIMARY KEY);
@@ -35,7 +35,7 @@ test('Перезапуск после фиксации заказа очищае
   await order(await cart(8),8);
   for(const id of [9,10,11]){
     const key=await cart(id,'breeder');
-    require('../priceOrders').save(store,{key,live:id!==10,customer:{id},actor:{id:id===11?2:id},
+    require('../priceOrders.cts').save(store,{key,live:id!==10,customer:{id},actor:{id:id===11?2:id},
       record:{items:[{unit:null,qty:1}],details:{kind:'breeder'}}});
   }
   // A new revision may already have replaced the purchased one.

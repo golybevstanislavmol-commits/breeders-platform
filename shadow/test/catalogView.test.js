@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {catalog}=require('../view');
+const {catalog}=require('../view.cts');
 const base='https://cdn.kotmatros.ru/wa-data/public/shop/products/17/67/106717/images/';
 const a=base+'123/123.970.jpg',b=base+'456/456.970.jpg',c=base+'789/789.970.jpg';
 const sample={id:11,brand:'Лига',name:'Корм с индейкой',pack:'10 кг',sku:'A-201',barcode:'123450001',

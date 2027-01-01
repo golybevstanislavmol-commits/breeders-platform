@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const replay=require('../replay/ut');
+const replay=require('../replay/ut.cts');
 
 const ref='39d68232-2c38-4774-8338-3565a00919c4', number='00УТ-001004';
 function example(){
@@ -128,7 +128,7 @@ test('UT · взаиморасчёты другой версии не счита
 });
 
 test('UT · старый заказ с баллами и отдельно оплаченной доставкой, складской журнал той же версии',async()=>{
-  const {context,enrich}=require('../replay/context');
+  const {context,enrich}=require('../replay/context.cts');
   const {row}=linked();
   row.order={...row.order,total:'9200.00',points_used:100,
     details:{method:'courier',delivery_price:450},items:[{product_id:77,qty:2,price:4600}]};

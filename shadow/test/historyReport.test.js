@@ -2,8 +2,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {report}=require('../historyView');
-const {summary}=require('../historyReport');
+const {report}=require('../historyView.cts');
+const {summary}=require('../historyReport.cts');
 
 const text=html=>html.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 
@@ -53,7 +53,7 @@ test('Пустой отчёт показывает нулевые итоги б�
 });
 
 test('Периоды отчёта по Москве с понедельника и с первого числа, включая пограничные дни',()=>{
-  const {period,presets}=require('../historyReport');
+  const {period,presets}=require('../historyReport.cts');
   const ranges=presets(Date.parse('2025-03-02T21:00:00.000Z'));
   assert.deepEqual(ranges.map(r=>[r.from,r.to]),[
     [undefined,undefined],['2025-03-03','2025-03-03'],['2025-02-24','2025-03-02'],

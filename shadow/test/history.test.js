@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {historyEvidence,historyLabels,names,loadHistory} = require('../replay/history');
+const {historyEvidence,historyLabels,names,loadHistory} = require('../replay/history.cts');
 const when = '2026-01-01T00:00:00.000Z';
 const bank = 'abcdefab-0000-0000-0000-000000000001';
 function order(revision=1,details={}) {

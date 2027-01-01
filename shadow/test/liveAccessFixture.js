@@ -1,12 +1,12 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 // Synthetic identities, a private in-memory mirror and loopback HTTP only.
 // Intercept order submission before checkout so the tests cannot make writes.
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {web}=require('../http.cts');
 
 async function fixture(t,desk={}){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -17,7 +17,7 @@ async function fixture(t,desk={}){
   const rows=customers.map(u=>({id:String(u.id),events:[],related:{buyer:{...u,desk_guest:!!u.guest}},
     order:{id:u.id,user_id:u.id,items:[],details:{kind:u.role},total:1,status:'delivered',created_at:'2024-11-01'}}));
   store.page(rows);store.publish({count:rows.length,readOnly:true,source:'test'},new Date().toISOString());
-  const history=require('../historySync').create(store,{},{
+  const history=require('../historySync.cts').create(store,{},{
     load:async()=>({customers,orders:[],contacts:[],managers:[]}),direct:{refresh:async x=>x}});
   await history.refresh();
   const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{id:11,sku:'SKU',name:'Товар',pack:'1 кг',brand:'Тест',
@@ -39,9 +39,9 @@ async function fixture(t,desk={}){
     login:async (name,password)=>{logins.push(name);return password==='test'&&identities.get(name)||null},
     current:async user=>[...identities.values()].some(u=>user.id===u.id&&user.version===u.version)
   };
-  const shop=require('../shop'),handle=shop.handle;
+  const shop=require('../shop.cts'),handle=shop.handle;
   t.mock.method(shop,'handle',ctx=>{scopes.push(ctx.orderAccess);return handle(ctx)});
-  t.mock.method(require('../desk'),'submit',async ctx=>{scopes.push(ctx.orderAccess);return {error:'Проверка остановлена'}});
+  t.mock.method(require('../desk.cts'),'submit',async ctx=>{scopes.push(ctx.orderAccess);return {error:'Проверка остановлена'}});
   const server=web({history,store,access,liveAccess,desk,catalog:()=>snapshot,
     status:()=>({...store.status(),owner:true,readOnly:true,matched:true,training:false})});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));

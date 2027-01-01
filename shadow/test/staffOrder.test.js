@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {compile}=require('../history');
+const {compile}=require('../history.cts');
 const {project,number,path,byNumber,matches}=require('../staffOrder.mts');
 
 const buyer={id:8,phone:'+79000000008',name:'Ольга Ясная',kennel:'Жёлтые звёзды',role:'breeder',
@@ -40,7 +40,7 @@ test('Связанный документ сайта определяет мен
   assert.equal(shown.manager,'Назначенный');
   assert.equal(shown.operational,'');
   assert.equal(index.forUser(buyer.id)[0],entry);
-  assert.equal(require('../historyReport').summary(index).rows[0].name,'Назначенный');
+  assert.equal(require('../historyReport.cts').summary(index).rows[0].name,'Назначенный');
   data.siteManagers.clear();
   assert.equal(read().shown.manager,'');
   assert.equal(read().shown.operational,'');
@@ -72,7 +72,7 @@ test('Двойной номер, оба пространства идентиф�
 test('При скрытой сверке сохраняется поиск по дополнительному телефону для всех сотрудников',()=>{
   const idx=snapshot([site({payment_review:true})]),entry=idx.visible[0];
   for(const role of ['admin','manager','lead']){
-    const model=require('../staffList').project(entry,idx,role);
+    const model=require('../staffList.cts').project(entry,idx,role);
     assert.equal(matches(model,'+79000000009'),true);
     assert.equal(matches(model,'+79000000007'),false);
     assert.equal(model.action==='Сверить оплату',role==='admin');

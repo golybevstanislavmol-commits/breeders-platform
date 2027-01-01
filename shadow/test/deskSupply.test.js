@@ -3,15 +3,15 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {Client}=require('pg');
-const {createDesk}=require('../deskData');
-const {build}=require('../catalog');
+const {createDesk}=require('../deskData.cts');
+const {build}=require('../catalog.cts');
 const {zero}=require('../../src/onec/identity');
 const {moscowDay}=require('../../src/delivery/runs');
 const {planRows}=require('../deskPlan.mts');
 
 test('Один контроллер на форме, расчёт совпадает с сервером для разных остатков и фасовок',()=>{
   const previous=require('../../public/deskLots').planRows;
-  const body=require('../v2Checkout').assets.get('/deskLots.js').body;
+  const body=require('../v2Checkout.cts').assets.get('/deskLots.js').body;
   assert.equal(body,require('../uiAssets.mts').read('deskSeries'));
   assert.equal(body.match(/window\.deskLots\s*=/g)?.length,1);
   assert.doesNotMatch(body,/module\.exports/);

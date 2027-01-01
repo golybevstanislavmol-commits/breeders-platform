@@ -6,7 +6,7 @@ const { randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { Client } = require('pg');
-const { scan, sourceId } = require('../source');
+const { scan, sourceId } = require('../source.cts');
 
 const example = 'postgresql://reader:sample%40pw@test.invalid:5432/orders';
 test('Ключ источника зависит от адреса и базы, а не от смены пароля', () => {

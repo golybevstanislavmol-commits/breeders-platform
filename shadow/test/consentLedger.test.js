@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const {versions}=require('../privacy');
-const intake=require('../clientIntake');
-const registration=require('../registrationSms');
+const {openMemory}=require('../v2Memory.cts');
+const {versions}=require('../privacy.cts');
+const intake=require('../clientIntake.cts');
+const registration=require('../registrationSms.cts');
 
 test('Подтверждение ранее поданной анкеты требует нового согласия на текущую редакцию',async t=>{
   const db=await openMemory();
@@ -17,7 +17,7 @@ test('Подтверждение ранее поданной анкеты тре
   const env={SHADOW_PHONE:'+79000000001',SHADOW_KEY:randomBytes(32).toString('base64url'),
     V2_SMSC_LOGIN:'mock',V2_SMSC_PASSWORD:'mock'};
   const admin={role:'admin',identity:{role:'admin',id:'1',epoch:'0'}};
-  const session={role:'applicant',identity:require('../liveAccess').applicantIdentity(2,0)};
+  const session={role:'applicant',identity:require('../liveAccess.cts').applicantIdentity(2,0)};
   const phone='+79000000002',id=randomUUID(),hash=require('bcryptjs').hashSync(randomUUID(),4);
   await db.query(`INSERT INTO public.users(id,phone,name,role,password_hash,referral_code,is_admin)
     VALUES(1,$1,'Админ','breeder',$2,'ref1',true)`,[env.SHADOW_PHONE,hash]);

@@ -3,14 +3,14 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {checkout}=require('../v2Checkout');
-const {build,forCheckout}=require('../catalog');
-const access=require('../liveAccess');
-const ledger=require('../v2Orders');
-const receipts=require('../v2Receipts');
-const shop=require('../shop');
-const editor=require('../desk');
+const {openMemory}=require('../v2Memory.cts');
+const {checkout}=require('../v2Checkout.cts');
+const {build,forCheckout}=require('../catalog.cts');
+const access=require('../liveAccess.cts');
+const ledger=require('../v2Orders.cts');
+const receipts=require('../v2Receipts.cts');
+const shop=require('../shop.cts');
+const editor=require('../desk.cts');
 
 // The test ledger is in memory. The quote requires no database or network.
 // The connection string only exercises the login policy:
@@ -37,7 +37,7 @@ test('Формы магазина и отдела → штатный расчё�
   const manager={id:2,name:'Участник 2',revision:1,value:'2:1'};
   await db.exec('CREATE SCHEMA v2');
   await ledger.install(db);
-  await require('../v2Onec').install(db);
+  await require('../v2Onec.cts').install(db);
   for(const [id,role] of [[2,'manager'],[4,'breeder'],[5,'breeder']])
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
       VALUES($1,$2,$3,$4,$5,$6)`,[id,phone(id),'Участник '+id,role,hash,'ref'+id]);
@@ -57,7 +57,7 @@ test('Формы магазина и отдела → штатный расчё�
   const snapshot=build({source:'local',readOnly:true,expected:1,rows:[rows[1]],excluded:[rows[0]]},'local',Date.now());
   const desk={
     stocks:async()=>new Map(),
-    buyers:require('../deskBuyers').create(read,null,true),
+    buyers:require('../deskBuyers.cts').create(read,null,true),
     terms:require('../deskTerms.mts').create(read,env),
     options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],managers:[manager],pickup:[point]}),
     // Only the live 1C stock register is represented by synthetic values.
@@ -76,7 +76,7 @@ test('Формы магазина и отдела → штатный расчё�
   };
   const shopper=async id=>{
     const {session,orderAccess,card}=await identity(id);
-    const index=require('../history').compile({customers:[card],orders:[],contacts:[],managers:[]},
+    const index=require('../history.cts').compile({customers:[card],orders:[],contacts:[],managers:[]},
       {currentOrders:()=>[],profiles:new Map()});
     const role=session.role,sid=randomUUID();
     session.personal={orderWarehouse:role==='owner'?'СПБ':'Варшавка'};
@@ -84,7 +84,7 @@ test('Формы магазина и отдела → штатный расчё�
     const go=async(path,form)=>{
       if(path==='/purchases'||form?.action==='repeatPurchase'){
         const merged=await orders.buyerHistory(orderAccess,index);
-        session.purchases=require('../history').purchases(merged,id,snapshot);
+        session.purchases=require('../history.cts').purchases(merged,id,snapshot);
       }
       return shop.handle({session,role,kind:role,orderAccess,orders,snapshot,desk,
         checkout:engine,sid,current:()=>true,path,post:!!form,b:form&&{...form,kind:role,token:session.token},
@@ -107,16 +107,16 @@ test('Формы магазина и отдела → штатный расчё�
   };
   const staff=await identity(2);
   async function priceJourney(t,live){
-    const pricing=require('../priceOrders'),changes=require('../orderChanges');
-    const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+    const pricing=require('../priceOrders.cts'),changes=require('../orderChanges.cts');
+    const store=require('../store.cts').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
     t.after(()=>store.close());
-    const view=require('../catalog').orderable(snapshot);
-    assert.equal(require('../catalogSearch').search(view,'breeder',{q:'34100028'}).total,1);
-    const runtime=()=>require('../v2Runtime').create(live?{...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',
+    const view=require('../catalog.cts').orderable(snapshot);
+    assert.equal(require('../catalogSearch.cts').search(view,'breeder',{q:'34100028'}).total,1);
+    const runtime=()=>require('../v2Runtime.cts').create(live?{...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',
       V2_FINAL_KM:'KM-000100',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-production.up.railway.app'}:
       {...env,V2_ORDER_MODE:'prepared'},{store,connect:read,...(live&&{
         onecApi:{install:async()=>{},create:()=>({ready:true})},
-        bankApi:{install:require('../v2Bank').install,create:()=>({ready:true})}})});
+        bankApi:{install:require('../v2Bank.cts').install,create:()=>({ready:true})}})});
     const pendingOrders=await runtime();
     assert.equal(changes.prepared(pendingOrders),!live);
     assert.equal(pendingOrders.health().enabled,live);
@@ -159,7 +159,7 @@ test('Формы магазина и отдела → штатный расчё�
       const ctx={...staff,desk:priceDesk,snapshot,orders:await runtime(),store,sid:randomUUID(),checkout:engine,valid:()=>true};
       const state=await changes.load(ctx,key);
       assert.equal(state.canPay,false);assert.equal(state.canEdit,true);
-      const data=await require('../deskRepeat').editRecord({...ctx,record:state.record,change:changes.descriptor(state)});
+      const data=await require('../deskRepeat.cts').editRecord({...ctx,record:state.record,change:changes.descriptor(state)});
       assert.ok(data);assert.equal(data.repeat.lines[0].p.manualPrice,true);
       const markup=editor.page(await editor.optionsFor(desk),staff.session,data.client,data.repeat);
       assert.match(markup,/data-price-edit/);
@@ -192,7 +192,7 @@ test('Формы магазина и отдела → штатный расчё�
         assert.equal(await count(),before+1);
         assert.equal(await jobs(),previousJobs+2);
         assert.equal(await changes.load({...ctx,orders:resumed},key),null);
-        const index=require('../history').compile({customers:[card],orders:[],contacts:[],managers:[]},
+        const index=require('../history.cts').compile({customers:[card],orders:[],contacts:[],managers:[]},
           {currentOrders:()=>[],profiles:new Map()});
         assert.equal((await resumed.buyerHistory(orderAccess,index)).forUser(id).filter(o=>o.id===placed.id||o.ref==='v'+placed.id).length,1);
         continue;
@@ -349,7 +349,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(await count(),6);
   });
   await t.test('Ответственный и защита от дублей при сохранении нового клиента до переключения',async()=>{
-    const intake=require('../clientIntake').create({connect:read,env});
+    const intake=require('../clientIntake.cts').create({connect:read,env});
     const buyer={id:null,fresh:true,name:'Покупатель',kind:'breeder',phone:phone(50)};
     const input={session:staff.orderAccess,key:randomUUID(),buyer,
       record:{buyerSubject:'new',buyer:buyer.name,details:{buyer_phone:buyer.phone,kind:buyer.kind,
@@ -366,7 +366,7 @@ test('Формы магазина и отдела → штатный расчё�
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
       VALUES(99,$1,'Главный','lead_manager',$2,'lead_case')`,[phone(99),hash]);
     const lead=(await identity(99)).session;
-    const history=require('../historySync').create({orderRevision:1,profiles:new Map(),currentOrders:()=>[]},env,{
+    const history=require('../historySync.cts').create({orderRevision:1,profiles:new Map(),currentOrders:()=>[]},env,{
       read:async work=>{
         await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
         try{return await work(db)}finally{await db.exec('ROLLBACK')}
@@ -374,14 +374,14 @@ test('Формы магазина и отдела → штатный расчё�
     await history.refresh();
     assert.equal(history.state(),'ready');
     let now=Date.now(),code;
-    const sms=require('../registrationSms').create({connect:read,clock:()=>now,
+    const sms=require('../registrationSms.cts').create({connect:read,clock:()=>now,
       env:{...env,SHADOW_KEY:require('node:crypto').randomBytes(32).toString('base64url'),
         V2_SMSC_LOGIN:'mock',V2_SMSC_PASSWORD:'mock'},request:async(url,{body})=>{
         code=body.get('mes').match(/\d{6}/)[0];
         return Response.json({id:1,cnt:1});
       }});
-    const intake=require('../clientIntake').create({connect:read,env,archiveService:history,sms});
-    const {versions}=require('../privacy');
+    const intake=require('../clientIntake.cts').create({connect:read,env,archiveService:history,sms});
+    const {versions}=require('../privacy.cts');
     const context={binding:randomUUID(),ip:'127.0.0.1'};
     const data={name:'Покупатель',phone:phone(50),kind:'breeder',city:'Москва',pet:'dog',
       breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID(),consent:'yes',consentVersion:versions.club};

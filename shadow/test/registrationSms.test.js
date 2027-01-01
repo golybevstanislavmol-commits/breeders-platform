@@ -2,13 +2,13 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {create,install}=require('../registrationSms');
-const {openMemory}=require('../v2Memory');
+const {create,install}=require('../registrationSms.cts');
+const {openMemory}=require('../v2Memory.cts');
 
 const env={SHADOW_KEY:randomBytes(32).toString('base64url'),V2_SMSC_LOGIN:'fixture-login',
   V2_SMSC_PASSWORD:'fixture-pass',V2_SMSC_SENDER:'fixture-sender'};
 const phone='+79000000009',binding='secret-browser-binding',ip='192.0.2.11';
-const form={consent:{version:require('../privacy').versions.club,acceptedAt:Date.now()},name:'Тестовый клиент',passwordHash:'bcrypt-placeholder'};
+const form={consent:{version:require('../privacy.cts').versions.club,acceptedAt:Date.now()},name:'Тестовый клиент',passwordHash:'bcrypt-placeholder'};
 const issue={phone,binding,ip,identity:null,form};
 const error=status=>({public:true,status});
 const success={ok:true,json:async()=>({cnt:1,id:42})};

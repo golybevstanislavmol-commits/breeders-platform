@@ -1,14 +1,14 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const search=require('../catalogSearch');
-const {restore,path}=require('../catalogPreferences');
-const {build}=require('../catalog');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const search=require('../catalogSearch.cts');
+const {restore,path}=require('../catalogPreferences.cts');
+const {build}=require('../catalog.cts');
 
 function snapshot(){
   const rows=['Индейка','Курица'].map((value,i)=>({id:i+1,sku:'KL'+i,brand:'KLATZ!',name:'Корм',pack:'75 г',pet:'cat',category:'wet',
@@ -20,7 +20,7 @@ const read=(body,name)=>body.match(new RegExp('name="'+name+'" value="([^"]+)"')
 test('Проверка фильтров на копии каталога не меняет настройки посетителей',()=>{
   const data=snapshot();
   const initial=search.settings(data);
-  const flags=require('../roleChecks').filterChecks(data);
+  const flags=require('../roleChecks.cts').filterChecks(data);
   assert.ok(flags.extra>0);
   for(const key of ['editor','configured','detail','owner','breeder'])assert.equal(flags[key],true,key);
   assert.deepEqual(search.settings(data),initial);

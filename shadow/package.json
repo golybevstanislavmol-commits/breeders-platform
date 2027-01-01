@@ -6,13 +6,13 @@
     "node": ">=24.14.0 <25"
   },
   "scripts": {
-    "build": "node checks/build.mjs",
+    "build": "node checks/build.mts",
     "prestart": "npm run build",
-    "start": "node server.js",
+    "start": "node server.cts",
     "pretest": "npm run build",
     "test": "node --test --test-concurrency=3 test/*.test.js",
     "typecheck": "tsc --project tsconfig.json && tsc --project ui/tsconfig.json",
-    "verify": "npm run typecheck && npm run build && node checks/verify.mjs"
+    "verify": "npm run typecheck && npm run build && node checks/verify.mts"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

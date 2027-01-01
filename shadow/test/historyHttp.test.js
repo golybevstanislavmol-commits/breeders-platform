@@ -1,11 +1,11 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const {build}=require('../catalog');
-const {stamp}=require('../history');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const {build}=require('../catalog.cts');
+const {stamp}=require('../history.cts');
 
 async function fixture(t,kennelReview){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -24,7 +24,7 @@ async function fixture(t,kennelReview){
     pack:'2 кг',image:'https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg',
     cents:65000,linked:true,onec_ref:item.ref,onec_pack:item.packRef,onec_units:1}]},'test',Date.now());
   const desk={stocks:async()=>new Map(),options:async()=>({warehouses:[],managers:[]}),buyers:{client:async subject=>subject==='u15'?{subject,...u}:null}};
-  const history=require('../historySync').create(store,{},{
+  const history=require('../historySync.cts').create(store,{},{
     load:async()=>data,direct:{refresh:async s=>s}});
   await history.refresh();
   const owner={id:'7',epoch:1};
@@ -114,7 +114,7 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match(style.headers.get('cache-control'),/max-age=31536000, immutable/);
   assert.equal(style.headers.get('set-cookie'),null);
   const css=await style.text();
-  assert.equal(css,require('../styles').purchases);
+  assert.equal(css,require('../styles.cts').purchases);
   assert.ok(css.includes('.shop-repeat button')&&css.includes('font-display:optional'));
   const cached=await fetch(origin+cssURL,{headers:{'if-none-match':style.headers.get('etag')}});
   assert.equal(cached.status,304);
@@ -144,7 +144,7 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.doesNotMatch((await visit('/purchases',200,second)).body,/Заказ № 1|privileged/);
   assert.deepEqual(JSON.parse((await visit('/manager/v2-orders/history',200,manager,{subject:'u15'})).body).items
     .map(i=>i.label),['№ 2','№ 1']);
-  assert.equal(store.profiles.get(require('../history').key),null);
+  assert.equal(store.profiles.get(require('../history.cts').key),null);
   const decide=(scope,who)=>{
     const v=history.current();
     return {scope,ref:'a1',...(who&&{uid:who.id}),action:who?'link':'separate',proof:v.proof(v.byId.get('a1'),scope,who)};
@@ -270,7 +270,7 @@ test('Статистика продаж открывается только гл
 });
 test('Приватная проверка проходит без выдачи паролей, записей на диск и раскрытия данных',async t=>{
   const ctx=await fixture(t);
-  const result=await require('../historyProbe').check(ctx);
+  const result=await require('../historyProbe.cts').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.ok(result.clients.matched100&&result.clients.unique&&result.clients.manager&&result.clients.lead);
   assert.deepEqual(result.clients.prior,{automatic:2,review:0,reviewGroups:0,siteProfiles:1,matched:1,orders:2,
@@ -278,7 +278,7 @@ test('Приватная проверка проходит без выдачи �
     byNumber:true,staff:true,shopper:true});
   assert.deepEqual(result.reportAccess,{admin:200,lead:200,manager:403,owner:403,breeder:403,applicant:403});
   assert.doesNotMatch(JSON.stringify(result),/УТ-1|790000|Тест|privileged|Корм/);
-  assert.equal(ctx.store.profiles.get(require('../history').key),null);
+  assert.equal(ctx.store.profiles.get(require('../history.cts').key),null);
   await ctx.visit('/catalog-summary',403);
 });
 
@@ -310,7 +310,7 @@ test('Карточки гостей доступны для сверки и по
   assert.ok(!(await guestCard()).includes(orderLink));
   ctx.desk.buyers.client=async subject=>subject==='u15'?{subject,...u}:null;
   await visit('/history/access',409,admin,{uid:61,role:'breeder',stamp:stamp(guest),action:'issue',version:'none'});
-  const result=await require('../historyProbe').check(ctx);
+  const result=await require('../historyProbe.cts').check(ctx);
   assert.equal(result.ok,true,JSON.stringify(result));
   assert.equal(result.guestProtected,true);
   assert.equal(result.clients.prior.guestEarlier,1);
@@ -318,7 +318,7 @@ test('Карточки гостей доступны для сверки и по
   assert.equal(result.clients.prior.shopper,true);
   assert.equal(result.manualSelection,true);
   assert.equal(result.staffOnly,1);
-  assert.equal(store.profiles.get(require('../history').key),null);
+  assert.equal(store.profiles.get(require('../history.cts').key),null);
   const b={scope:'group',action:'link',ref:'a1',uid:61,proof:v.proof(v.byId.get('a1'),'group',guest)};
   await visit('/history/confirm',303,admin,b);
   await visit('/preview',303,admin,{action:'start',subject:'u61',role:'breeder'});
@@ -503,7 +503,7 @@ test('Контроль платной доставки требует совпа
   Object.assign(row.order.details,{method:'courier',delivery_price:350});
   row.related.ut={ref};
   row.ut={ref,posted:true,totalCents:35100};
-  const check=async()=> (await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot})).delivery;
+  const check=async()=> (await require('../historyProbe.cts').orderCards(index,{store,catalog:()=>snapshot})).delivery;
   assert.deepEqual(await check(),{checked:1,paid:1,provisional:0,postedWithSameTotal:1});
   row.ut.totalCents--;
   assert.equal((await check()).postedWithSameTotal,0);
@@ -514,13 +514,13 @@ test('Контроль платной доставки требует совпа
 test('Одна карточка и одна сумма для покупателя и отдела, без служебных действий у покупателя',async t=>{
   const {store,snapshot,history,visit,admin,issue,u}=await fixture(t);
   const buyer=await issue(u),index=history.current();
-  const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
+  const check=await require('../historyProbe.cts').orderCards(index,{store,catalog:()=>snapshot});
   assert.deepEqual(check,{cards:3,unique:3,documentReview:0,repeat:2,editable:0,paymentChanges:0,customers:1,
     delivery:{checked:0,paid:0,provisional:0,postedWithSameTotal:0},
     buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,links:2,buyerLinks:2,buyerStats:0,withNotes:1,withDeliveryNotes:1,named:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
   const users=new Map(index.users);
   users.set(u.id,{...u,role:null});
-  const both=await require('../historyProbe').orderCards({...index,users},{store,catalog:()=>snapshot});
+  const both=await require('../historyProbe.cts').orderCards({...index,users},{store,catalog:()=>snapshot});
   assert.equal(both.owner,3);
   assert.equal(both.breeder,3);
   assert.equal(both.buyerCards,3);
@@ -533,7 +533,7 @@ test('Одна карточка и одна сумма для покупател
     for(const content of [staff,own]){
       assert.equal(content.match(/class="order-card"/g)?.length,1);
       assert.ok(content.includes('<h1>Заказ № '+info.number+'</h1>'));
-      assert.ok(content.includes('Итого · '+require('../view').helpers.rub(info.total)));
+      assert.ok(content.includes('Итого · '+require('../view.cts').helpers.rub(info.total)));
       assert.ok(content.includes('<dd>'+info.pay+'</dd>'));
       assert.doesNotMatch(content,/Архив 1С|Источник заказа|Изменить оплату|Изменить заказ/);
     }
@@ -556,7 +556,7 @@ test('Фото привязано к фасовке. Чужая упаковка
       onec_ref:item.ref,onec_pack:otherPack?randomUUID():item.packRef,onec_units:1,
       image:otherPack?'https://trade.kotmatros.ru/wa-data/public/shop/products/10/11/12/images/13/13.970.jpg':null
     }]},'test',Date.now());
-    const result=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
+    const result=await require('../historyProbe.cts').orderCards(index,{store,catalog:()=>snapshot});
     assert.equal(result.photos+result.buyerPhotos+result.errors+result.mismatch,0);
     assert.equal(result.noImage,otherPack?0:2);
     assert.equal(result.unmatched,otherPack?2:0);
@@ -613,7 +613,7 @@ test('№ 30. Общий телефон двух профилей. Связь о
   await visit('/history/confirm',303,admin,decide());
   await both(404);
   await visit('/history/confirm',409,admin,link);
-  const {audit}=store.profiles.get(require('../history').key);
+  const {audit}=store.profiles.get(require('../history.cts').key);
   assert.deepEqual(audit.map(a=>[a.scope,a.before,a.uid]),[['order',null,u.id],['order',u.id,null]]);
   assert.ok(audit.every(a=>a.actor&&a.at&&a.target===history.current().byId.get('a6').id));
 });
@@ -646,9 +646,9 @@ test('Сводка главного использует объединённу�
     total_cents:12345,fee_cents:0,created_at:'2024-03-02T08:00:00Z',doc_ref:base.byId.get('a1').order.ref,doc_number:'00УТ-000001',
     details:{version:2,kind:u.role,buyer_phone:u.phone,payment:'online',feeCents:0},
     lines:[{name:'Товар',unit:12345,qty:1}]};
-  const staffIndex=require('../staffHistory').merge(base,[row,row],r=>({...r,label:'Подтверждён',path:'/v2/orders/'+r.checkout_key}));
+  const staffIndex=require('../staffHistory.cts').merge(base,[row,row],r=>({...r,label:'Подтверждён',path:'/v2/orders/'+r.checkout_key}));
   const session={role:'lead',identity:{role:'lead'},token:'test'};
-  const page=require('../historyView').handle({history,staffIndex,session,post:false,
+  const page=require('../historyView.cts').handle({history,staffIndex,session,post:false,
     path:'/history/report?from=2024-03-02&to=2024-03-02&unassigned=1',
     send:(status,body)=>{assert.equal(status,200);return body}});
   assert.match(page,/Оборот за период<\/h2><strong>623,45 ₽/);

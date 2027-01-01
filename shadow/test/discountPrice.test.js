@@ -34,7 +34,7 @@ test('Срок, остановка, точная фасовка, профиль,
 });
 
 test('Сотрудники видят условия по роли и каналу, цена каждого клиента остаётся отдельной',()=>{
-  const snapshot=require('../catalog').build({readOnly:true,source:'test',expected:1,
+  const snapshot=require('../catalog.cts').build({readOnly:true,source:'test',expected:1,
     rows:[{...product,name:'Корм',linked:true}]},'test',1);
   const rates=[campaign,{...campaign,id:'desk',name:'Отдел',channels:['desk'],percent:20,roles:['owner','breeder']}];
   for(const role of ['manager','lead','admin']){
@@ -42,7 +42,7 @@ test('Сотрудники видят условия по роли и канал
     const p=catalog.products[0];
     assert.equal(p.discount.conditional,true);
     assert.deepEqual(p.discount.rates.map(r=>[r.cents,r.shop,r.desk]),[[8564,[],['owner','breeder']],[9635,['owner'],[]]]);
-    const html=require('../view').catalog({snapshot:catalog,role,profile:{role},token:'t',query:new URLSearchParams('id=42')});
+    const html=require('../view.cts').catalog({snapshot:catalog,role,profile:{role},token:'t',query:new URLSearchParams('id=42')});
     assert.match(html,/от 85,64 ₽/);
     assert.match(html,/96,35 ₽ · Владелец · самостоятельно/);
     assert.match(html,/Заводчик и владелец · через менеджера/);

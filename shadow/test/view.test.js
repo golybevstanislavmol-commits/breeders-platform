@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {login,list,detail} = require('../view');
+const {login,list,detail} = require('../view.cts');
 
 const probe = '"><script>alert(1)</script>';
 const status = {source:'ready',onec:'waiting',syncedAt:'2026-01-01T22:11:00Z',count:65,changes:2,different:0};
@@ -21,8 +21,8 @@ test('Login is local, uses POST, and never prints the submitted secret',()=>{
   assert.match(out,/href="\/style.css"/);
 });
 test('Анкета до загрузки JS сохраняет по одному доступному полю города и пород и экранирует ввод',()=>{
-  const {applicationPicker}=require('../view').helpers;
-  for(const [name,limit] of [['city',80],['breeds',require('../applicationChoices').limit]]){
+  const {applicationPicker}=require('../view.cts').helpers;
+  for(const [name,limit] of [['city',80],['breeds',require('../applicationChoices.cts').limit]]){
     const {content}=applicationPicker(name,probe);
     assert.equal(content.match(/<input\b/g)?.length,1);
     assert.match(content,new RegExp('id="application-'+name+'"'));

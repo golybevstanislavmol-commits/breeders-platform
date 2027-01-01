@@ -3,9 +3,9 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {Client}=require('pg');
 const {PGlite}=require('@electric-sql/pglite');
-const {readCatalog}=require('../source');
-const {build}=require('../catalog');
-const {search,suggest}=require('../catalogSearch');
+const {readCatalog}=require('../source.cts');
+const {build}=require('../catalog.cts');
+const {search,suggest}=require('../catalogSearch.cts');
 
 test('Вектор, настройки и популярность V1 читаются без журнала, посетителей и запросов с клавиатуры',async t=>{
   const db=await PGlite.create({dataDir:'memory://'});

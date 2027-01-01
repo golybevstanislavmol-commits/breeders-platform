@@ -3,10 +3,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
 const {runs,moscowDay}=require('../../src/delivery/runs');
-const {render,summary}=require('../logisticsRuns');
+const {render,summary}=require('../logisticsRuns.cts');
 
 test('Рейсы в отдельной БД V2',async t=>{
   const local=await openMemory();

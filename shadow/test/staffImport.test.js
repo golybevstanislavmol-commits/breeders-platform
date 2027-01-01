@@ -3,11 +3,11 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {tables}=require('../v2Tables');
-const ledger=require('../v2Ledger');
-const records=require('../staffRecords');
-const {readStaff,reconcile}=require('../staffImport');
+const {openMemory}=require('../v2Memory.cts');
+const {tables}=require('../v2Tables.cts');
+const ledger=require('../v2Ledger.cts');
+const records=require('../staffRecords.cts');
+const {readStaff,reconcile}=require('../staffImport.cts');
 
 test('Справочник V1 читается только из неизменного снимка в режиме чтения',async()=>{
   for(const [ro,isolation] of [['off','repeatable read'],['on','read committed']]){
@@ -32,7 +32,7 @@ test('Однократная сверка сотрудников V1 и V2 сох
   await records.install(db);
   const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
   const phone=n=>'+7900000'+String(n).padStart(4,'0');
-  const auth=require('../liveAccess').create({
+  const auth=require('../liveAccess.cts').create({
     SHADOW_MODE:'mirror',SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_PHONE:phone(1)
   },{read:fn=>fn(db)});
   const password=randomUUID(),changed=randomUUID();
@@ -84,7 +84,7 @@ test('Однократная сверка сотрудников V1 и V2 сох
       assert.equal(await auth.login(u.staff_login,password),null);
     }
     assert.equal(await auth.current(formerIdentity),false);
-    const result=await require('../staffImport').verify(db);
+    const result=await require('../staffImport.cts').verify(db);
     assert.equal(result.enabled,result.loginReady);
     assert.equal(result.refs.length,3);
   });

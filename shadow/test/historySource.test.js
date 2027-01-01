@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {openMemory}=require('../v2Memory');
-const {readHistory}=require('../historySource');
+const {openMemory}=require('../v2Memory.cts');
+const {readHistory}=require('../historySource.cts');
 
 const phone=n=>'+7900000'+String(n).padStart(4,'0');
 const ref=n=>'aaaaaaaa-bbbb-cccc-dddd-'+String(n).padStart(12,'0');
@@ -192,7 +192,7 @@ test('Одна согласованная проекция архива, про�
   const member=legacy.customers.find(u=>u.id===2);
   assert.equal(member.role,'breeder');
   assert.equal(member.roleConflict,false);
-  assert.equal(require('../history').stamp(member),require('../history').stamp({...member,role:null,legacyFallback:false}));
+  assert.equal(require('../history.cts').stamp(member),require('../history.cts').stamp({...member,role:null,legacyFallback:false}));
   assert.equal(member.membership,null);
   assert.equal(member.blocked,false);
   assert.equal(member.approved,false);
@@ -203,13 +203,13 @@ test('Одна согласованная проекция архива, про�
     await db.query(`INSERT INTO public.orders(user_id,items,total,address,details)
       VALUES(2,'[]',100,'',$1)`,[{kind}]);
     const profile=(await readHistory(read)).customers.find(u=>u.id===2);
-    const user=await require('../liveAccess').lookup(db,{id:2});
+    const user=await require('../liveAccess.cts').lookup(db,{id:2});
     assert.equal(user.identity.role,expected);
     assert.equal(profile.role,user.identity.role);
     assert.equal(!!profile.roleConflict,mixed);
     const history={current:()=>({cards:new Map([[profile.id,profile]])})};
     const session={identity:{role:'admin',id:'1',epoch:'0'},role:'admin',token:'local'};
-    const enter=role=>require('../acting').handle({session,history,post:true,b:{action:'start',subject:'u2',role},
+    const enter=role=>require('../acting.cts').handle({session,history,post:true,b:{action:'start',subject:'u2',role},
       send:()=>null,redirect:path=>path,replace:next=>assert.equal(next.customer.role,expected)});
     assert.equal(enter(expected),'/account');
     assert.equal(enter(expected==='owner'?'breeder':'owner'),null);
@@ -227,7 +227,7 @@ test('Создание гостя и одобрение заявки сразу 
       VALUES ${order(91,[14])};
     INSERT INTO analytics_actions(subject,result,note,manager) VALUES
       ('u26','assigned','test',NULL),('u27','assigned','test',10),('u28','stop','test',9)`);
-  await require('../clientIntake').install(db);
+  await require('../clientIntake.cts').install(db);
   const read=async work=>{
     await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
     try{return await work(db)}finally{await db.exec('ROLLBACK')}
@@ -235,7 +235,7 @@ test('Создание гостя и одобрение заявки сразу 
   const store={profiles:new Map(),currentOrders:()=>[]};
   const started=Promise.withResolvers(),resume=Promise.withResolvers();
   let reads=0;
-  const service=require('../historySync').create(store,{},{
+  const service=require('../historySync.cts').create(store,{},{
     read,direct:{async refresh(report){
       if(++reads===2){started.resolve();await resume.promise}
       return report;
@@ -277,7 +277,7 @@ test('Создание гостя и одобрение заявки сразу 
     assert.equal(index.users.has(25),false);
     assert.equal(index.owners.get('u25').id,9);
     assert.deepEqual(index.search(phone(25)),[card]);
-    assert.equal(require('../clients').directory(index,phone(25))[0].subject,'u25');
+    assert.equal(require('../clients.cts').directory(index,phone(25))[0].subject,'u25');
     assert.equal(index.cards.has(28)||index.cards.has(29),false);
     assert.equal(index.users.get(14).name,'Новое имя');
     assert.equal(index.users.get(14).role,'owner');

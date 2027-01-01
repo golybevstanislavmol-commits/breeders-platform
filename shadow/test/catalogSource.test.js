@@ -6,7 +6,7 @@ const {randomBytes} = require('node:crypto');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {Client} = require('pg');
-const {readCatalog,sourceId} = require('../source');
+const {readCatalog,sourceId} = require('../source.cts');
 
 test('Каталог прерывает чтение при небезопасном режиме или неполном снимке', async t => {
   const url = 'postgres://reader:example@127.0.0.1/test';
@@ -93,7 +93,7 @@ if (process.env.NODE_ENV === 'test' && process.env.TEST_DATABASE_URL) {
       assert.equal(snap.illustrated,3);
       assert.deepEqual(snap.excluded.map(p=>[p.sku,p.active,p.priced,p.linked,p.illustrated]),[
         ['E',true,false,false,false],['H',false,true,false,false],['Z',true,false,false,false]]);
-      const {build,forCheckout}=require('../catalog');
+      const {build,forCheckout}=require('../catalog.cts');
       const snapshot=build(snap,snap.source,Date.now());
       assert.doesNotMatch(JSON.stringify(snapshot.excluded),/cents|1800|onec_ref|https:/);
       assert.doesNotMatch(JSON.stringify(snapshot),/onec_pack|onec_ref|11111111-1111/);

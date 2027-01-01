@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const finance = require('../replay/finance');
+const finance = require('../replay/finance.cts');
 
 const created = '2026-12-24T21:00:00.000Z';
 const attempt = {bank_id:'fake-bank', managed:true, created_at:created,

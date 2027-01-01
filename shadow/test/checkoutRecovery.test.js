@@ -2,8 +2,8 @@
 
 const test=require('node:test'),assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {build}=require('../catalog');
-const {handle,size}=require('../shop');
+const {build}=require('../catalog.cts');
+const {handle,size}=require('../shop.cts');
 
 async function setup(role){
   const product={id:40,sku:'40',name:'Корм',pack:'1 кг',cents:20000,linked:true,

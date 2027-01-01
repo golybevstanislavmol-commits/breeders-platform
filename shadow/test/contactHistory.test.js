@@ -2,12 +2,12 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
-const access=require('../liveAccess');
-const {compile}=require('../history');
-const {readHistory,applicationApproved}=require('../historySource');
-const {buyerHistory,staffHistory,receipt}=require('../v2Receipts');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
+const access=require('../liveAccess.cts');
+const {compile}=require('../history.cts');
+const {readHistory,applicationApproved}=require('../historySource.cts');
+const {buyerHistory,staffHistory,receipt}=require('../v2Receipts.cts');
 
 test('Заказы контакта V2 переходят в историю только после подтверждения связи с аккаунтом',async t=>{
   const db=await openMemory();
@@ -73,7 +73,7 @@ test('Заказы контакта V2 переходят в историю то
     for(const current of [compile(before,store),index]){
       const staffIndex=await staffHistory(db,manager,current,env);
       assert.deepEqual(ids(staffIndex),['v101']);
-      const cards=require('../clients').directory(staffIndex).filter(u=>u.phone===phone);
+      const cards=require('../clients.cts').directory(staffIndex).filter(u=>u.phone===phone);
       assert.equal(cards.length,1);
       assert.equal(cards[0].subject,'u140');
       assert.deepEqual(cards[0].orders.map(e=>e.ref),['v101']);

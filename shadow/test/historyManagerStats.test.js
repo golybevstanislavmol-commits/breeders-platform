@@ -2,9 +2,9 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {compile,stats,project}=require('../history');
-const {summary}=require('../historyReport');
-const {check}=require('../historyProbe');
+const {compile,stats,project}=require('../history.cts');
+const {summary}=require('../historyReport.cts');
+const {check}=require('../historyProbe.cts');
 
 test('Десять точных связей меняют покрытие менеджеров, сохраняя заказы, оборот и видимость',async()=>{
   const ref=randomUUID(),other=randomUUID(),name='Тестовый менеджер';
@@ -30,7 +30,7 @@ test('Десять точных связей меняют покрытие ме�
   assert.deepEqual(stats(before.visible),stats(after.visible));
   assert.deepEqual(before.visible.map(project),after.visible.map(project));
   const proof=await check({history:{probe:()=>data,current:()=>after,state:()=>'ready'},store,
-    snapshot:require('../catalog').build({readOnly:true,source:'test',expected:0,rows:[]},'test',Date.now())});
+    snapshot:require('../catalog.cts').build({readOnly:true,source:'test',expected:0,rows:[]},'test',Date.now())});
   const m=proof.managers;
   assert.equal(m.exact,10);
   assert.equal(m.exactAssigned,10);

@@ -5,8 +5,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {readFileSync,existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {catalog}=require('../view');
-const {build}=require('../catalog');
+const {catalog}=require('../view.cts');
+const {build}=require('../catalog.cts');
 const {handle}=require('../storefront.mts');
 
 async function galleryPage(t,deviceScaleFactor=1,role='manager',mobile=true){
@@ -23,7 +23,7 @@ async function galleryPage(t,deviceScaleFactor=1,role='manager',mobile=true){
   const rows=[1,2,3,4,5].map(id=>({id,sku:'SKU-'+id,name:'Корм '+id,pack:id+' кг',cents:10000,
     variant_group:id<3?1:null,image:image(id*10),images:id===5?[]:[image(id*10+1),image(id*10+2)]}));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
-  const style=require('../styles').css;
+  const style=require('../styles.cts').css;
   const origin='https://shadow.invalid',errors=[],opened=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',route=>{

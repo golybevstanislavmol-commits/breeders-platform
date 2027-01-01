@@ -2,10 +2,10 @@
 
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {build}=require('../catalog');
+const {build}=require('../catalog.cts');
 const {action,render}=require('../storefront.mts');
-const {show}=require('../dashboard');
-const shop=require('../shop');
+const {show}=require('../dashboard.cts');
+const shop=require('../shop.cts');
 
 function fixture(role='owner'){
   const rows=[1,2,3].map(id=>({id,sku:'Test-'+id,brand:'KLATZ!',name:'Сухой корм для кошек',

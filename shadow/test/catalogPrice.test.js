@@ -1,11 +1,11 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {build,orderable}=require('../catalog');
-const {search}=require('../catalogSearch');
+const {build,orderable}=require('../catalog.cts');
+const {search}=require('../catalogSearch.cts');
 const {render}=require('../storefront.mts');
-const dashboard=require('../dashboard');
-const shop=require('../shop');
+const dashboard=require('../dashboard.cts');
+const shop=require('../shop.cts');
 
 function fixture(role,priceState,manual=false){
   const row={id:10,name:'Корм с индейкой',brand:'Тест',pack:'1 кг',sku:'SKU10',linked:true,

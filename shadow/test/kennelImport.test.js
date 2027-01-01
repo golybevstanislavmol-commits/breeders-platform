@@ -2,8 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const {openStore}=require('../store');
+const {openMemory}=require('../v2Memory.cts');
+const {openStore}=require('../store.cts');
 const {backfill}=require('../kennelImport.mts');
 
 async function fixture(t){
@@ -26,7 +26,7 @@ async function fixture(t){
   };
   const phone=id=>'+7900000000'+id;
   await db.exec('CREATE SCHEMA v2');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   return {db,store,read,phone};
 }
 
@@ -64,7 +64,7 @@ test('Справочник · однократный перенос назван
       [++n,randomUUID(),'A'+n,id===6?[phone(2),phone(6)]:[phone(id)],data,id===6?6:null]);
   }
   store.page(catalog);store.publish({count:catalog.length,readOnly:true,source:'test'},new Date().toISOString());
-  const history=require('../historySync').create(store,{}, {read,direct:{refresh:async data=>data}});
+  const history=require('../historySync.cts').create(store,{}, {read,direct:{refresh:async data=>data}});
   await history.refresh();
   assert.equal(history.state(),'ready');
   const stats=await backfill(store,history);
@@ -88,7 +88,7 @@ test('Справочник · однократный перенос назван
   check();
   await history.refresh();
   check();
-  const desk=require('../deskBuyers').create(read,history,true);
+  const desk=require('../deskBuyers.cts').create(read,history,true);
   assert.equal((await desk.clients({q:'лунный свет'})).items[0].kennel,'Лунный свет');
   assert.equal((await desk.clients({q:'Радуга'})).items[0].kennel,'Радуга');
   await db.exec("UPDATE public.users SET kennel='' WHERE id=1");
@@ -118,7 +118,7 @@ test('Разбор упоминаний · подтверждение без д�
       VALUES ($1,$2,$3,'2025-10-12',true,'Закрыт',100,'RUB',$4,$5)`,
       [++n,randomUUID(),'A'+n,[phone(id)],{note,lines:[{qty:1,amount:100,name:'Корм'}]}]);
   }
-  const history=require('../historySync').create(store,{}, {read,direct:{refresh:async data=>data}});
+  const history=require('../historySync.cts').create(store,{}, {read,direct:{refresh:async data=>data}});
   await history.refresh();
   const run=form=>review(store,history,()=>true,form);
   store.profiles.set(marker,{kennelInNote:n+1});

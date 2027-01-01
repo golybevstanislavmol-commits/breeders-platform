@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {read}=require('../uiAssets.mts');
-const {page:deskPage}=require('../desk');
+const {page:deskPage}=require('../desk.cts');
 const {config}=require('../../src/checkout');
 const {templates,print}=require('../../public/deskNotes');
 

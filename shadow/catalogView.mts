@@ -82,7 +82,7 @@ export function thumbProps(p: Images, originalOnly = false) {
 const require = createRequire(import.meta.url);
 type Renderer = { helpers: { productThumb(props: ReturnType<typeof thumbProps>): { content: string } } };
 export function thumb(p: Images, originalOnly = false) {
-  const view: Renderer = require('./view');
+  const view: Renderer = require('./view.cts');
   return view.helpers.productThumb(thumbProps(p, originalOnly));
 }
 

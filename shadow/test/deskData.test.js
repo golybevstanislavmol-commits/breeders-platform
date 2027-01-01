@@ -5,7 +5,7 @@ const {randomBytes,randomUUID}=require('node:crypto');
 const {join}=require('node:path');
 const {readFileSync}=require('node:fs');
 const {Client}=require('pg');
-const {createDesk}=require('../deskData');
+const {createDesk}=require('../deskData.cts');
 const {moscowDay}=require('../../src/delivery/runs');
 const {zero}=require('../../src/onec/identity');
 
@@ -74,7 +74,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       });
       const desk=createDesk(config(url.href));
       const options=await desk.options();
-      const inventory=t.mock.method(require('../deskLive'),'createInventory',()=>({
+      const inventory=t.mock.method(require('../deskLive.cts'),'createInventory',()=>({
         async load(products,known){
           assert.equal(products.length,3);
           assert.equal(products.filter(p=>p.unpriced).length,1);
@@ -98,14 +98,14 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       assert.equal(unpriced.store_stock[store],5);
       assert.ok((await active.validate({items:[{id:3,qty:5,sku:'Z',
         seriesChoice:[{key:unpriced.series[0].key,packs:5}]}],orderWarehouse:store,order_manager:'2:9'})).items);
-      const report=await require('../source').readCatalog(url.href);
-      const snapshot=require('../catalog').build(report,report.source,Date.now());
+      const report=await require('../source.cts').readCatalog(url.href);
+      const snapshot=require('../catalog.cts').build(report,report.source,Date.now());
       const beforePreview=queries.length;
       const preview=active.preview(snapshot,[3],store);
       assert.deepEqual(preview.items[0].series,[{label:unpriced.series[0].label,packs:5}]);
       assert.deepEqual(active.preview(snapshot,[3],'СПБ').items[0].series,[]);
       assert.equal(active.preview(snapshot,[3],'Краснодар'),null);
-      const changed=require('../catalog').build({...report,excluded:report.excluded.map(p=>
+      const changed=require('../catalog.cts').build({...report,excluded:report.excluded.map(p=>
         p.id===3?{...p,onec_units:5}:p)},report.source,Date.now());
       assert.deepEqual(active.preview(changed,[3],store).items[0].series,[]);
       assert.deepEqual(active.preview(changed,[1,3],store).items.map(p=>p.series.length),[1,0]);

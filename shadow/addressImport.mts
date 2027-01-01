@@ -23,8 +23,8 @@ type Row = DeliveryAddress & { uid: number; at: string; raw?: string; source: 's
 type Extract = { address: string | null; note: string | null; delivery: string | null; extra: string | null };
 type Archived = Extract & { id: number; kennel: string | null; uid: number; at: string };
 const require = createRequire(import.meta.url);
-const { stamp }: { stamp(u: Buyer): string } = require('./history');
-const { eligibleDeliveries, deliveryFields }: { eligibleDeliveries(): string; deliveryFields: string } = require('./deskBuyers');
+const { stamp }: { stamp(u: Buyer): string } = require('./history.cts');
+const { eligibleDeliveries, deliveryFields }: { eligibleDeliveries(): string; deliveryFields: string } = require('./deskBuyers.cts');
 
 const marker = 'address-import/orders/v1';
 const pendingKey = (id: number) => marker + '/' + id;
@@ -188,7 +188,7 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
     groups.set(uid, group);
   }
   const pending = new Map<number, Pending>(), saved = new Map<string, Existing>();
-  const { lookup } = require('./liveAccess');
+  const { lookup } = require('./liveAccess.cts');
   for (const [uid, group] of groups) {
     const buyer = index.cards.get(uid)!;
     const book = { stamp: stamp(buyer), addresses: mergeAddresses([], group) };
@@ -219,7 +219,7 @@ export async function backfill(store: Store, history: History) {
     if (store.profiles.get(marker)) return;
     const index = history.current();
     if (!index?.cards.size) throw Error('index');
-    const result = await plan(db, store, require('./orderChanges').project(index, store), index);
+    const result = await plan(db, store, require('./orderChanges.cts').project(index, store), index);
     if (index !== history.current()) throw Error('generation');
     console.log('V2 address import plan ' + JSON.stringify(result.counts));
     return result;

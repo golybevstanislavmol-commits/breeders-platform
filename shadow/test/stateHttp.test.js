@@ -3,8 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {setImmediate}=require('node:timers/promises');
-const {openStore}=require('../store');
-const {web}=require('../http');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
 
 const login=['/login',{phone:'70000000000',password:'test'}];
 async function setup(t,options={}){
@@ -113,8 +113,8 @@ test('Сбой записи профиля не отменяет ответ о �
   }
   const receipt='/v2/orders/'+randomUUID();
   let shopUrl=receipt,deskUrl=receipt;
-  t.mock.method(require('../shop'),'handle',async({redirect})=>redirect(shopUrl));
-  t.mock.method(require('../desk'),'submit',async()=>({url:deskUrl}));
+  t.mock.method(require('../shop.cts'),'handle',async({redirect})=>redirect(shopUrl));
+  t.mock.method(require('../desk.cts'),'submit',async()=>({url:deskUrl}));
   const submit=()=>hold(request('breeder','/checkout'),request('manager','/manager/v2-orders/new'));
   const committed=await submit();
   const [shop,desk]=await committed(Error('private failure'));

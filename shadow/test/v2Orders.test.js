@@ -3,10 +3,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const access=require('../liveAccess');
-const ledger=require('../v2Ledger');
-const {submit}=require('../v2Orders');
+const {openMemory}=require('../v2Memory.cts');
+const access=require('../liveAccess.cts');
+const ledger=require('../v2Ledger.cts');
+const {submit}=require('../v2Orders.cts');
 const phone=id=>'+7900000'+String(id).padStart(4,'0');
 const hash=require('bcryptjs').hashSync('local-fixture',4);
 const warehouse=randomUUID(),managerRef=randomUUID();
@@ -156,7 +156,7 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     buyer.session=switched('breeder');
     await error(()=>save(buyer),/покупателя/);
     buyer.session.customer={subject:'u4',role:'breeder',phone:phone(4),
-      stamp:require('../history').stamp({id:4,role:'breeder',epoch:0,phone:phone(4)})};
+      stamp:require('../history.cts').stamp({id:4,role:'breeder',epoch:0,phone:phone(4)})};
     buyer.record.details.orderWarehouse='Варшавка';
     const delegated=await save(buyer);
     const row=await one('SELECT actor_id,acting,details FROM v2.orders WHERE id=$1',[delegated.id]);
@@ -226,9 +226,9 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     await local.query("DELETE FROM settings WHERE key='delivery_zones'");
   });
   await t.test('Повторный покупатель без регистрации. Только сотрудник, повторная проверка при изменении и повторе',async()=>{
-    await require('../v2Bank').install(db);
-    await require('../v2Onec').install(db);
-    const changes=require('../v2Changes');
+    await require('../v2Bank.cts').install(db);
+    await require('../v2Onec.cts').install(db);
+    const changes=require('../v2Changes.cts');
     const c={id:31,phone:phone(31),name:'Покупатель 31',disposition:'customer'};
     await local.query('INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES($1,$2,$3,$4)',
       [c.id,c.phone,c.name,c.disposition]);

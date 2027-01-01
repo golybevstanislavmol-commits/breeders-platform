@@ -2,9 +2,9 @@
 // Local HTTP server with disposable role sessions. No upstream services.
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {web}=require('../http');
-const {build}=require('../catalog');
-const {openStore}=require('../store');
+const {web}=require('../http.cts');
+const {build}=require('../catalog.cts');
+const {openStore}=require('../store.cts');
 
 async function setup(t){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));

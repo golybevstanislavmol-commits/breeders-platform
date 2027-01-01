@@ -3,13 +3,13 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {checkout}=require('../v2Checkout');
-const {build,forCheckout}=require('../catalog');
+const {openMemory}=require('../v2Memory.cts');
+const {checkout}=require('../v2Checkout.cts');
+const {build,forCheckout}=require('../catalog.cts');
 const pricing=require('../discountPrice.mts');
-const access=require('../liveAccess');
-const ledger=require('../v2Orders');
-const shop=require('../shop');
+const access=require('../liveAccess.cts');
+const ledger=require('../v2Orders.cts');
+const shop=require('../shop.cts');
 
 // Local PGlite as a ledger fixture. The stateless quote and the transaction
 // that accepts it check the campaign independently.
@@ -26,7 +26,7 @@ test('Скидка покупателя проходит через расчёт
   const warehouses=[{id:point.point,name:point.city}];
   await db.exec('CREATE SCHEMA v2');
   await ledger.install(db);
-  await require('../v2Onec').install(db);
+  await require('../v2Onec.cts').install(db);
   await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
     VALUES(5,$1,'Участник','breeder',$2,'ref5')`,[phone,bcrypt.hashSync(pass,4)]);
   await db.exec(`INSERT INTO orders(id,user_id,items,address,total,details)
@@ -112,7 +112,7 @@ test('Скидка покупателя проходит через расчёт
   await assert.rejects(ledger.catalog(db,[{...lines[0],unit:1}],forCheckout(raw),{previous:first.items}),{public:true});
   assert.equal(first.items[0].manual,false);
   assert.equal(shop.size(session),0);
-  const receipt=await require('../v2Receipts').receipt(db,orderAccess,success.key,env,session.token);
+  const receipt=await require('../v2Receipts.cts').receipt(db,orderAccess,success.key,env,session.token);
   assert.match(receipt.rendered,/289,05 ₽/);
 
   // The price changes after quoting, but before the ledger check.

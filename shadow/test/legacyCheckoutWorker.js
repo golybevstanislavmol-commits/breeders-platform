@@ -4,7 +4,7 @@
 const {parentPort}=require('node:worker_threads');
 if(!parentPort||process.env.DATABASE_URL||process.env.SHADOW_SOURCE_URL)throw Error('isolation');
 require('../../src/services/v2/iso').restrictNetwork({dbHost:'',dbPort:-1});
-const {openMemory}=require('../v2Memory');
+const {openMemory}=require('../v2Memory.cts');
 const ord=require('../../src/services/v2/ord');
 const views=require('../../src/v2OrdViews');
 const {randomUUID}=require('node:crypto');

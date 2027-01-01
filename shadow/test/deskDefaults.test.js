@@ -1,13 +1,13 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {web}=require('../http');
-const {base}=require('../v2Checkout');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
+const {web}=require('../http.cts');
+const {base}=require('../v2Checkout.cts');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
 
 const moscow={order_manager:'7:1',orderWarehouse:'Варшавка'};
 const spb={order_manager:'8:3',orderWarehouse:'СПБ'};
@@ -216,7 +216,7 @@ test('Прямая ссылка на настройки возвращает м�
 });
 
 test('Рабочий менеджер без собственной привязки 1С не может подставить чужую из настроек или формы заказа',async t=>{
-  const defaults=require('../deskDefaults.mts'),editor=require('../desk');
+  const defaults=require('../deskDefaults.mts'),editor=require('../desk.cts');
   const {store,options,snapshot,desk}=await fixture(t);
   const session={role:'manager',token:randomUUID(),profile:{},identity:{id:'9',role:'manager',version:'v1/9',live:true}};
   defaults.write(store,session,moscow.orderWarehouse,moscow.order_manager);

@@ -3,11 +3,11 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {Client}=require('pg');
-const {sourceId,readOnly,scan,readCatalog}=require('../source');
-const {copyOnce}=require('../v2Import');
-const {mode}=require('../v2Database');
-const ledger=require('../v2Ledger');
-const {tables}=require('../v2Tables');
+const {sourceId,readOnly,scan,readCatalog}=require('../source.cts');
+const {copyOnce}=require('../v2Import.cts');
+const {mode}=require('../v2Database.cts');
+const ledger=require('../v2Ledger.cts');
+const {tables}=require('../v2Tables.cts');
 const initial='postgres://u:p@postgres.railway.internal/railway';
 const target='postgresql://u:p@postgres-gegq.railway.internal:5432/ligalap_v2';
 test('Import requires the isolated private database, standalone service never falls back to V1',()=>{
@@ -52,7 +52,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
     assert.equal(result.counts.orders,202);
     assert.equal((await scan(to,()=>{},{audit:{}})).count,202);
     await readCatalog(to,{search:true});
-    await require('../historySource').readHistory(work=>readOnly(to,null,work));
+    await require('../historySource.cts').readHistory(work=>readOnly(to,null,work));
     const {rows:[stored]}=await dst.query('SELECT * FROM public.orders LIMIT 1');
     assert.doesNotMatch(JSON.stringify(stored),/private/);
     assert.equal(Number(stored.total),500.45);

@@ -2,10 +2,10 @@
 const test=require('node:test');
 const {randomUUID}=require('node:crypto');
 const assert=require('node:assert/strict');
-const {openMemory}=require('../v2Memory');
-const {create}=require('../deskBuyers');
-const {clients,client,resolveBuyer,addresses}=require('../deskLookup');
-const {buyerOf,pathFor}=require('../v2Checkout');
+const {openMemory}=require('../v2Memory.cts');
+const {create}=require('../deskBuyers.cts');
+const {clients,client,resolveBuyer,addresses}=require('../deskLookup.cts');
+const {buyerOf,pathFor}=require('../v2Checkout.cts');
 
 const control={id:'100',order:{id:100,user_id:31,status:'new',details:{},items:[
     {product_id:2,sku:'34100028',pack:'17 кг',price:8017,qty:1}]},
@@ -160,9 +160,9 @@ test('Поиск, проверка профиля, книга адресов и 
   // including the canonical archive identity and an unpriced linked pack.
   const pack=(id,sku,cents)=>({id,sku,cents,pack:'17 кг',name:'Корм',brand:'BOWL WOW',
     active:!!cents,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,priced:!!cents,unpriced:!cents});
-  const snapshot=require('../catalog').build({source:'fixture',readOnly:true,expected:1,
+  const snapshot=require('../catalog.cts').build({source:'fixture',readOnly:true,expected:1,
     rows:[pack(1,'34200059',635400)],excluded:[pack(2,'34100028',0)]},'fixture',Date.now());
-  const repeat=require('../deskRepeat'),checkout=require('../v2Checkout').checkout();
+  const repeat=require('../deskRepeat.cts'),checkout=require('../v2Checkout.cts').checkout();
   t.after(()=>checkout.close());
   const desk={buyers:live,stocks:async()=>new Map(),validate:async({items})=>({orderWarehouse:'Варшавка',items})};
   const trials=[],key=randomUUID(),point={point:'Варшавка',city:'Москва',address:'Тестовый пункт'};
@@ -175,18 +175,18 @@ test('Поиск, проверка профиля, книга адресов и 
   assert.equal(await repeat.load({store:copy,desk,snapshot,session,id:'100',key:'u32'}),null);
   const b={key,subject:'c11',repeat_id:'100',method:'pickup',point:'0',payment:'qr_cash',orderWarehouse:'Варшавка',
     lines:JSON.stringify([{id:2,sku:'34100028',qty:1,price:0,customPrice:'8017'}])};
-  const result=await require('../desk').submit({store:copy,b,session,sid:randomUUID(),snapshot,checkout,desk,valid:()=>true});
+  const result=await require('../desk.cts').submit({store:copy,b,session,sid:randomUUID(),snapshot,checkout,desk,valid:()=>true});
   assert.equal(result.error,undefined);
   assert.equal(trials.length,1);
   assert.equal(trials[0].buyerSubject,'c11');
   assert.equal(trials[0].total,8017);
   assert.equal(trials[0].repeatedFrom,'100');
-  const snap=require('../catalog').build({source:'fixture',readOnly:true,expected:2,rows:[
+  const snap=require('../catalog.cts').build({source:'fixture',readOnly:true,expected:2,rows:[
     pack(1,'34100009',41798),pack(3,'34100013',43751)],excluded:[pack(2,'34100028',0)]},'fixture',Date.now());
   const sample={...control,order:{...control.order,items:[...control.order.items,
     {product_id:1,sku:'34100009',qty:3},{product_id:3,sku:'34100013',qty:6}]}};
   const source={...copy,currentOrders:()=>[sample],get:id=>id==='100'?sample:null};
-  const verified=await require('../deskCheck').check({snapshot:snap,store:source,checkout,desk:{...desk,
+  const verified=await require('../deskCheck.cts').check({snapshot:snap,store:source,checkout,desk:{...desk,
     options:async()=>({pickup:[point],warehouses:[{id:'Варшавка',name:'Москва'}],managers:[{id:1,revision:0,name:'Тест',value:'1:0'}]}),
     terms:{settings:async()=>require('../deskTerms.mts').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash',payment:'qr_cash'})},
     inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'d'.repeat(32),label:'Серия',packs:2}]}]}),
@@ -213,7 +213,7 @@ test('Поиск, проверка профиля, книга адресов и 
     return db.query(sql,params);
   });
   const mirror=[];
-  await require('../source').scan('postgres://test:fixture@127.0.0.1/fixture',page=>mirror.push(...page));
+  await require('../source.cts').scan('postgres://test:fixture@127.0.0.1/fixture',page=>mirror.push(...page));
   assert.equal(mirror[0].related.buyer.stopped,true);
   assert.equal(pathFor(mirror[0]),null);
   assert.equal(mirror[1].related.buyer.stopped,undefined);
@@ -280,7 +280,7 @@ test('Повторный выбор клиента показывает его �
   assert.deepEqual((await live.addresses('u32')).items,[{...address,flat:'5',day:'10.10.2026',intercom:''}]);
 
   await db.exec('CREATE SCHEMA v2');
-  await require('../v2Ledger').install(db);
+  await require('../v2Ledger.cts').install(db);
   const current=(id,uid,details,status='new')=>db.query(`INSERT INTO v2.orders
     (id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,user_id,kind,
      items,details,goods_cents,total_cents,status,created_at)
@@ -360,9 +360,9 @@ test('Личная книга после переноса V1 в V2 сохран�
   // note, label or used_at. Never read these columns even when V1 has them.
   const db=await require('@electric-sql/pglite').PGlite.create('memory://');
   t.after(()=>db.close());
-  await require('../v2Import').copyOnce(db,{origin:'1'.repeat(64),destination:'2'.repeat(64),
-    tables:require('../v2Tables').tables,read:source(src),
-    install:target=>require('../v2Ledger').install({query:sql=>target.exec(sql)})});
+  await require('../v2Import.cts').copyOnce(db,{origin:'1'.repeat(64),destination:'2'.repeat(64),
+    tables:require('../v2Tables.cts').tables,read:source(src),
+    install:target=>require('../v2Ledger.cts').install({query:sql=>target.exec(sql)})});
   const {personalAddresses}=readOnly(db);
   assert.deepEqual(await personalAddresses(41,phone),expected);
   const sample=await readOnly(db).checkPersonal();
@@ -397,13 +397,13 @@ test('Менеджер оформляет повтор с ценами по пр
   const phone='+79000000012',name='Покупатель без профиля',subject='c12';
   await db.query("INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES(12,$1,$2,'customer')",[phone,name]);
   const item=randomUUID(),unit=randomUUID(),sku='34100009';
-  const snapshot=require('../catalog').build({source:'fixture',readOnly:true,expected:1,rows:[
+  const snapshot=require('../catalog.cts').build({source:'fixture',readOnly:true,expected:1,rows:[
     {id:1,sku,cents:41798,pack:'17 кг',name:'Корм',brand:'BOWL WOW',active:true,linked:true,onec_ref:item,onec_pack:unit,onec_units:1,priced:true}
   ],excluded:[]},'fixture',Date.now());
   const original={id:45388,ref:randomUUID(),num:'00УТ-019467',primary:phone,phones:[phone],name,posted:true,
     status:'Закрыт',total:100,currency:'RUB',date:'2026-02-01T10:00:00Z',lines:[{ref:item,packRef:unit,sku,qty:3,pack:3,name:'Корм'}]};
   const trials=[],copy={currentOrders:()=>[],profiles:new Map(),saveTrial:r=>trials.push(r)};
-  const compile=diff=>require('../history').compile({managers:[],customers:[],
+  const compile=diff=>require('../history.cts').compile({managers:[],customers:[],
     contacts:[{id:12,name,phone,disposition:'customer'}],orders:[{...original,...diff}]},copy);
   let index=compile({});
   const archiveService={current:()=>index},buyers=create(source(db),archiveService);
@@ -416,7 +416,7 @@ test('Менеджер оформляет повтор с ценами по пр
   const selected=await resolveBuyer(copy,subject,buyers);
   assert.equal(selected.buyer.id,null);
   assert.equal(selected.buyer.contactId,12);
-  const repeat=require('../deskRepeat'),checkout=require('../v2Checkout').checkout();
+  const repeat=require('../deskRepeat.cts'),checkout=require('../v2Checkout.cts').checkout();
   t.after(()=>checkout.close());
   const desk={buyers,stocks:async()=>new Map(),validate:async({items})=>({orderWarehouse:'Варшавка',items})};
   const point={point:'Варшавка',city:'Москва',address:'Тестовый пункт'};
@@ -428,13 +428,13 @@ test('Менеджер оформляет повтор с ценами по пр
   assert.equal(preset.repeat.lines[0].qty,3);
   assert.deepEqual((await repeat.history(copy,desk,subject,archiveService)).map(e=>e.ref),['a45388']);
   const earlier=index;
-  index=require('../history').compile({managers:[],customers:[],contacts:[{id:12,name,phone,disposition:'customer'}],
+  index=require('../history.cts').compile({managers:[],customers:[],contacts:[{id:12,name,phone,disposition:'customer'}],
     orders:Array.from({length:41},(_,i)=>({...original,id:i+1,ref:randomUUID(),date:'2026-12-30T21:45:00Z'}))},copy);
   const rows=await repeat.history(copy,desk,subject,archiveService);
   assert.equal(rows.length,41);
   assert.equal(rows[0].day,'31.12.2026');
   index=earlier;
-  const form=require('../desk');
+  const form=require('../desk.cts');
   function open(){
     form.page({pickup:[point],warehouses:[{id:point.point,name:point.city}],managers:[]},session,preset.client,preset.repeat);
     return {key:[...session.forms.keys()].at(-1),subject,repeat_id:'a45388',method:'pickup',point:'0',
@@ -451,10 +451,10 @@ test('Менеджер оформляет повтор с ценами по пр
   assert.equal(record.repeatedFrom,'a45388');
   assert.doesNotMatch(JSON.stringify(record),/2147483644/);
   assert.equal((await db.query('SELECT id FROM users')).rows.length,0);
-  const merge=()=>require('../staffHistory').merge(index,[{id:101,channel:'desk',user_id:null,number:'KM-101',
+  const merge=()=>require('../staffHistory.cts').merge(index,[{id:101,channel:'desk',user_id:null,number:'KM-101',
     details:{...record.details,buyerSubject:subject},kind:'breeder',lines:record.items,created_at:new Date(),
     fee_cents:0,status:'confirmed'}],()=>({total_cents:125394,path:'/v2/orders/'+randomUUID(),label:'Заказ'}));
-  assert.ok(require('../clients').contact(merge(),subject,phone).orders.some(e=>e.ref==='v101'));
+  assert.ok(require('../clients.cts').contact(merge(),subject,phone).orders.some(e=>e.ref==='v101'));
   const stale=open();
   for(const diff of [{status:'Отменён'},{posted:false},{total:0},{shared:true,phones:[phone,'+79000000013']}]){
     index=compile(diff);

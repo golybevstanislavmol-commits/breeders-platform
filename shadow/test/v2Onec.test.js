@@ -5,7 +5,7 @@ const {randomUUID:id}=require('node:crypto');
 const {PGlite}=require('@electric-sql/pglite');
 const {zero}=require('../../src/onec/identity');
 const {forEditor}=require('../../src/deskSeries');
-const ledger=require('../v2Ledger'),onec=require('../v2Onec');
+const ledger=require('../v2Ledger.cts'),onec=require('../v2Onec.cts');
 const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
 const [partner,party,org,vat,store,currency,division,manager,agreement,account,other,item,pack,lot]=Array.from({length:14},()=>id());
 const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',V2_ONEC_ENABLED:'1',
@@ -306,7 +306,7 @@ test('Синтетические KM в изолированной очереди
     const x=fake(),o=await add();
     x.free=0;
     assert.equal((await x.api.runOnce(db)).state,'done');
-    const bank=require('../v2Bank');
+    const bank=require('../v2Bank.cts');
     await bank.install(db);
     const calls=[],bankId=id();
     const api=bank.create({V2_SBER_ENABLED:'1',V2_SBER_USERNAME:'fake',V2_SBER_PASSWORD:'fake',V2_SBER_SECRET:id()},

@@ -16,8 +16,6 @@ import { pieceOptions } from './purchaseRules.mts';
 import type { CatalogMode as Mode, CatalogPage, CatalogPanel, Counts } from './catalogFilterTypes.mts';
 import type { Campaign } from './discountRules.mts';
 import type { SearchRow } from './catalogSearchIndex.mts';
-import logos from './catalogBrandLogos.js';
-import search from './catalogSearch.js';
 
 type Coverage = { shop: ShopperRole[]; desk: ShopperRole[] };
 type Offer = Pick<Campaign,'name'|'percent'|'flag'|'start'|'end'> & {cents:number;before:number} & Partial<Coverage>;
@@ -68,10 +66,12 @@ type View = {
 };
 // The CommonJS view and shop adapters also call this renderer.
 const require=createRequire(import.meta.url);
-const {rub,reactScreen,catalogSearch,catalogSuggestions,header}: View = require('./view').helpers;
-const shop:{counts(profile:Request['profile'], snapshot:Request['snapshot']):Counts}=require('./shop');
+const search: import('./catalogSearch.cts').Module = require('./catalogSearch.cts');
+const logos: import('./catalogBrandLogos.cts').Module = require('./catalogBrandLogos.cts');
+const {rub,reactScreen,catalogSearch,catalogSuggestions,header}: View = require('./view.cts').helpers;
+const shop:{counts(profile:Request['profile'], snapshot:Request['snapshot']):Counts}=require('./shop.cts');
 const preferences:{detailRows(snapshot:Snapshot,product:Product):{label:string;value:string;highlight:boolean}[]}
-  =require('./catalogPreferences');
+  =require('./catalogPreferences.cts');
 
 const pageSize=36;
 const units=new Intl.NumberFormat('ru-RU');

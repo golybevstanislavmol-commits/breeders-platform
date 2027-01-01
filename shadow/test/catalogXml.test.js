@@ -1,8 +1,8 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {parse,create}=require('../catalogXml');
-const {build,forCheckout}=require('../catalog');
+const {parse,create}=require('../catalogXml.cts');
+const {build,forCheckout}=require('../catalog.cts');
 
 const url='https://trade.kotmatros.ru/yandex_market/fixture.xml';
 const fixture=(tag='Корм',date='2026-02-01',count=4)=>Buffer.from(`<yml_catalog date="${date}">
@@ -151,7 +151,7 @@ test('Текст документа, в том числе URL, остаётся 
 });
 
 test('Срез сохраняет каждую исходную пару и полные пути, без вывода полей из названия или веса',()=>{
-  const data=require('../catalogXmlData');
+  const data=require('../catalogXmlData.cts');
   const items=data.rows.map(([external_id,sku])=>({external_id,sku}));
   const {rows}=create().enrich({rows:items});
   assert.equal(rows.length,2421);

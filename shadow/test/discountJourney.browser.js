@@ -7,10 +7,10 @@ const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {openStore}=require('../store');
-const {web}=require('../http');
-const {build}=require('../catalog');
-const {path,read}=require('../discountAdmin');
+const {openStore}=require('../store.cts');
+const {web}=require('../http.cts');
+const {build}=require('../catalog.cts');
+const {path,read}=require('../discountAdmin.cts');
 const terms=require('../deskTerms.mts');
 
 async function site(t){

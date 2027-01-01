@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {web}=require('../http');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {base}=require('../v2Checkout');
+const {web}=require('../http.cts');
+const {openStore}=require('../store.cts');
+const {build}=require('../catalog.cts');
+const {base}=require('../v2Checkout.cts');
 
 test('V2 in shadow uses the manager checkout and stores a single encrypted trial outside the mirror',async t=>{
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -146,7 +146,7 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
 });
 
 test('A buyer delivery hint never reuses pickup, third-party or cancelled addresses',()=>{
-  const {buyerOf,priorAddresses}=require('../v2Checkout');
+  const {buyerOf,priorAddresses}=require('../v2Checkout.cts');
   const details={method:'delivery',recipientOther:false,city:'Москва',street:'Мира, 8',flat:'72'};
   const source={id:'5',order:{user_id:27,status:'delivered',details},
     related:{buyer:{id:27,name:'Клиент',phone:'+79000000001'}}};

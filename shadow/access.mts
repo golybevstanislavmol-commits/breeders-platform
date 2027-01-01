@@ -1,6 +1,8 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const source: import('./source.cts').Module = require('./source.cts');
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import source from './source.js';
 import { normalize as loginPhone } from './phoneRules.mts';
 
 export type Owner = { id: string; epoch: string };

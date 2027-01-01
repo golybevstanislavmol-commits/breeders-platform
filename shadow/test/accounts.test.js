@@ -1,12 +1,12 @@
 'use strict';
-const {issuedPassword}=require('../probeFields');
+const {issuedPassword}=require('../probeFields.cts');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
-const {openStore}=require('../store');
+const {openStore}=require('../store.cts');
 const accounts=require('../accounts.mts');
 const roles=require('../roles.mts');
 

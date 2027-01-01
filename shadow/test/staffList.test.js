@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {compile}=require('../history');
-const {select,read,handle}=require('../staffList');
-const {directory}=require('../clients');
+const {compile}=require('../history.cts');
+const {select,read,handle}=require('../staffList.cts');
+const {directory}=require('../clients.cts');
 
 const now=Date.parse('2026-12-30T08:00:00Z');
 const session={role:'manager',identity:{role:'manager',live:true,id:'10'},token:'test'};
@@ -92,14 +92,14 @@ test('Список безопасно выводит адрес до дома и
  assert.doesNotMatch(screen.data,/secret|00УТ-000200/);
  assert.deepEqual(JSON.parse((await show({preview:'count',q:'200',scope:'all'})).data),{total:1});
  assert.equal((await show({preview:'count'},'owner')).code,403);
- const report=require('../historyProbe').staffLists(index);
+ const report=require('../historyProbe.cts').staffLists(index);
  assert.ok(report.render&&report.clientSearch&&report.orderSearch&&report.filter);
  assert.doesNotMatch(JSON.stringify(report),/79000|Лесная|Лапы/);
 });
 
 test('Черновики входят в поиск, даты и пагинацию. Заявки без цен не считаются заказами',async t=>{
  const {randomUUID,randomBytes}=require('node:crypto');
- const store=require('../store').openStore(':memory:',randomBytes(32).toString('base64url'));
+ const store=require('../store.cts').openStore(':memory:',randomBytes(32).toString('base64url'));
  t.after(()=>store.close());
  const {index}=fixture(),u=index.cards.get(1);
  function save(extra={}){
@@ -151,7 +151,7 @@ test('Список, кабинет и сводка используют одни
    total_cents:12345,fee_cents:0,created_at:'2026-12-31T08:00:00Z',doc_ref:doc,doc_number:'00УТ-000333',
    details:{version:2,kind:u.role,buyer_phone:u.phone,onec_manager_id:11,managerName:'Мария',payment:'online',feeCents:0},
    lines:[{name:'Товар',unit:12345,qty:1}]};
- const {merge}=require('../staffHistory');
+ const {merge}=require('../staffHistory.cts');
  const describe=row=>({...row,label:'Новый',path:'/v2/orders/'+row.checkout_key});
  const merged=merge(index,[record,record],describe);
  assert.equal(merged.visible.length,index.visible.length+1);
@@ -167,8 +167,8 @@ test('Список, кабинет и сводка используют одни
  assert.equal(page.total,34);
  const paths=['/manager/v2-orders/'+draft,'/v2/orders/'+key,'/orders/100'];
  assert.deepEqual(page.rows.slice(0,3).map(r=>r.path),paths);
- const cabinet=require('../dashboard').show({...opts,path:'/account',profile:{role,token:'token'}});
- const team=require('../cabinets').team({...opts,status:{source:'ready'}});
+ const cabinet=require('../dashboard.cts').show({...opts,path:'/account',profile:{role,token:'token'}});
+ const team=require('../cabinets.cts').team({...opts,status:{source:'ready'}});
  for(const body of [cabinet,team]){
   for(const path of paths)assert.equal(body.split('href="'+path+'"').length,2);
   assert.ok(body.indexOf(paths[0])<body.indexOf(paths[1])&&body.indexOf(paths[1])<body.indexOf(paths[2]));
@@ -244,7 +244,7 @@ test('Заказы с ценой от менеджера входят в «Мо�
  const hidden={...pricing,id:'deadbeef-0000-4000-8000-000000000000',reviewRole:'lead'};
  const trials=[pricing,pricing,hidden];
  const ctx={session,orderAccess:{},orders:{staffHistory:async(_,i)=>i},store:{staffTrials:()=>trials}};
- const {staffHistory}=require('../orderChanges');
+ const {staffHistory}=require('../orderChanges.cts');
  assert.equal(await staffHistory(base,ctx),base);
  const index=await staffHistory(base,{...ctx,includePricing:true});
  assert.equal(index.visible.length,base.visible.length+1);
@@ -263,8 +263,8 @@ test('Заказы с ценой от менеджера входят в «Мо�
  assert.equal(who.total,1);
  assert.equal(who.rows[0].subject,'u1');
  assert.equal(who.rows[0].matchedOrders.length,1);
- assert.deepEqual(who.rows[0].sales,require('../history').stats(base.forUser(1)));
- const summary=require('../cabinets').summary({},index,trials,session.role);
+ assert.deepEqual(who.rows[0].sales,require('../history.cts').stats(base.forUser(1)));
+ const summary=require('../cabinets.cts').summary({},index,trials,session.role);
  assert.equal(summary.recent[0].amount,'Уточняется');
  assert.equal(summary.total,index.visible.length);
  assert.equal(summary.counts.new,2);
@@ -305,9 +305,9 @@ test('Единая форма сотрудника сохраняет отбор
 
 test('Диагностика отличает личные заказы менеджеров от отдела в серверной разметке React',async t=>{
  const {index}=fixture();
- const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+ const store=require('../store.cts').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
  t.after(()=>store.close());
- const report=await require('../historyProbe').orderCards(index,{store,cache:{get:async()=>null}});
+ const report=await require('../historyProbe.cts').orderCards(index,{store,cache:{get:async()=>null}});
  assert.equal(report.cards,32);
  assert.equal(report.buyerCards,32);
  assert.equal(report.mismatch+report.errors,0);

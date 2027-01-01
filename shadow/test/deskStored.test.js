@@ -5,17 +5,17 @@ const {randomUUID}=require('node:crypto');
 const {Client}=require('pg');
 const {zero}=require('../../src/onec/identity');
 const {moscowDay}=require('../../src/delivery/runs');
-const {openMemory}=require('../v2Memory');
-const {createDesk}=require('../deskData');
+const {openMemory}=require('../v2Memory.cts');
+const {createDesk}=require('../deskData.cts');
 
 test('Из последней копии V2 восстанавливаются единицы, упаковки и серии только своего склада',async t=>{
   const db=await openMemory();
   t.after(()=>db.close());
   const moscow=randomUUID(),spb=randomUUID(),other=randomUUID(),item=randomUUID(),variant=randomUUID();
   const store='Варшавка',cache={};
-  const {refresher}=require('../deskRefresh');
+  const {refresher}=require('../deskRefresh.cts');
   let init,active;
-  t.mock.method(require('../deskRefresh'),'refresher',args=>{init=args;return active||{}});
+  t.mock.method(require('../deskRefresh.cts'),'refresher',args=>{init=args;return active||{}});
   // Use a real in-memory schema and the same repeatable read-only transaction.
   t.mock.method(Client.prototype,'connect',async()=>{});
   t.mock.method(Client.prototype,'end',async()=>{});

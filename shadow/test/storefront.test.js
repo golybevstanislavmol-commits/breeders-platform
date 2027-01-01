@@ -2,8 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {handle}=require('../storefront.mts');
-const {catalog}=require('../view');
-const {build}=require('../catalog');
+const {catalog}=require('../view.cts');
+const {build}=require('../catalog.cts');
 const {randomUUID}=require('node:crypto');
 
 function fixture(role='manager',count=3){
@@ -174,7 +174,7 @@ for(const role of ['owner','breeder','manager','lead','admin']){
       name:i===0?'Рацион':'Сухой корм',xmlCatalog:{path:['Корма'],features:[
         [['Тип корма','Сухой']],[],[['Тип корма','Сухой'],['Тип корма','Влажный']]
       ][i]}}));
-    require('../catalogSearch').prepare(snapshot,{rows});
+    require('../catalogSearch.cts').prepare(snapshot,{rows});
     const {id,sku,pack}=rows[0];
     const sale=require('../discountPrice.mts').project(snapshot,[{id:'test',name:'Скидка',percent:10,start:100,end:200,
       items:[{id,sku,pack}],roles:['owner','breeder'],channels:['shop','desk']}],role);
@@ -223,7 +223,7 @@ test('Длинный список отдаётся по 36 карточек. С�
 });
 test('Панель возвращает только разрешённые фильтры, сохраняет выбранное значение и считает группы фасовок',()=>{
   const {snapshot,go}=fixture('owner');
-  const {prepare,configure,featureKey}=require('../catalogSearch');
+  const {prepare,configure,featureKey}=require('../catalogSearch.cts');
   for(const p of snapshot.products)p.features.push(['Размер породы',p.id===3?'Крупная':'Мелкая']);
   prepare(snapshot);
   const key=featureKey('Размер породы');

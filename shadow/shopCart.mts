@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import warehouseLabel from '../src/warehouseLabel.js';
 import { stores } from '../src/cities.js';
-import { forCheckout } from './catalog.js';
 import { balanceFor } from './catalogView.mts';
 import { canBuy, manual } from './catalogPrice.mts';
 import { validQty } from './purchaseRules.mts';
@@ -28,6 +27,7 @@ type Repeat = {mirrored: true; reorder: RepeatRow[]} | {mirrored?: false; items:
 type Stock = ReturnType<typeof balanceFor>;
 type Prices = ReadonlyMap<number, Product>;
 const require = createRequire(import.meta.url);
+const { forCheckout }: import('./catalog.cts').Module = require('./catalog.cts');
 export const limit = 100;
 export function ready(s: Snapshot | null | undefined): s is Snapshot {
   return s?.readOnly === true && !s.stale && Array.isArray(s.products);
@@ -46,7 +46,7 @@ export function productIndex(snapshot: Snapshot | null, lines: Lines, addId?: nu
   if (!ids.size) return index;
   const rows = new Map(snapshot.products.filter(p => ids.has(p.id)).map(p => [p.id, p]));
   if (rows.size < ids.size) {
-    const additional: (Offer & {image: string | null})[] = require('./deskLookup').catalog(snapshot);
+    const additional: (Offer & {image: string | null})[] = require('./deskLookup.cts').catalog(snapshot);
     for (const p of additional) {
       if (ids.has(p.id) && !rows.has(p.id) && p.manualPrice) rows.set(p.id, {...p, cover: p.image, repeatOnly: true});
     }

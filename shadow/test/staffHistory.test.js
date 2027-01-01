@@ -3,11 +3,11 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
-const {openMemory}=require('../v2Memory');
-const {compile,stats}=require('../history');
-const {create,orderScope}=require('../liveAccess');
-const ledger=require('../v2Ledger');
-const runtime=require('../v2Runtime');
+const {openMemory}=require('../v2Memory.cts');
+const {compile,stats}=require('../history.cts');
+const {create,orderScope}=require('../liveAccess.cts');
+const ledger=require('../v2Ledger.cts');
+const runtime=require('../v2Runtime.cts');
 
 test('Общая история отдела включает доступные KM за пределами последних 20 и не дублирует документы',async t=>{
   const db=await openMemory();
@@ -71,10 +71,10 @@ test('Общая история отдела включает доступные
   assert.equal(history.forUser(5).length,0);
   assert.equal(history.forUser(4).length,21);
   assert.equal(stats(history.forUser(4)).total,20070);
-  assert.equal(require('../historyReport').summary(history).total,20070);
+  assert.equal(require('../historyReport.cts').summary(history).total,20070);
   assert.doesNotMatch(JSON.stringify(history.visible),/private-note|private-code|private-pack/);
-  const {select,read}=require('../staffList');
-  const people=require('../clients').directory(history);
+  const {select,read}=require('../staffList.cts');
+  const people=require('../clients.cts').directory(history);
   const search=(kind,q)=>select({kind,index:history,people,session:manager,state:read({q},kind)}).rows;
   for(const q of ['KM-000101','00УТ-000123','101 — 123']){
     assert.deepEqual(search('clients',q).map(u=>u.id),[4]);

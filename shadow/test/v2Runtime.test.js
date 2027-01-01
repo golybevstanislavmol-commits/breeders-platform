@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes,randomUUID}=require('node:crypto');
-const {openMemory}=require('../v2Memory');
-const ledger=require('../v2Ledger');
-const settings=require('../v2Settings');
-const runtime=require('../v2Runtime');
+const {openMemory}=require('../v2Memory.cts');
+const ledger=require('../v2Ledger.cts');
+const settings=require('../v2Settings.cts');
+const runtime=require('../v2Runtime.cts');
 const url='postgres://local:fixture@postgres-gegq.railway.internal/ligalap_v2';
 const env={SHADOW_MODE:'mirror',SHADOW_LIVE_URL:url,SHADOW_SOURCE_URL:url,SHADOW_IMPORT:'off',
   RAILWAY_PUBLIC_DOMAIN:'ll-shadow-production.up.railway.app',SHADOW_KEY:randomBytes(32).toString('base64url')};
@@ -70,8 +70,8 @@ test('Wrong KM cannot activate an otherwise ready pair of workers',async t=>{
   const {connect,db}=await fixture(t);
   const never=()=>assert.fail('no outgoing calls');
   const s=await runtime.create({...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',
-    V2_FINAL_KM:'KM-000113'},{connect,onecApi:{install:require('../v2Onec').install,create:()=>({ready:true,heartbeat:never,runOnce:never})},
-    bankApi:{install:require('../v2Bank').install,create:()=>({ready:true,tick:never})}});
+    V2_FINAL_KM:'KM-000113'},{connect,onecApi:{install:require('../v2Onec.cts').install,create:()=>({ready:true,heartbeat:never,runOnce:never})},
+    bankApi:{install:require('../v2Bank.cts').install,create:()=>({ready:true,tick:never})}});
   const stop=s.start();
   await stop();
   assert.equal((await ledger.status(db)).activated,false);
@@ -96,7 +96,7 @@ test('Лимиты обмена, приоритет сверки и продол
     await done;
     return stop;
   };
-  const adapters={connect,timers,onecApi:{install:require('../v2Onec').install,
+  const adapters={connect,timers,onecApi:{install:require('../v2Onec.cts').install,
     create:(_,options)=>({ready:true,async heartbeat(client){
       beats++;
       if(reject==='onec')options.onDenied();
@@ -105,7 +105,7 @@ test('Лимиты обмена, приоритет сверки и продол
     },async runOnce(){
       if(orders.length===ids.length)return {state:'idle'};
       calls.push('order');orders.push(ids[orders.length]);return {state:'done'};
-    }})},bankApi:{install:require('../v2Bank').install,create:(_,options)=>{
+    }})},bankApi:{install:require('../v2Bank.cts').install,create:(_,options)=>{
       async function poll(){
         ticks++;
         if(reject==='bank'){options.onDenied();return {state:'checking'}}

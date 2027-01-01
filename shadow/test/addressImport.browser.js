@@ -9,7 +9,7 @@ test('Кабинет заводчика · адреса из истории и �
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(()=>browser.close());
   for(const width of [390,1440])await t.test(width+' px',async t=>{
-    const {origin,store,history,buyer,login}=await fixture(t,{buyers:{personalAddresses:async()=>[]}});
+    const {origin,store,history,buyer,other,login}=await fixture(t,{buyers:{personalAddresses:async()=>[]}});
     const item={uid:buyer.id,source:'site',at:'2026-12-23',city:'Майкоп',street:'Тульская улица, 66'};
     store.withProfile=async(work,apply)=>{
       const result=await work({query:async()=>({rows:[
@@ -21,13 +21,16 @@ test('Кабинет заводчика · адреса из истории и �
     await backfill(store,history);
     delete store.withProfile;
     history.kennelsChanged([{target:'user',id:buyer.id,phone:buyer.phone,epoch:buyer.epoch,kennel:'Лунный свет'}]);
-    const {cookie}=await login(buyer.phone);
     const page=await browser.newPage({baseURL:origin,viewport:{width,height:844},hasTouch:width===390,
       isMobile:width===390,locale:'ru-RU',serviceWorkers:'block'});
     t.after(()=>page.close());
     await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-    const [name,value]=cookie.split('=');
-    await page.context().addCookies([{url:origin,name,value}]);
+    const signIn=async phone=>{
+      const {cookie}=await login(phone);
+      const [name,value]=cookie.split('=');
+      await page.context().addCookies([{url:origin,name,value}]);
+    };
+    await signIn(buyer.phone);
     page.setDefaultTimeout(8000);
     const act=async value=>{
       const el=page.locator('#street button[value="'+value+'"]');
@@ -73,9 +76,36 @@ test('Кабинет заводчика · адреса из истории и �
       const fields=new FormData(el.form);
       return [fields.get('breed'),fields.get('kennelBreeds1')];
     });
-    await firstBreeds.fill('мейн');
-    await press(page.getByRole('option',{name:/^Мейн-кун/}));
-    await firstBreeds.fill('Сибирская, мейн кун');
+    await firstBreeds.focus();
+    const suggestions=page.locator('#breed-options');
+    await suggestions.getByRole('option').first().waitFor();
+    if(width===390){
+      await page.setViewportSize({width,height:440});
+      await page.waitForFunction(()=>{
+        const box=document.querySelector('#breed').getBoundingClientRect();
+        return box.top>=0 && box.bottom<=document.querySelector('.ll-nav').getBoundingClientRect().top;
+      });
+    }
+    // Android keyboards can keep the entire word in composition until a
+    // suggestion is tapped. fill() would commit it before checking the list.
+    const ime=await page.context().newCDPSession(page);
+    for(const text of ['А','Ак','Аки'])
+      await ime.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+    assert.equal(await firstBreeds.getAttribute('aria-expanded'),'true');
+    const akita=suggestions.getByRole('option',{name:/^Акита-ину/});
+    await akita.waitFor();
+    await suggestions.getByRole('option',{name:/^Американская акита/}).waitFor();
+    assert.ok(await suggestions.evaluate(list=>{
+      const {top,bottom}=list.getBoundingClientRect();
+      const nav=document.querySelector('.ll-nav');
+      return top>=0 && bottom<=visualViewport.height &&
+        (getComputedStyle(nav).position!=='fixed'||bottom<=nav.getBoundingClientRect().top);
+    }), 'Подсказки помещаются над клавиатурой и нижней навигацией');
+    await press(akita);
+    await ime.detach();
+    assert.deepEqual(await savedBreeds(),['Акита-ину',null]);
+    if(width===390)await page.setViewportSize({width,height:844});
+    await firstBreeds.fill('Сибирская, акита ину');
     await press(button('Добавить название'));
     await second.fill('Морская звезда');
     const size='Лунный свет; Морская звезда'.length;
@@ -83,7 +113,7 @@ test('Кабинет заводчика · адреса из истории и �
     await press(secondBreeds);
     const directory=page.locator('#kennelBreeds1-options');
     await directory.waitFor();
-    const total=Object.values(require('../applicationBreeds')).flat().length;
+    const total=Object.values(require('../applicationBreeds.cts')).flat().length;
     const options=directory.getByRole('option');
     const initialCount=await options.count();
     assert.ok(initialCount>0 && initialCount<total);
@@ -117,7 +147,7 @@ test('Кабинет заводчика · адреса из истории и �
     assert.equal(await second.inputValue(),'Морская звезда');
     assert.equal(await title.inputValue(),'Лунный свет');
     assert.equal(await page.locator('input[name=kennelExtra2]').count(),0);
-    const expected=['Мейн-кун, Сибирская','Бигль, Своя порода'];
+    const expected=['Акита-ину, Сибирская','Бигль, Своя порода'];
     assert.deepEqual(await savedBreeds(),expected);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await second.fill('Северная звезда');
@@ -130,5 +160,31 @@ test('Кабинет заводчика · адреса из истории и �
     assert.equal(await second.count(),0);
     assert.equal(await title.inputValue(),'Северная звезда');
     assert.deepEqual(await savedBreeds(),[expected[1],null]);
+
+    await firstBreeds.fill('Временная порода');
+    await firstBreeds.press('Escape');
+    await save();
+    await signIn('administrator');
+    await page.goto('/account');
+    await press(page.getByRole('link',{name:/Новые породы · 2/}));
+    const review=name=>page.getByRole('form',{name,exact:true});
+    const approve=review('Своя порода');
+    await approve.waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await press(review('Временная порода').getByRole('button',{name:'Отклонить'}));
+    await review('Временная порода').waitFor({state:'detached'});
+    await approve.getByLabel('Вид животного').selectOption('dog');
+    await press(approve.getByRole('button',{name:'Добавить в справочник'}));
+    await page.getByText('Нет пород на проверке.').waitFor();
+    await signIn(other.phone);
+    await page.goto('/profile');
+    await firstBreeds.fill('Временная порода');
+    await suggestions.getByText('Добавить «Временная порода»').waitFor();
+    await firstBreeds.fill('Своя порода');
+    await press(suggestions.getByRole('option',{name:'Своя порода Собаки'}));
+    assert.deepEqual(await savedBreeds(),['Своя порода',null]);
+    await signIn(buyer.phone);
+    await page.goto('/profile');
+    assert.deepEqual(await savedBreeds(),[expected[1]+', Временная порода',null]);
   });
 });

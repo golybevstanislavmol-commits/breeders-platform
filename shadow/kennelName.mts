@@ -1,8 +1,10 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const cities: import('./applicationCities.cts').Module = require('./applicationCities.cts');
+const breeds: import('./applicationBreeds.cts').Module = require('./applicationBreeds.cts');
 import names from '../src/services/clientLabels.js';
 import { labels, patterns } from '../src/onec/commentStats.js';
-import { breeds as parseBreeds, key as breedKey, shortText } from './applicationRules.mts';
-import breeds from './applicationBreeds.js';
-import cities from './applicationCities.js';
+import { breeds as parseBreeds, key as breedKey, shortText, type KennelBreeds } from './applicationRules.mts';
 
 // Staff and applications share the existing list format. Each form row
 // holds one title (80), the complete list fits in the order's field (150).
@@ -75,7 +77,6 @@ export function commentKennels(value: unknown): string[] {
 export const extraTitle = /^kennelExtra(?:[1-9]|[12]\d|3[0-7])$/;
 export const extraBreeds = /^kennelBreeds(?:[1-9]|[12]\d|3[0-7])$/;
 export const limit = 150;
-export type KennelBreeds = { name: string; breeds: string };
 
 // Explicitly entered names do not go through the free-text order parser.
 // Accept the original semicolon-separated API as well as the extra rows.

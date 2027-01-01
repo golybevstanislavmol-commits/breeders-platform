@@ -1,11 +1,12 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2024"],
     "module": "NodeNext",
     "types": ["node"],
     "allowImportingTsExtensions": true,
     "allowJs": true,
+    "moduleDetection": "force",
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true,
@@ -15,5 +16,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["*.mts"]
+  "include": ["*.mts", "*.cts", "replay/*.cts", "checks/*.mts"]
 }

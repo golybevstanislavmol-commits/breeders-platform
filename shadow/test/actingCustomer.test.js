@@ -2,8 +2,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
-const {openStore}=require('../store');
-const {search,resolve,historyView}=require('../actingCustomer');
+const {openStore}=require('../store.cts');
+const {search,resolve,historyView}=require('../actingCustomer.cts');
 
 const phone='+79000000001',date='2026-10-12T00:00:00Z';
 function order(id,uid=7,kind='breeder',contact={}){
@@ -98,7 +98,7 @@ test('В истории цены из заказов, дата, доставка
   const product={id:12,sku:'001',pack:'1 кг',owner:1200000};
   const list=historyView(history,role,{products:[product]}).content;
   assert.ok(list.includes('/purchases?order=9'));
-  const card=p=>require('../customerHistory').card({readOnly:true,role},history[0],role,{products:[p]}).content;
+  const card=p=>require('../customerHistory.cts').card({readOnly:true,role},history[0],role,{products:[p]}).content;
   const markup=card(product);
   for(const part of ['Заказ № 9','Подготовлен','&lt;script&gt;','84,15 ₽','Доставка</dt><dd>99 ₽','183,15 ₽','/catalog?kind=owner&amp;id=12'])
     assert.ok(markup.includes(part),part);

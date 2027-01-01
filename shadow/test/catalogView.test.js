@@ -243,8 +243,16 @@ test('Количество зависит от профиля покупател
 test('Избранное доступно в карточке привязанной фасовки только покупателю',()=>{
   const item={...sample,linked:true};
   const page=(role,favorites,p=item)=>catalog({role,profile:{role,favorites},snapshot:{...snapshot,products:[p]},token:'session-token',query:new URLSearchParams('id=11')});
-  assert.match(page('breeder',[]),/name="action" value="favorite" aria-pressed="false" title="В избранное"/);
-  assert.match(page('owner',[11]),/name="action" value="favorite" aria-pressed="true" title="Удалить из избранного"/);
+  for(const [role,saved,title] of [['breeder',false,'В избранное'],['owner',true,'Удалить из избранного']]){
+    const html=page(role,saved?[11]:[]);
+    const buttons=html.match(/<button [^>]*value="favorite"[^>]*>/g)||[];
+    assert.equal(buttons.length,1);
+    const button=buttons[0];
+    assert.match(button,/ name="action"/);
+    assert.ok(button.includes(' aria-pressed="'+saved+'"'));
+    assert.ok(button.includes(' title="'+title+'"'));
+    assert.ok(button.includes(' aria-label="'+title+' · '+item.sku+'"'));
+  }
   assert.doesNotMatch(page('manager',[]),/value="favorite"/);
   assert.doesNotMatch(page('owner',[],sample),/value="favorite"/);
   assert.doesNotMatch(page('breeder',[],{...item,breeder:null}),/value="favorite"/);

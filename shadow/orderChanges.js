@@ -4,7 +4,7 @@
 const {createHash}=require('node:crypto');
 const {decide,alternatives}=require('./orderActions');
 const {configure}=require('../src/paymentSettings');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const {ref}=require('../src/onec/identity');
 const {base,buyerOf}=require('./v2Checkout');
 const roles=require('./roles');

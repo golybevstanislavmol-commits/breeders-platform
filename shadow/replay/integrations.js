@@ -1,5 +1,5 @@
 'use strict';
-const {amounts}=require('../amount');
+const {amounts}=require('../amount.mts');
 const {currentBalance,invoiceReason}=require('./evidence');
 const {pay,returnPayments,instruction}=require('./rules');
 const {guid}=require('./fieldReads');

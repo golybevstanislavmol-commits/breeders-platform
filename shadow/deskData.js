@@ -7,7 +7,7 @@ const {warehouseFor}=require('../src/onec/orderRouting');
 const {zero,ref,variant}=require('../src/onec/identity');
 const {forCheckout}=require('./catalog');
 const {forProduct,validChoice,seriesGroup}=require('../src/deskSeries');
-const {planRows}=require('./deskPlan');
+const {planRows}=require('./deskPlan.mts');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 
 // Use the original desk's package identity, with the same exception for verified

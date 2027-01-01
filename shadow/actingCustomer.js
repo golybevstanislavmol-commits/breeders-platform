@@ -5,7 +5,7 @@
 const lookup=require('./deskLookup');
 const {buyerOf,priorAddresses}=require('./v2Checkout');
 const {shopper}=require('./roles');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const {orderStage}=require('./view').helpers;
 
 const text=v=>typeof v==='string'?v.trim():'';

@@ -7,16 +7,10 @@ import type { Product } from './ProductInfo';
 import type { Line } from './OrderLines';
 
 import type { Cart, Lot } from './deskTypes';
+import { planRows, type Allocation, type Stock } from '../deskPlan.mts';
 type Sale = Line & { p: Product; seriesChoice?: Lot[] | null };
-export type Stock = {
-  series?: Pick<Lot, 'label' | 'packs'>[]; store_stock?: Record<string, number>; partial?: boolean;
-  id?: number; sku?: string; unknown?: boolean; stockUnknown?: boolean; stockOnly?: boolean;
-  stale?: boolean; disabled?: boolean; noneAvailable?: boolean;
-};
-type Entry = {
-  line: Sale; item?: Stock; manual?: Lot[] | null; options: Lot[];
-  choice: Lot[]; limit: number; shortage?: number;
-};
+export type { Stock } from '../deskPlan.mts';
+type Entry = Allocation<Sale>;
 type Notice = { productId: number; message: string };
 type Args = {
   cart: Cart; dialog: HTMLDialogElement; form: HTMLFormElement;
@@ -25,8 +19,6 @@ type Args = {
   totals(): void; sizePicker(): void; stores: [string, string][];
 };
 
-// v2Checkout injects the server's exact allocator from deskPlan in this closure.
-declare function planRows(cart: Cart, stock: Map<number, Stock>, resetLine?: Sale): Map<number, Entry>;
 const count = (lots: Lot[]) => lots.reduce((sum, lot) => sum + lot.packs, 0);
 const available = (item?: Stock) => !!item && !item.stockUnknown && !item.unknown &&
   !item.stale && !item.disabled && !item.stockOnly && !item.noneAvailable;

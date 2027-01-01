@@ -17,12 +17,7 @@ assets.set('/deskNotes.js', {type:'text/javascript', body:ui.read('deskNotes')})
 assets.set('/deskAddress.js', {type:'text/javascript', body:ui.read('address')});
 assets.set('/deliveryCheckout.js', {type:'text/javascript', body:ui.read('delivery')});
 
-// The shared planner and the sole V2 controller run in a private closure.
-assets.set('/deskLots.js',{type:'text/javascript',body:`(() => {
-  'use strict';
-  ${require('./deskPlan').browser}
-  ${ui.read('deskSeries')}
-})();`});
+assets.set('/deskLots.js',{type:'text/javascript',body:ui.read('deskSeries')});
 assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8')+'\n'+
   readFileSync(__dirname+'/actingView.css','utf8'),type:'text/css'});
 assets.set('/deskTheme.js',{body:ui.read('deskTheme'),type:'text/javascript'});

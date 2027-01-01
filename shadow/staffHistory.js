@@ -1,7 +1,7 @@
 'use strict';
 const {ref}=require('../src/onec/identity');
 const {normalize}=require('./deskPhone');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const roles=require('./roles');
 const priceOrders=require('./priceOrders');
 

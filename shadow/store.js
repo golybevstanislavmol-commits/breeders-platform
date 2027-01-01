@@ -1,7 +1,7 @@
 'use strict';
 const {DatabaseSync}=require('node:sqlite');
 const crypto=require('node:crypto');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const {normalize:phone}=require('./deskPhone');
 
 // Only order IDs and the technical indexes are kept in clear text. Each payload

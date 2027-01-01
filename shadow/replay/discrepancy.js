@@ -1,5 +1,5 @@
 'use strict';
-const {amounts}=require('../amount');
+const {amounts}=require('../amount.mts');
 const {invoiceReason,currentBalance}=require('./evidence');
 const safeNo=n=>typeof n==='string'&&/^(?:[0-9]{0,3}[А-ЯA-Z]{1,5}-)?[0-9]{1,9}$/u.test(n)?n:null;
 const date=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)?$/.test(s)?s:null;

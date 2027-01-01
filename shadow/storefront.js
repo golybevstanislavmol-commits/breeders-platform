@@ -209,7 +209,7 @@ function stock(p,stocks,warehouse,expiry){
     dates:expiry?.filter(({dates})=>dates.get(p.id)?.length).map(({name,dates})=>({name,days:dates.get(p.id)}))||[]};
 }
 const cartFor=({buyer,profile,kind})=>buyer&&profile?.shop?.kind===kind?profile.shop:null;
-const {state:priceState,priceFor,orderable}=require('./catalogPrice');
+const {state:priceState,priceFor,orderable}=require('./catalogPrice.mts');
 function productActions(ctx){
   const {kind,token,profile,snapshot,priceOf,buyer,readOnly}=ctx;
   const cart=cartFor(ctx);

@@ -56,3 +56,37 @@ for(const role of ['owner','breeder'])test('Доступность цены в �
     assert.equal(save('1'),422);
   }
 });
+
+const {priceFor,canBuy,manual,orderable:canOrder}=require('../catalogPrice.mts');
+
+test('Цена в копейках должна быть целой и положительной. Ноль сам по себе не даёт права на ручную цену',()=>{
+  for(const kind of ['owner','breeder']){
+    const price=priceFor(kind,{priceState:'ready'});
+    for(const invalid of [0,-1,0.1,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,'101',null,undefined]){
+      const product={linked:true,[kind]:invalid};
+      assert.equal(price(product),null);
+      assert.equal(canOrder({},product,kind),false);
+      assert.equal(manual({},{...product,manualPrice:true},kind),invalid===null);
+    }
+    const product={linked:true,[kind]:1};
+    assert.equal(price(product),1);
+    assert.equal(canBuy({},product,kind),true);
+    assert.equal(canBuy({stale:true},product,kind),false);
+    assert.equal(canBuy({},{...product,linked:false},kind),false);
+    assert.equal(canOrder({},{...product,manualPrice:true},kind),false);
+    assert.equal(canOrder({},undefined,kind),false);
+  }
+});
+
+test('Фасовка вне витрины доступна для ручной цены только при повторе и готовом прайсе',()=>{
+  const pack={linked:false,manualPrice:true,repeatOnly:true,owner:null,breeder:null};
+  for(const kind of ['owner','breeder']){
+    assert.equal(canOrder({},pack,kind),false);
+    assert.equal(manual({},pack,kind,true),true);
+    assert.equal(manual({},{...pack,repeatOnly:false},kind,true),false);
+    assert.equal(manual({},{...pack,manualPrice:false},kind,true),false);
+    for(const snapshot of [{stale:true},{priceState:'unassigned'},{priceState:'waiting'},{priceState:'error'}]){
+      assert.equal(manual(snapshot,pack,kind,true),false);
+    }
+  }
+});

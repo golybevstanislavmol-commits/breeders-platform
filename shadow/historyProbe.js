@@ -287,7 +287,7 @@ async function orderCards(base,{store,catalog,cache}){
       const p=require('./staffList').project(e,index,session.role),row=order(p).content;
       const original=base.byId.get(e.ref)?.row;
       if(['courier','delivery'].includes(original?.order?.details?.method)){
-        const sums=require('./amount').amounts(original.order);
+        const sums=require('./amount.mts').amounts(original.order);
         if(sums){
           out.delivery.checked++;
           if(sums.provisional)out.delivery.provisional++;

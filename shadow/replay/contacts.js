@@ -2,7 +2,7 @@
 const {currentBalance}=require('./evidence');
 const assert = require('node:assert/strict');
 const {msg, msgContent, sku, skuStock} = require('./rules');
-const {amounts} = require('../amount');
+const {amounts} = require('../amount.mts');
 
 // Observed marks an input from this order, never a receipt from a provider.
 // Only counts and booleans leave this module. No customer strings enter templates.

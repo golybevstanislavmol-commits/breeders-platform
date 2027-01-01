@@ -7,22 +7,21 @@ const {createDesk}=require('../deskData');
 const {build}=require('../catalog');
 const {zero}=require('../../src/onec/identity');
 const {moscowDay}=require('../../src/delivery/runs');
-const {planRows}=require('../../public/deskLots');
+const {planRows}=require('../deskPlan.mts');
 
 test('Один контроллер на форме, расчёт совпадает с сервером для разных остатков и фасовок',()=>{
-  const {browser}=require('../deskPlan');
+  const previous=require('../../public/deskLots').planRows;
   const body=require('../v2Checkout').assets.get('/deskLots.js').body;
-  assert.ok(body.includes(browser));
+  assert.equal(body,require('../uiAssets').read('deskSeries'));
   assert.equal(body.match(/window\.deskLots\s*=/g)?.length,1);
   assert.doesNotMatch(body,/module\.exports/);
-  const preview=require('node:vm').runInNewContext(browser+'\nplanRows');
   const cart=new Map([[1,{p:{},qty:6,offerQty:7}],[2,{p:{},qty:1,seriesChoice:[{key:'a',packs:1}]}]]);
   for(const availableUnits of [0,2.5,20]){
     const stock=new Map([1,2].map(id=>[id,{group:'same',units:id===1?0.5:2,availableUnits,
       tracked:true,supply:true,series:[{key:'a',freeUnits:2},{key:'b',freeUnits:1}]}]));
     for(const reset of [null,cart.get(2)]){
-      const actual=structuredClone(preview(cart,stock,reset));
-      assert.deepEqual(actual,planRows(cart,stock,reset));
+      const actual=planRows(cart,stock,reset);
+      assert.deepEqual(actual,previous(cart,stock,reset));
       if(!availableUnits)assert.equal(actual.get(1).shortage,7);
     }
   }

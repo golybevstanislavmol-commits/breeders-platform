@@ -9,7 +9,7 @@ const mail=require('./notificationEmail');
 function club({token,role},submitted){
   return frame('Клуб ЛигаЛап',reactScreen('clubPage',{token,submitted:!!submitted}),token,false,role);
 }
-const {orderable}=require('./catalogPrice');
+const {orderable}=require('./catalogPrice.mts');
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.some(p=>p.id===id&&orderable(snapshot,p,role));
 function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
   const owner=profile.role==='owner',title=owner?'Мой питомец':'Мой питомник';

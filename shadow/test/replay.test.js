@@ -109,7 +109,7 @@ test('Legacy cumulative allocation exactly matches deskRedemption, including a h
   assert.deepEqual(amounts,[48943,353057]);
   assert.deepEqual(context(row).order.items.map(x=>x.cash),amounts);
   row.order.details={version:2,feeCents:null,method:'delivery'};
-  assert.equal(require('../amount').amounts(row.order).provisional,true);
+  assert.equal(require('../amount.mts').amounts(row.order).provisional,true);
   assert.match(detail({row}),/Не согласована/);
 });
 test('A changed order does not inherit evidence for an older 1C revision',async t=>{

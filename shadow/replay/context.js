@@ -1,5 +1,5 @@
 'use strict';
-const {amounts}=require('../amount');
+const {amounts}=require('../amount.mts');
 const {lineCents}=require('./rules');
 function context(row,history=[]){
   const original=row.order, d=original.details||{}, money=amounts(original);

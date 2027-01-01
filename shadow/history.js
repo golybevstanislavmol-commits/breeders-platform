@@ -8,7 +8,7 @@ const {isCancelledStatus}=require('../src/services/archiveStatus');
 const {ref:managerKey}=require('../src/onec/identity');
 const {normalize,phoneSearch}=require('./deskPhone');
 
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const key='history/links/v1';
 const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const norm=v=>String(v??'').toLowerCase().replace(/ё/g,'е').trim().replace(/\s+/g,' ');

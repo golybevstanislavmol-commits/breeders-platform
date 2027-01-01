@@ -26,7 +26,7 @@ const cents = v => number(v) ? Math.round(Number(v)*100) : null;
 const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
 const rub = v => number(v) ? money.format(v/100)+' ₽' : '—';
 const v2 = o => Number(o.details?.version)===2;
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const netCents=o=>amounts(o)?.total??null;
 const clock = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
 const time = v => {

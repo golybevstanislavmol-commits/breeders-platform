@@ -1,7 +1,7 @@
 'use strict';
 
 const C=require('../src/catalog');
-const {priceFor,state:priceState}=require('./catalogPrice');
+const {priceFor,state:priceState}=require('./catalogPrice.mts');
 const S=require('../src/search');
 const {cardsFor,suggestions}=require('../src/services/productSearch');
 const {balanceFor}=require('./catalogView');

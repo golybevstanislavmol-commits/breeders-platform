@@ -1,7 +1,8 @@
 import type { Product } from './ProductInfo';
 import type { Line } from './OrderLines';
 
-export type Lot = { key: string; label: string; packs: number };
+import type { Lot } from '../deskPlan.mts';
+export type { Lot };
 export type Role = 'breeder' | 'owner';
 export type DeskProduct = Product & { discountRates?: Record<Role, number> };
 export type OrderLine = Line & {

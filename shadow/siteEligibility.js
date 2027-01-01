@@ -1,7 +1,7 @@
 'use strict';
 
 const {createHash}=require('node:crypto');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const {currentBalance,invoiceReason}=require('./replay/evidence');
 const {validSettlement}=require('../src/onec/paymentRead');
 const {ref}=require('../src/onec/identity');

@@ -2,7 +2,7 @@
 
 const {html,frame,time,rub,statusNames,phoneMask,accessScreen,reactScreen}=require('./view').helpers;
 const {randomUUID}=require('node:crypto');
-const {amounts}=require('./amount');
+const {amounts}=require('./amount.mts');
 const staff=require('./staffList');
 const notificationEmail=require('./notificationEmail');
 const choices=require('./applicationChoices');

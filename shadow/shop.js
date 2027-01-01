@@ -18,10 +18,7 @@ const kinds={owner:'Владелец',breeder:'Заводчик'};
 const payments={qr_cash:'QR или наличные при получении',online:'Онлайн'};
 const field=(name,value)=>html`<input type="hidden" name="${name}" value="${value}">`;
 const validQty=n=>Number.isInteger(n)&&n>0&&n<=999;
-const canBuy=(snapshot,p,kind)=>p?.linked===true&&Number.isSafeInteger(p[kind])&&p[kind]>0&&
-  (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
-const orderable=(snapshot,p,kind)=>canBuy(snapshot,p,kind)||p?.manualPrice===true&&p.linked===true&&
-  p[kind]===null&&(!snapshot.priceState||snapshot.priceState==='ready');
+const {canBuy,orderable,manual:manualPrice}=require('./catalogPrice');
 const ready=s=>s?.readOnly===true&&!s.stale&&Array.isArray(s.products);
 const text=s=>typeof s==='string'?s.trim():'';
 const idOf=s=>typeof s==='string'&&/^[1-9]\d{0,9}$/.test(s)&&Number(s)<=2147483647?Number(s):0;
@@ -57,7 +54,7 @@ function productIndex(snapshot,lines,addId,repeat){
   // quote only when the same pack is also valid in the manager picker.
   if(rows.size<ids.size){
     for(const p of require('./deskLookup').catalog(snapshot))
-      if(ids.has(p.id)&&!rows.has(p.id)&&p.manualPrice)rows.set(p.id,{...p,cover:p.image});
+      if(ids.has(p.id)&&!rows.has(p.id)&&p.manualPrice)rows.set(p.id,{...p,cover:p.image,repeatOnly:true});
   }
   for(const r of forCheckout(snapshot)){
     const p=rows.get(r.id);
@@ -72,8 +69,8 @@ function rowOf(p,kind,qty){
 function samePack(p,row){
   return p&&['id','sku','pack','name','brand','identity'].every(k=>p[k]===row[k]);
 }
-function awaitingPrice(p,row){
-  return row?.manualPrice===true&&row.unit===null&&p?.manualPrice===true&&samePack(p,row);
+function awaitingPrice(snapshot,kind,p,row){
+  return row?.manualPrice===true&&row.unit===null&&manualPrice(snapshot,p,kind,true)&&samePack(p,row);
 }
 function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
   const rows=[];
@@ -81,7 +78,7 @@ function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
   for(const row of lines.values()){
     const p=products.get(row.id),ok=samePack(p,row)&&canBuy(snapshot,p,kind);
     const unit=ok?p[kind]:null;
-    const unpriced=awaitingPrice(p,row);
+    const unpriced=awaitingPrice(snapshot,kind,p,row);
     if(unpriced)pending++;
     missing||=!ok&&!unpriced;
     changed||=ok&&(unit!==row.unit||row.needsReview===true);
@@ -223,8 +220,7 @@ function cartView({cart,kind,hidden,undo}){
         html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`)}`;
 }
 const pickupFields=['point','address','city','hours','note'];
-async function pointsOf(desk,orderWarehouse){
-  const entries=(await desk?.options?.())?.pickup||[];
+function pointsOf(entries=[],orderWarehouse){
   return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])])))
     .filter(p=>p.point&&p.city&&matchesPickup(orderWarehouse,p));
 }
@@ -281,7 +277,7 @@ function repeatPlan(state,order,snapshot,products,kind){
     // The server maps historical documents to today's packages. Recheck
     // their public identity and obtain prices only from this shopper's feed.
     const matched=order.mirrored?history.eligible(row)&&p&&target.sku===p.sku&&target.pack===p.pack:samePack(p,row);
-    const manual=p?.manualPrice===true&&(!order.mirrored||target?.manualPrice===true);
+    const manual=manualPrice(snapshot,p,kind,true)&&(!order.mirrored||target?.manualPrice===true);
     if(!validQty(row.qty)||!matched||!manual&&(target?.manualPrice||!canBuy(snapshot,p,kind))||
         line&&!samePack(p,line)||!line&&lines.size>=limit){
       skipped.push(row);
@@ -349,11 +345,12 @@ async function prepare(b,quote,cart,desk,personal){
   }
   for(const row of cart.rows)fields['qty_'+row.id]=String(row.qty);
   const pickup=b.method==='pickup';
-  let point,destination;
+  let point,destination,receiving;
   if(pickup){
     point=/^(0|[1-9]\d{0,3})$/.test(b.point)&&quote.points[Number(b.point)];
     if(!point)return {error:'Выберите пункт самовывоза.'};
-    const points=await pointsOf(desk,quote.orderWarehouse);
+    receiving=await desk?.options?.({form:true,customer:true});
+    const points=pointsOf(receiving?.pickup,quote.orderWarehouse);
     if(!points.some(p=>pickupFields.every(k=>p[k]===point[k])))
       return {error:'Пункт самовывоза изменился. Выберите его заново.',refresh:true};
     fields.point='shadow-pickup';
@@ -368,7 +365,8 @@ async function prepare(b,quote,cart,desk,personal){
     return {error:'Проверьте дату и время доставки.'};
   let feeCents=pickup?0:null;
   if(quote.configured){
-    const terms=await desk.terms.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
+    const checks=receiving?.validate?receiving:desk.terms;
+    const terms=await checks.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
       city:fields.city,street:fields.street,orderWarehouse:quote.orderWarehouse,expected_delivery:b.expected_delivery},
       cart.total/100,{customer:true,pending:!!cart.pending,pickup:quote.points,settings:{revision:quote.revision}});
     if(terms.error)return {error:terms.error};
@@ -478,7 +476,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const removed=state.undo?.removed.get(id),p=products.get(id);
       if(!removed||removed.key!==b.key||line||state.lines.size>=limit)
         return showCart('Корзина уже изменилась. Проверьте состав.');
-      if(!awaitingPrice(p,removed.line)&&(!samePack(p,removed.line)||!canBuy(snapshot,p,kind)))
+      if(!awaitingPrice(snapshot,kind,p,removed.line)&&(!samePack(p,removed.line)||!canBuy(snapshot,p,kind)))
         return showCart('Не удалось вернуть эту фасовку. Проверьте её в каталоге.');
       // Keep the reviewed unit price. A feed change requires the normal
       // price confirmation before the restored cart may be checked out.
@@ -514,7 +512,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);
-  if(cart.pending&&working&&!require('./orderChanges').prepared(orders))
+  if(cart.pending&&working&&!require('./orderChanges').prepared(orders)&&!orders?.health?.().enabled)
     return showCart('Оформление без цены временно недоступно. Корзина сохранена.');
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
@@ -536,7 +534,9 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     const unchanged=()=>!state.busy&&!storage?.busy()&&orderWarehouse===session.orderWarehouse&&
       (!storage||storage.current());
     try{
-      const [points,raw]=await Promise.all([pointsOf(desk,orderWarehouse),desk?.terms?.settings()]);
+      const receiving=await desk?.options?.({form:true,customer:true});
+      const points=pointsOf(receiving?.pickup,orderWarehouse);
+      const raw=receiving?.settings??await desk?.terms?.settings();
       if(desk?.terms&&!raw)throw Error('missing_checkout_settings');
       Object.assign(quote,{points,settings:customerSettings(raw),configured:!!raw,revision:raw?.revision});
     }
@@ -636,7 +636,13 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         for(const name of addressKeys)details[name]=fields[name];
       }
       const record={items:order.items,total:total/100,details};
-      if(cart.pending)Object.assign(details,{gross:cart.total,paymentLabel});
+      if(cart.pending){
+        Object.assign(details,{gross:cart.total,paymentLabel});
+        // Keep the agreed price on priced lines when a manager later
+        // completes the unpriced part of this same order.
+        for(const line of record.items)if(!line.unpriced)
+          require('./discountPrice').record(line,products.get(line.id)?.discount);
+      }
       const created=await orders.submit({channel:'shop',session:orderAccess,key:storage?.orderKey??b.key,
         buyer:{id,kind},record,snapshot,current:()=>active()&&reviewed(quote)});
       destination=created.path;

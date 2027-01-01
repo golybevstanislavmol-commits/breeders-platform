@@ -17,7 +17,8 @@ function acceptance({server,sync,history,desk,status,access,store}){
     const scope={desk,status,catalog:()=>snapshot};
     const checks={
       quote:()=>server.preflight(snapshot),
-      catalog:()=>require('./catalogCheck').check(snapshot),
+      catalog:async()=>({...await require('./catalogCheck').check(snapshot),
+        xmlAt:snapshot.xmlAt,xmlSource:snapshot.xmlSource,priceTimestamp:!!snapshot.pricesAt}),
       manager:()=>require('./managerProbe').check({...scope,access}),
       buyers:async()=>{
         const result=await require('./shopProbe').check(scope);
@@ -50,11 +51,17 @@ function acceptance({server,sync,history,desk,status,access,store}){
 function start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access}){
   const prepared=snapshot&&env.V2_ORDER_MODE==='prepared';
   const stop=[];
+  if(prepared&&orders?.health){
+    const {enabled,confirmed,consistent,orders:count,jobs,payments,documents}=orders.health();
+    console.log('V2 verification '+JSON.stringify({topic:'ledger',enabled,confirmed,consistent,count,jobs,payments,documents}));
+  }
   if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())))
     .catch(()=>console.warn('Kennel sites check failed'));
   stop.push(sync.start(),desk?.start(({stage,last,phase,requests,success,fresh,source,at,cacheError,coverage})=>{
     console.log('Inventory refresh '+JSON.stringify({stage,last,phase,requests,success,fresh,source,at,cacheError,
       products:coverage?.products,series:coverage?.series}));
+    const {previous,current}=require('./onecRead').metrics();
+    console.log('V2 read counters '+JSON.stringify(previous||current));
   }),history?.start(),orders?.start());
   if(history&&snapshot)stop.push(require('./historyProbe').onReady(history,status,
     prepared?server.checkChanges:null,prepared?{store,catalog:sync.catalog,cache:photos}:null));

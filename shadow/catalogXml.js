@@ -129,9 +129,24 @@ function background(bytes){
     w.once('exit',()=>{clearTimeout(timer);reject(Error('catalog_xml_stopped'))});
   });
 }
-function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData')}={}){
-  let current=lookup(seed),nextAt=0,job;
+function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData'),cache}={}){
+  let current=lookup(seed),nextAt=0,job,source='seed';
   const allowed=typeof url==='string'&&/^https:\/\/trade\.kotmatros\.ru\/yandex_market\/[a-zA-Z0-9_-]{1,128}\.xml$/.test(url);
+  // Only the validated, parsed metadata is stored. Don't retain the feed
+  // URL, raw XML, prices or references to a previously configured feed.
+  const slot='catalog/xml/v1';
+  const scope=allowed&&require('node:crypto').createHash('sha256').update(url).digest('hex');
+  if(scope&&cache){
+    try{
+      const saved=cache.get(slot);
+      if(saved?.scope===scope&&Date.parse(saved.data.date)>=Date.parse(seed.date)){
+        const restored=lookup(saved.data);
+        valid(restored.ids.size>0&&restored.ids.size===saved.data.rows.length);
+        current=restored;
+        source='cache';
+      }
+    }catch{console.warn('Catalog XML cache invalid, using bundled metadata')}
+  }
   async function update(){
     const response=await request(url,{method:'GET',credentials:'omit',redirect:'error',
       signal:AbortSignal.timeout(45000),headers:{'If-Modified-Since':new Date(current.date).toUTCString()}});
@@ -150,7 +165,8 @@ function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData
     const bytes=new Uint8Array(size);
     let offset=0;
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
-    const newer=lookup(await background(bytes));
+    const parsed=await background(bytes);
+    const newer=lookup(parsed);
     valid(Date.parse(newer.date)>=Date.parse(current.date));
     // Some other exports contain the same articles, but no <param> nodes.
     // Never replace working filters with an otherwise healthy price list.
@@ -164,7 +180,9 @@ function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData
     }
     checkLoss('XML',current.ids.size,retained,20);
     checkLoss('XML params',withParams,keptParams,20);
+    cache?.set(slot,{scope,data:parsed});
     current=newer;
+    source='feed';
   }
   function refresh(){
     if(job)return job;
@@ -174,7 +192,8 @@ function create({url,request=fetch,clock=Date.now,seed=require('./catalogXmlData
       .finally(()=>{job=null});
     return job;
   }
-  return {enrich:report=>current.enrich(report),refresh};
+  return {enrich:report=>({...current.enrich(report),xmlAt:current.date,xmlSource:source}),refresh,
+    pending:()=>job};
 }
 
 if(!isMainThread&&workerData?.catalogXml){

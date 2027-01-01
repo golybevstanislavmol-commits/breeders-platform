@@ -100,10 +100,10 @@ async function queue(db,id,state,reason,delay=0){
   await db.query(`UPDATE v2.queue SET state=$2,reason=$3,due_at=clock_timestamp()+$4*interval '1 second'
     WHERE order_id=$1 AND target='bank' AND state IN ('held','processing')`,[id,state,reason,delay]);
 }
-async function acquire(db){
+async function acquire(db,pollOnly){
   return transaction(db,async()=>{
     const order=await single(db,`SELECT o.* ${source}
-      WHERE ${eligible} AND ((${waiting}) OR (${processing})) AND q.due_at<=clock_timestamp()
+      WHERE ${eligible} AND (${pollOnly?processing:`(${waiting}) OR (${processing})`}) AND q.due_at<=clock_timestamp()
       ORDER BY q.due_at,q.order_id LIMIT 1 FOR UPDATE OF q,o,u SKIP LOCKED`);
     if(!order)return null;
     // Lease a verification only. An expired lease never authorizes another
@@ -114,7 +114,7 @@ async function acquire(db){
   });
 }
 
-function create(env={}, {transport,verify}={}){
+function create(env={}, {transport,verify,onDenied}={}){
   const {V2_SBER_ENABLED:enabled,V2_SBER_USERNAME:user,V2_SBER_PASSWORD:password,
     V2_SBER_SECRET:secret,V2_SBER_CA_PEM:ca}=env;
   const ready=enabled==='1'&&live(user)&&live(password)&&live(secret)&&secret.trim().length>=32&&
@@ -123,6 +123,9 @@ function create(env={}, {transport,verify}={}){
   // only its built-in HTTPS host. Never forward the caller's whole environment.
   const bank=ready&&createOrderGateway({SBER_PROD_USERNAME:user,SBER_PROD_PASSWORD:password,
     SBER_PROD_CA_PEM:ca,SBER_ORDER_LINKS:'1'},transport);
+  function denied(error){
+    if(['http_401','http_403','http_429','access_denied'].includes(error?.reason))onDenied?.();
+  }
   const terminal=ready&&hash(user);
   const token=(purpose,n)=>createHmac('sha256',secret).update('LL2/sber/'+purpose+'/'+n).digest('base64url');
   const page=n=>site+'/v2/pay/'+token('page',n);
@@ -182,7 +185,7 @@ function create(env={}, {transport,verify}={}){
       if((sent.amount===undefined||sent.amount===Number(p.amount_cents))&&
         (sent.currency===undefined||String(sent.currency)==='643')&&guid(sent.orderId)&&liveForm(sent.formUrl,sent.orderId))
         return save(db,p,'pending',sent.orderId,sent.formUrl);
-    }catch{/* A timeout may be an accepted registration. Reconcile by number. */}
+    }catch(e){denied(e) /* A timeout may be an accepted registration. Reconcile by number. */}
     return save(db,p,'checking');
   }
   async function poll(db,p){
@@ -192,6 +195,7 @@ function create(env={}, {transport,verify}={}){
     try{
       reply=await bank.call('getOrderStatusExtended',{...(orderId?{orderId}:{orderNumber}),language:'ru'});
     }catch(e){
+      denied(e);
       const absent=e?.reason==='order_not_found'&&!orderId;
       return save(db,p,absent?'review':'checking');
     }
@@ -208,16 +212,16 @@ function create(env={}, {transport,verify}={}){
     if(!liveForm(form,id))return save(db,p,'review',id);
     return save(db,p,'pending',id,form);
   }
-  async function tick(db){
+  async function tick(db,pollOnly=false){
     if(!ready)return {state:'disabled'};
     // Each connection is dedicated to one worker cycle. Different processes
     // and connections still coordinate through row locks and unique keys.
     if(running.has(db))return {state:'idle'};
     running.add(db);
-    try{return await processNext(db)}finally{running.delete(db)}
+    try{return await processNext(db,pollOnly)}finally{running.delete(db)}
   }
-  async function processNext(db){
-    const job=await acquire(db);
+  async function processNext(db,pollOnly){
+    const job=await acquire(db,pollOnly);
     if(!job)return {state:'idle'};
     const {order:o,sent}=job;
     if(sent){
@@ -324,6 +328,6 @@ function create(env={}, {transport,verify}={}){
       WHERE target='bank' AND order_id=$1 AND state='processing' AND attempts=1`,[found.o.id]);
     return true;
   }
-  return {ready,tick,open,link,offer,contents,callback};
+  return {ready,tick,pollDue:db=>tick(db,true),open,link,offer,contents,callback};
 }
 module.exports={install,create};

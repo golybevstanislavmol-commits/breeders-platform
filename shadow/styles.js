@@ -1,6 +1,5 @@
 'use strict';
 const {readFileSync}=require('node:fs');
-const {createHash}=require('node:crypto');
 
 // Keep the cascade in one place. History needs the shell, shop and account
 // layout at first paint, but not the catalogue, filters or manager screens.
@@ -13,5 +12,4 @@ const css=bundle();
 // button between pointerdown and pointerup. Prefer the cached face here.
 const purchases=bundle(['style','shop','shell','theme','actingView','layout','shopHeader','shopCity','staffList'])
   .replaceAll('font-display:swap','font-display:optional');
-const purchasesHash=createHash('sha256').update(purchases).digest('base64');
-module.exports={css,purchases,purchasesHash};
+module.exports={css,purchases};

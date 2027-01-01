@@ -10,8 +10,8 @@ const deskDefaults=require('./deskDefaults');
 const {frame,base}=require('./v2Checkout');
 
 async function optionsFor(desk){
-  const [options,settings]=await Promise.all([desk.options(),desk.terms?.settings()]);
-  return {...options,settings};
+  const options=await desk.options({form:true});
+  return options.settings?options:{...options,settings:await desk.terms?.settings()};
 }
 const stamp=value=>createHash('sha256').update(JSON.stringify(value)).digest('base64url');
 const writer=session=>stamp([session.token,session.role,session.identity?.id,session.admin?.id]);
@@ -87,7 +87,7 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
   const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
-  const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,subject:repeat&&client?.subject,
+  const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,agreed:changing?repeat.agreed:undefined,subject:repeat&&client?.subject,
     actor:pinned?.value,bindingError:pinned?.unlinked&&pinned.name,change,fixed,priceEdit,prepared:options.prepared===true};
   // The existing guest application posts only the buyer and the selected
   // packs. Pin the original document and phone to the server-side form.
@@ -111,7 +111,7 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
       <button type="button">Проверить</button></div>
     <script src="/deskTheme.js?v=3" defer></script>`,session.role,session.token,working);
 }
-function compose(snapshot,b,draft,discounts,kind){
+function compose(snapshot,b,draft,discounts,kind,agreed){
   let lines;
   try{lines=JSON.parse(b.lines)}catch{}
   if(!Array.isArray(lines)||!lines.length||lines.length>100||
@@ -128,7 +128,9 @@ function compose(snapshot,b,draft,discounts,kind){
       continue;
     }
     const manual=p.manualPrice||l.customPrice!=null;
-    const quote=lookup.priceFor(p,discounts,kind),base=Math.round(p.price*100);
+    const saved=agreed?.get(id);
+    if(saved&&(p.sku!==saved.sku||p.pack!==saved.pack))return {error:'Фасовка изменилась. Откройте заказ заново.'};
+    const quote=saved||lookup.priceFor(p,discounts,kind),base=Math.round(p.price*100);
     if(l.price!==p.price||!manual&&(l.discountPercent??0)!==quote.percent){
       const {discountRates}=lookup.withDiscounts(p,discounts);
       return {error:'Цена изменилась. Проверьте состав.',productChange:{id,price:p.price,...(discountRates&&{discountRates})}};
@@ -139,8 +141,9 @@ function compose(snapshot,b,draft,discounts,kind){
       if(!amount)return {error:'Назначьте цену за упаковку · '+p.sku};
       cents=Math.round(amount*100);
       if(p.manualPrice)fields['manual_'+id]=String(amount);
-      else if(cents!==base||quote.percent)overrides.push({id,from:base,to:cents});
-    }else if(quote.percent)overrides.push({id,from:base,to:cents,percent:quote.percent});
+      else overrides.push({id,from:base,to:cents,manual:true});
+    }else if(quote.percent||base!==cents)overrides.push({id,from:base,to:cents,
+      before:quote.before??base,percent:quote.percent,campaignId:quote.campaignId,packKey:saved?.packKey});
     fields['qty_'+id]=String(qty);
     expectedCents+=cents*qty;
     items.push({id,qty,sku:p.sku,price:p.price,seriesChoice:l.seriesChoice,
@@ -205,7 +208,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
       return {error:'Профиль покупателя изменился. Проверьте одобрение и основной телефон клиента.'};
   }
   // Repeats use today's rates. Editing an existing order keeps its agreed prices.
-  const composed=compose(snapshot,b,selected?.pending,entry.editVersion?null:discounts,selected?.buyer?.kind);
+  const composed=compose(snapshot,b,selected?.pending,entry.editVersion?null:discounts,selected?.buyer?.kind,entry.agreed);
   if(composed.error)return composed;
   const {items,fields,expectedCents,overrides}=composed;
   if((b.kennel_names||'').length>150)return {error:'Сократите название питомника.'};
@@ -245,9 +248,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
   // Only price edits of the existing Shadow order can leave stock unresolved.
   // The form version, buyer, permission and original lines are rechecked on save.
   const priceEdit=entry.priceEdit&&require('./orderChanges').access({session,orderAccess,orders});
-  const verified=await desk.validate({snapshot,priceEdit,orderWarehouse:b.orderWarehouse,order_manager:actor||b.order_manager,date,items,pickup:point||undefined});
+  const verified=await desk.validate({snapshot,priceEdit,orderWarehouse:b.orderWarehouse,order_manager:actor||b.order_manager,date,items,pickup:point||undefined,withTerms:!!desk.terms});
   if(verified.error)return verified;
-  const terms=desk.terms?await desk.terms.validate(b,expectedCents/100,entry):null;
+  const terms=verified.validateTerms?await verified.validateTerms(b,expectedCents/100,entry):
+    desk.terms?await desk.terms.validate(b,expectedCents/100,entry):null;
   if(terms?.error)return terms;
   if(terms)fields.payment=terms.workerPayment;
   // Keep the original checkout role. A later legacy purchase is not
@@ -271,11 +275,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     if(stockUnknown){line.stockUnknown=true;delete line.shortage}
     const rate=overrides.find(r=>r.id===line.id);
     if(rate){
-      if(line.unit!==rate.to)return {error:'Проверьте цену товара.'};
-      line.base_price=rate.from/100;
-      if(rate.percent)line.discountPercent=rate.percent;
-      else Object.assign(line,{manual:true,manualPrice:true});
+      if(line.unit!==rate.to||rate.packKey&&line.packKey!==rate.packKey)return {error:'Проверьте цену товара.'};
+      if(rate.manual)Object.assign(line,{manual:true,manualPrice:true,base_price:rate.from/100});
     }
+    require('./discountPrice').record(line,rate);
     if(shortage)line.shortage=shortage;
     if(choice)line.seriesChoice=choice.map(({key,label,packs})=>({key,label,packs}));
     // The worker has no live inventory. Only show the checked source state.

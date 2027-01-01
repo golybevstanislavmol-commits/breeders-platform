@@ -9,11 +9,12 @@ type Kind='owner'|'breeder';
 type Channel='shop'|'desk';
 type Pack={id:number,sku:string,pack?:string|null};
 type Campaign={
+  id?:string,
   items:readonly Pack[], roles:readonly Kind[], channels:readonly Channel[],
   percent:number, start:number, end:number, name:string
 };
 type Campaigns=readonly Campaign[];
-type Rate=Pick<Campaign,'percent'|'start'|'end'|'name'> & {cents:number};
+type Rate=Pick<Campaign,'percent'|'start'|'end'|'name'> & {cents:number,campaignId?:string};
 type Price=Rate|{cents:number|null,percent:0};
 type PackOffers=Map<number,{item:Pack,campaign:Campaign}[]>;
 const indexes=new WeakMap<Campaigns,PackOffers>();
@@ -37,7 +38,7 @@ function candidates(campaigns:Campaigns,id:number) {
 }
 
 export function quote(campaigns:Campaigns|null|undefined,product:Pack & {cents:number|null},
-  kind:Kind,channel:Channel):Price {
+  kind:Kind,channel:Channel,forOrder=false):Price {
   const {id,sku,pack,cents}=product;
   const plain={cents,percent:0} as const;
   if(!campaigns?.length||cents===null||!(cents>0))return plain;
@@ -51,7 +52,7 @@ export function quote(campaigns:Campaigns|null|undefined,product:Pack & {cents:n
   const discounted=reduce(cents,best.percent);
   if(discounted===plain.cents)return plain;
   const {percent,start,end,name}=best;
-  return {cents:discounted,percent,start,end,name};
+  return {cents:discounted,percent,start,end,name,...(forOrder&&best.id&&{campaignId:best.id})};
 }
 
 type Offer=Rate & {before:number,shop:Kind[],desk:Kind[]};

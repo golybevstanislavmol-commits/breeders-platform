@@ -8,7 +8,7 @@ const {normPhone}=require('../src/input');
 const {readOnly}=require('./source');
 const {normalize}=require('./access');
 const {normalize:loginPhone}=require('./deskPhone');
-const {shopper,manager}=require('./roles');
+const {shopper,manager,legacyKindSQL,legacyBuyerRole}=require('./roles');
 const reserved=/^(?:shadow|customer)\./i;
 const validId=id=>(typeof id==='number'||typeof id==='string')&&/^[1-9]\d{0,9}$/.test(String(id))&&Number(id)<=2147483647;
 const validEpoch=n=>Number.isSafeInteger(n)&&n>=0;
@@ -55,10 +55,9 @@ async function buyerRole(db,user,mode,lock){
   if(user.source==='iam')return {role:'applicant',decision:'new',canApprove:true};
   // Legacy V1 has one public customer role. Preserve the sole explicit
   // purchasing context exactly as in the history projection.
-  const {rows:[row]}=await db.query(`SELECT CASE WHEN count(DISTINCT details->>'kind')=1
-    THEN min(details->>'kind') END AS kind FROM public.orders
+  const {rows:[row]}=await db.query(`SELECT ${legacyKindSQL} AS kind FROM public.orders
     WHERE user_id=$1 AND details->>'kind' IN ('owner','breeder')`,bind);
-  return {role:row?.kind||'breeder',decision:'legacy'};
+  return {role:legacyBuyerRole(row?.kind),decision:'legacy'};
 }
 
 function applicantIdentity(id,epoch){

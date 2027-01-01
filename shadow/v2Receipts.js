@@ -71,6 +71,10 @@ function ownerSQL(who){
 }
 const params=who=>who.staff?[who.id]:who.decision?
   [who.id,who.role,who.decision,who.phone,who.matchedContact??null]:[who.id,who.role];
+// Department visibility is independent of the order owner's permissions.
+// Only a revalidated staff viewer may read the team. Mutations and bank
+// offers keep the narrower ownerSQL policy, including active substitutes.
+const readable=who=>who.staff?'true':ownerSQL(who);
 const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
 const orderFields=`o.id,o.number,o.channel,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
   q.state AS exchange_state,
@@ -116,11 +120,21 @@ async function history(db,scope,index,staff,env=process.env){
             'id',l->'id','qty',l->'qty','pack',l->'pack','unit',l->'unit'${gifts}) ORDER BY pos)
           FROM jsonb_array_elements(o.items) WITH ORDINALITY x(l,pos)) AS lines
       ${ordersWithExchange} ${documents?docJoin:''}
-      WHERE ${ownerSQL(who)}`,params(who))).rows;
+      WHERE ${readable(who)}`,who.staff?[]:params(who))).rows;
   });
   return require('./staffHistory').merge(index,rows,summary);
 }
 
+const holdReasons={
+  ONEC_BINDING:'Проверьте привязку заказа и счёта.',
+  ONEC_DOCUMENT:'Проверьте версию заказа, состав, обеспечение и сумму.',
+  ONEC_COVERAGE:'Нет подтверждения полного покрытия расходными ордерами.',
+  ONEC_INVOICE:'Проверьте проведение, версию и сумму счёта.',
+  ONEC_SERIES:'Проверьте серии в заказе и на складе.',
+  ONEC_MOVEMENTS:'Движения склада не подтверждают полное обеспечение.',
+  ONEC_PAYMENT:'Остаток долга не подтверждён.',
+  ONEC_CHANGED:'Документы изменились во время проверки.'
+};
 function deliveryReview(row,fee){
   if(row.status!=='new'||!['held','review'].includes(row.exchange_state))return '';
   const d=row.details,reason=row.exchange_reason;
@@ -180,7 +194,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
   let items=row.items,actions;
   if(!hidden&&who.staff){
     actions=html`${p.subject&&html`<a href="/history/${p.subject}">История клиента</a>`}
-      ${(changes?.canRepeat??require('./orderActions').canRepeat(row.items))&&card.repeat('v2-'+row.checkout_key)}`;
+      ${row.can_act&&(changes?.canRepeat??require('./orderActions').canRepeat(row.items))&&card.repeat('v2-'+row.checkout_key)}`;
   }else if(!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory');
     const order=require('./history').customerOrder(entry,require('./catalog').ready(snapshot)&&
@@ -189,14 +203,16 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
     items=buyer.items(order,snapshot).map((item,i)=>({...item,supply:row.items[i].supply}));
   }
   const body=card.render({...p,address:address||p.address},{
-    staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&changes,token,unavailable:hidden,
+    staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
     delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
       ['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
       ['Покупатель',!who.staff&&d.recipientOther&&d.buyerName],['Телефон покупателя',!who.staff&&d.recipientOther&&d.buyer_phone]],
     deliveryNote:pickup&&point?.note,
     processing:[['Причина проверки',who.role==='admin'&&deliveryReview(row,o.fee_cents)],
       ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
-      ['Маршрут',!pickup&&d.route]],instructions:who.staff&&d.onecNotes,
+      ['Сверка оплаты',who.role==='admin'&&row.exchange_state==='done'&&row.exchange_reason&&
+        (holdReasons[row.exchange_reason]||'Нужна повторная проверка документов 1С.')],
+      ['Маршрут',!pickup&&d.route]],instructions:who.staff&&row.can_act&&d.onecNotes,
     goods:Number(row.goods_cents),fee:o.fee_cents,
     settlement:({bank_paid:'Подтверждена банком',settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
       awaiting_reconciliation:'Ссылка появится после согласования'})[row.payment_reason],
@@ -215,12 +231,13 @@ async function receipt(db,scope,key,env=process.env,token,bank,nonce,editable=fa
     const bind=[...params(who),key];
     // The ledger may predate installation of the independent 1C worker.
     const documents=await documentsAvailable(db);
-    const {rows:[row]}=await db.query(`SELECT ${projection},o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason
+    const {rows:[row]}=await db.query(`SELECT ${projection},o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason,
+      ${who.staff?ownerSQL(who):'true'} AS can_act
       ${documents?',doc.ref AS doc_ref,doc.number AS doc_number':''}
       ${ordersWithExchange} ${documents?docJoin:''}
-      WHERE ${ownerSQL(who)} AND o.checkout_key=$${bind.length}`,bind);
+      WHERE ${readable(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
-    const offer=await payment(db,row,bank);
+    const offer=row.can_act&&await payment(db,row,bank);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
     return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx)};

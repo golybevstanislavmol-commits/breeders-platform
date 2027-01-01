@@ -36,7 +36,7 @@ function normalize(spec,row){
   }
   return row;
 }
-function validate(spec,row,open){
+function validate(spec,row,open,review){
   const {name}=spec;
   if(name==='meta')return;
   let label;
@@ -46,7 +46,17 @@ function validate(spec,row,open){
   }else if(name==='shadow_profiles')label='shadow-profile/'+row.name;
   else if(name==='shadow_sessions')label='session/v1/'+row.id+'/'+row.expires;
   else label=(name==='desk_trials'?'desk-trial/':'desk-change/')+row.id;
-  open(label,row.data);
+  const data=open(label,row.data);
+  // Only aggregate counts of issued review logins and unexpired sessions.
+  // Validity is independently rechecked on each login and subsequent request.
+  if(name==='shadow_profiles'&&data?.hash){
+    if(require('./roles').loginName(row.name))review.roleKeys++;
+    if(/^history\/access\/[1-9]\d*$/.test(row.name))review.customerKeys++;
+  }
+  if(name==='shadow_sessions'&&row.expires>Date.now()&&!data?.admin){
+    if(row.login)review.roleSessions++;
+    if(/^customer\.[1-9]\d*$/.test(data?.identity?.id))review.customerSessions++;
+  }
 }
 function checkSource(local,hash,origin){
   const value=k=>local.prepare('SELECT v FROM meta WHERE k=?').get(k)?.v;
@@ -77,7 +87,7 @@ async function seed(db,legacy,spec){
 }
 // Read every stored byte back, including all historical revisions, session
 // bindings, previous edits, drafts and tombstones. Keep peak memory bounded.
-async function hydrate(db,cache,legacy,spec,open){
+async function hydrate(db,cache,legacy,spec,open,review){
   const {name,fields,cols,keys,table,pk}=spec;
   const compare=legacy?.prepare('SELECT '+fields+' FROM '+name+' WHERE '+keys.map(k=>k+'=?').join(' AND '));
   const insert=cache.prepare('INSERT INTO '+name+' ('+fields+') VALUES ('+cols.map(()=>'?').join(',')+')');
@@ -88,7 +98,7 @@ async function hydrate(db,cache,legacy,spec,open){
     for(const raw of rows){
       const r=normalize(spec,raw);
       if(compare)requireState(same(spec,compare.get(...keys.map(k=>r[k])),r));
-      validate(spec,r,open);
+      validate(spec,r,open,review);
       insert.run(...cols.map(k=>r[k]));
       count++;
     }
@@ -114,7 +124,8 @@ async function bootstrap(db,cache,{file,secret,origin,destination}){
         batch bigint NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now())`);
       const {rows:[saved]}=await db.query('SELECT migration,binding,batch,counts FROM v2.state_manifest WHERE singleton FOR UPDATE');
       const migration=saved?.migration||randomUUID();
-      if(saved)requireState(saved.binding===stamp&&(!bound||bound.migration===migration&&Number(saved.batch)>=bound.batch),'V2_STATE_BINDING');
+      if(saved)requireState(saved.binding===stamp&&(bound?
+        bound.migration===migration&&Number(saved.batch)>=bound.batch:Number(saved.batch)===0),'V2_STATE_BINDING');
       else{
         // Losing a DB or restoring a pre-migration backup must never replay
         // the retired copy over newly accepted data.
@@ -124,21 +135,21 @@ async function bootstrap(db,cache,{file,secret,origin,destination}){
         requireState(legacy.prepare('PRAGMA quick_check').get().quick_check==='ok','V2_STATE_INTEGRITY');
         checkSource(legacy,hash,origin);
       }
-      const counts={};
+      const counts={},review={roleKeys:0,customerKeys:0,roleSessions:0,customerSessions:0};
       cache.exec('BEGIN; DELETE FROM meta');
       for(const spec of layout){
         if(legacy){
           await db.query('CREATE TABLE '+spec.table+' ('+spec.schema+',PRIMARY KEY('+spec.pk+'))');
           await seed(db,legacy,spec);
         }
-        counts[spec.name]=await hydrate(db,cache,legacy,spec,open);
+        counts[spec.name]=await hydrate(db,cache,legacy,spec,open,review);
         if(saved)requireState(saved.counts[spec.name]===counts[spec.name],'V2_STATE_INCOMPLETE');
       }
       checkSource(cache,hash,origin);
       cache.exec('COMMIT');
       if(legacy)await db.query('INSERT INTO v2.state_manifest(singleton,migration,binding,counts) VALUES(true,$1,$2,$3)',
         [migration,stamp,counts]);
-      return {summary:{phase:legacy?'imported':'restored',counts,batch:Number(saved?.batch||0)},
+      return {summary:{phase:legacy?'imported':'restored',counts,batch:Number(saved?.batch||0),review},
         marker,migration,bound};
     });
   }finally{legacy?.close()}
@@ -186,17 +197,15 @@ function mark(marker,migration,batch){
   fs.renameSync(temp,marker);
 }
 async function persist(db,batch,migration){
-  await transaction(db,async()=>{
-    const counts={};
-    for(const [spec,{save,remove,count}] of batch){
-      counts[spec.name]=count;
-      for(const ids of remove)await db.query('DELETE FROM '+spec.table+' WHERE '+
-        spec.keys.map((k,i)=>k+'=$'+(i+1)).join(' AND '),ids);
-      for(let i=0;i<save.length;i+=100)await put(db,spec,save.slice(i,i+100),true);
-    }
-    const result=await db.query('UPDATE v2.state_manifest SET counts=counts||$2::jsonb,batch=batch+1,updated_at=now() WHERE singleton AND migration=$1',[migration,counts]);
-    requireState(result.rowCount===1);
-  });
+  const counts={};
+  for(const [spec,{save,remove,count}] of batch){
+    counts[spec.name]=count;
+    for(const ids of remove)await db.query('DELETE FROM '+spec.table+' WHERE '+
+      spec.keys.map((k,i)=>k+'=$'+(i+1)).join(' AND '),ids);
+    for(let i=0;i<save.length;i+=100)await put(db,spec,save.slice(i,i+100),true);
+  }
+  const result=await db.query('UPDATE v2.state_manifest SET counts=counts||$2::jsonb,batch=batch+1,updated_at=now() WHERE singleton AND migration=$1',[migration,counts]);
+  requireState(result.rowCount===1);
 }
 
 async function attach(db,{file,secret,origin,destination,onFatal}){
@@ -216,16 +225,20 @@ async function attach(db,{file,secret,origin,destination,onFatal}){
     const {summary,marker,migration,bound}=await bootstrap(db,cache,{file,secret,origin,destination});
     if(!bound||bound.batch!==summary.batch)mark(marker,migration,summary.batch);
     const queue=tracking(cache);
-    let tail=null;
+    let tail=null,atomic=null;
+    function confirmed(batch){
+      mark(marker,migration,++summary.batch);
+      for(const [spec,change] of batch)summary.counts[spec.name]=change.count;
+    }
     function drain(){
       if(failed||closed)throw Error('V2_STATE_OFFLINE');
+      if(atomic)return atomic.then(drain);
       if(!queue.dirty())return tail;
       const batch=queue.take();
       const after=tail||Promise.resolve();
       const write=after.then(async()=>{
-        await persist(db,batch,migration);
-        mark(marker,migration,++summary.batch);
-        for(const [spec,change] of batch)summary.counts[spec.name]=change.count;
+        await transaction(db,()=>persist(db,batch,migration));
+        confirmed(batch);
       });
       tail=write;
       write.then(()=>{
@@ -233,11 +246,29 @@ async function attach(db,{file,secret,origin,destination,onFatal}){
       },fatal);
       return write;
     }
+    // Serialize the staff audit and the encrypted settings change on the
+    // owning connection. The synchronous projection changes only after all
+    // authorization and revision checks. Other requests wait for COMMIT.
+    function withProfile(work,apply){
+      if(atomic)return atomic.then(()=>withProfile(work,apply));
+      const prior=drain();
+      let projected=false,batch;
+      const run=Promise.resolve(prior).then(()=>transaction(db,async()=>{
+        const result=await work(db);
+        apply(result);
+        projected=true;
+        batch=queue.take();
+        await persist(db,batch,migration);
+        return result;
+      })).then(result=>{confirmed(batch);return result});
+      atomic=run.then(()=>{atomic=null},()=>{atomic=null;if(projected)fatal()});
+      return run;
+    }
     // Background scans do not have an HTTP response to wait on.
-    timer=setInterval(()=>{if(!failed&&!closed)drain()},1000);
+    timer=setInterval(()=>{if(!failed&&!closed&&!atomic)drain()},1000);
     timer.unref();
     const close=store.close;
-    return Object.assign(store,{summary,drain,available:()=>!failed&&!closed,
+    return Object.assign(store,{summary,drain,withProfile,available:()=>!failed&&!closed,
       async close(){
         clearInterval(timer);
         try{if(!failed)await drain()}

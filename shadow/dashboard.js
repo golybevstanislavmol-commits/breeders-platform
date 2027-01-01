@@ -23,7 +23,8 @@ function club(profile,submitted){
 }
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
-const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&(p[role]>0||p.manualPrice===true));
+const {orderable}=require('./catalogPrice');
+const customerProduct=(snapshot,id,role)=>snapshot?.products?.some(p=>p.id===id&&orderable(snapshot,p,role));
 function invitation(entry,kennel){
   const sender=kennel?'Питомник «'+kennel+'» приглашает':'Приглашаем';
   return html`<button type="button" data-invite hidden aria-label="Поделиться приглашением · ${entry.title}">Поделиться приглашением</button>

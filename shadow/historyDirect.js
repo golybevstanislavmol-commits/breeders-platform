@@ -2,7 +2,7 @@
 
 // Between the daily archive imports only. No exchange gateway, queue, production
 // environment variables or writable store. Every request is built here.
-const https=require('node:https');
+const onecRead=require('./onecRead');
 const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
 const {phoneMatches}=require('../src/onec/retail');
@@ -28,43 +28,18 @@ const numeric=n=>/^\d{1,12}(?:\.\d{1,6})?$/.test(String(n))?Number(n):null;
 const condition=ids=>ids.map(id=>"Ref_Key eq guid'"+id+"'").join(' or ');
 function reader(env){
   const {SHADOW_ONEC_URL:url,SHADOW_ONEC_USER:user,SHADOW_ONEC_PASSWORD:password}=env;
-  check(env.SHADOW_MODE==='mirror'&&[url,user,password].every(v=>typeof v==='string'&&v.trim()&&!/[\x00-\x1f]/.test(v)));
-  check(!user.includes(':')&&!/[?#\\]/.test(url));
-  const root=new URL(url);
-  check(root.protocol==='https:'&&root.hostname&&!root.username&&!root.password);
-  root.pathname=root.pathname.replace(/\/+$/,'').replace(/\/\$metadata$/i,'')+'/';
-  const Authorization='Basic '+Buffer.from(user+':'+password).toString('base64');
+  check(env.SHADOW_MODE==='mirror');
+  const read=onecRead.reader({url,user,password},{source:'history',check,maxBytes:4000000,maxSearch:2000});
   const deadline=AbortSignal.timeout(25000);
   let requests=0,volume=0;
   const get=async(entity,fields,filter,top,order='',skip=0)=>{
     check(entities.has(entity)&&++requests<=maxRequests&&!deadline.aborted&&top<=1000&&skip<=100000);
-    const target=new URL(entity,root);
-    target.search='?$format=json&$top='+top+'&$select='+fields+'&$filter='+encodeURIComponent(filter)+
-      (order?'&$orderby='+encodeURIComponent(order):'')+(skip?'&$skip='+skip:'');
-    check(target.search.length<=2000);
-    const res=await new Promise((resolve,reject)=>https.get(target,{
-      method:'GET',rejectUnauthorized:true,signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)]),
-      headers:{Authorization,Accept:'application/json','Accept-Encoding':'identity'}
-    },resolve).once('error',reject));
-    try{
-      if([401,403,429].includes(res.statusCode))throw Object.assign(
-        Error(res.statusCode===403?'forbidden':'pause'),{httpStatus:res.statusCode});
-      check(res.statusCode===200&&/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
-      check(!res.headers['content-length']||Number(res.headers['content-length'])<=4000000);
-      const chunks=[];
-      let bytes=0;
-      for await(const chunk of res){
-        bytes+=chunk.length;volume+=chunk.length;
-        check(bytes<=4000000&&volume<=12000000);
-        chunks.push(chunk);
-      }
-      const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-      const rows=data.value??data.d?.results;
-      const count=data['odata.count']??data['@odata.count']??data.d?.__count;
-      check(Array.isArray(rows)&&rows.length<=top&&!data['odata.nextLink']&&!data['@odata.nextLink']&&!data.d?.__next&&
-        (count==null||String(count)===String(rows.length)));
-      return rows;
-    }finally{res.destroy()}
+    return read({entity,fields,filter,top,order,skip,signal:AbortSignal.any([deadline,AbortSignal.timeout(10000)]),
+      account:n=>{volume+=n;check(volume<=12000000)},
+      onStatus:status=>{
+        if([401,403,429].includes(status))throw Object.assign(
+          Error(status===403?'forbidden':'pause'),{httpStatus:status});
+      }});
   };
   get.remaining=()=>maxRequests-requests;
   return get;

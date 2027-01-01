@@ -155,20 +155,68 @@ test('УТ, прямой просмотр и сайт объединяются �
   assert.throws(f.index,/history_id/);
 });
 
-test('При совпадении строк в один московский день одна покупка учитывается единожды, другой клиент остаётся отдельно',()=>{
+test('Совпавшие корзины не объединяют покупки и менеджеров без решения администратора',()=>{
   const mirrored=site(100);
   delete mirrored.related.ut;
-  const f=fixture([archive(1),archive(2,{name:'Мария Летова',phones:[other],primary:other})],[mirrored]);
+  const f=fixture([archive(1,{managerId:42}),archive(2,{name:'Мария Летова',phones:[other],primary:other})],[mirrored]);
   let v=f.index();
-  assert.equal(v.byId.get('a1').duplicate,'100');
-  assert.deepEqual(refs(v),['100']);
-  assert.deepEqual(purchaseRefs(v),['100']);
+  assert.equal(v.documentPairs.size,1);
+  assert.equal(v.byId.get('a1').automatic,true);
+  assert.equal(v.byId.get('a1').needsReview,false);
+  assert.deepEqual(refs(v),['100','a1']);
+  assert.deepEqual(purchaseRefs(v),['100','a1']);
   assert.deepEqual(purchaseRefs(v,12),['a2']);
+  assert.equal(v.duplicates,0);
+  assert.equal(v.byId.get('100').manager,'');
+  assert.equal(stats(v.forUser(11)).total,20096);
+  const form=action=>{
+    const [{pair,proof,entry}]=v.documentPairs.values();
+    return {ref:entry.ref,scope:'document',action,pair,proof};
+  };
+  const link=form('merge');
+  assert.equal(v.decide(link,{role:'manager',id:9}),false);
+  assert.equal(v.decide({...link,ref:'a2'},admin),false);
+  assert.equal(v.decide(link,admin),true);
+  v=f.index();
+  assert.equal(v.decide(link,admin),false);
+  assert.equal(v.byId.get('a1').duplicate,'100');
+  assert.equal(v.byId.get('100').manager,'Ольга');
   assert.equal(v.duplicates,1);
+  assert.deepEqual(purchaseRefs(v),['100']);
   assert.equal(stats(v.forUser(11)).total,10048);
-  v=apply(f,'a2','order',12);
-  assert.deepEqual(refs(v,12),['a2']);
-  assert.equal(v.visible.length,2);
+  assert.equal(v.decide(form('undo'),admin),true);
+  v=f.index();
+  assert.equal(v.byId.get('100').manager,'');
+  assert.deepEqual(purchaseRefs(v),['100','a1']);
+  assert.equal(v.decide(form('distinct'),admin),true);
+  v=f.index();
+  assert.deepEqual(purchaseRefs(v),['100','a1']);
+  assert.equal(v.decide(form('merge'),admin),false);
+  assert.equal(v.decide(form('undo'),admin),true);
+  v=f.index();
+  assert.equal(v.decide(form('merge'),admin),true);
+  v=apply(f,'a1','order',12);
+  assert.equal(v.documentPairs.size,0);
+  assert.equal(v.duplicates,0);
+  assert.equal(v.forUser(12).length,2);
+});
+
+test('Связь документа допускает только одну пару, подтверждённый GUID приоритетнее совпадения',()=>{
+  const mirrored=site(100);
+  delete mirrored.related.ut;
+  const f=fixture([archive(1),archive(2)],[mirrored]);
+  let v=f.index();
+  assert.equal(v.documentPairs.size,2);
+  const [{pair,proof}]=v.documentPairs.values();
+  assert.equal(v.decide({scope:'document',action:'merge',ref:'a1',pair,proof},admin),true);
+  v=f.index();
+  assert.equal(v.documentPairs.size,1);
+  assert.deepEqual(refs(v),['100','a2']);
+  mirrored.related.ut={ref:uuid(2)};
+  v=f.index();
+  assert.equal(v.documentPairs.size,0);
+  assert.deepEqual(refs(v),['100','a1']);
+  assert.equal(v.duplicates,1);
 });
 
 test('Статистика в копейках и по фасовкам исключает отменённые строки, отмены, непроведённые и другие валюты',()=>{

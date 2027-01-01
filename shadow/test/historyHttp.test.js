@@ -49,10 +49,10 @@ async function fixture(t){
     const page=await visit('/history/access',200,admin,{uid:person.id,role:person.role,stamp:stamp(person),action:'issue',version:'none'});
     return enter('customer.'+person.id,page.body.match(/value="([\w-]{43})" autocomplete="off" spellcheck/)[1]);
   }
-  return {store,snapshot,desk,history,u,other,admin,visit,issue,enter};
+  return {origin,store,snapshot,desk,history,u,other,admin,visit,issue,enter};
 }
 test('Общая лента и личные кабинеты. Админ подтверждает, переносит и отзывает. Старые формы и чужие сессии закрыты',async t=>{
-  const {store,history,u,other,visit,admin,issue,enter}=await fixture(t);
+  const {origin,store,history,u,other,visit,admin,issue,enter}=await fixture(t);
   const summary=(await visit('/team',200,admin)).body;
   assert.match(summary,/Всего<strong>3<\/strong>/);
   assert.match(summary,/В работе<strong>0<\/strong>/);
@@ -85,6 +85,17 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match(lookup,/href="\/history\/u15"[\s\S]*Заказов · 3/);
   for(const session of [customer,second])await visit('/history/a1',403,session);
   const personal=(await visit('/purchases',200,customer)).body;
+  const cssURL=personal.match(/<link rel="stylesheet" href="(\/purchases\.css\?v=\d+)">/)?.[1];
+  assert.ok(cssURL&&!personal.includes('<style>'));
+  const style=await fetch(origin+cssURL);
+  assert.equal(style.status,200);
+  assert.match(style.headers.get('cache-control'),/max-age=31536000, immutable/);
+  assert.equal(style.headers.get('set-cookie'),null);
+  const css=await style.text();
+  assert.equal(css,require('../styles').purchases);
+  assert.ok(css.includes('.shop-repeat button')&&css.includes('font-display:optional'));
+  const cached=await fetch(origin+cssURL,{headers:{'if-none-match':style.headers.get('etag')}});
+  assert.equal(cached.status,304);
   assert.match(personal,/Заказ № 100[\s\S]*Заказ № 2[\s\S]*Заказ № 1</);
   assert.doesNotMatch(personal,/privileged|УТ-|Источник заказа|Статистика покупок|ll-h-summary|Средний чек/);
   const account=(await visit('/account',200,customer)).body;
@@ -468,7 +479,7 @@ test('Одна карточка и одна сумма для покупател
   const {store,snapshot,history,visit,admin,issue,u}=await fixture(t);
   const buyer=await issue(u),index=history.current();
   const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
-  assert.deepEqual(check,{cards:3,unique:3,repeat:2,editable:0,paymentChanges:0,customers:1,
+  assert.deepEqual(check,{cards:3,unique:3,documentReview:0,repeat:2,editable:0,paymentChanges:0,customers:1,
     buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,links:2,buyerLinks:2,buyerStats:0,withNotes:1,withDeliveryNotes:1,named:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
   const users=new Map(index.users);
   users.set(u.id,{...u,role:null});
@@ -608,4 +619,37 @@ test('Сводка главного использует объединённу�
   assert.equal(page.split('/v2/orders/'+id).length,2);
   assert.match(page,/href="\/history\/a2"/);
   assert.doesNotMatch(page,/href="\/(history\/a1|orders\/100)"|Сверка с 1С/);
+});
+
+test('Администратор сверяет похожие документы отдельно от подтверждения покупателя и может отменить решение',async t=>{
+  const {store,history,visit,admin,u,issue}=await fixture(t);
+  const {order,related}=store.get('100');
+  store.page([{id:'100',events:[],related,order:{...order,total:500,created_at:'2024-03-02T11:00:00+03:00',
+    items:[{sku:'25',name:'Сухой корм',qty:1,price:500}]}}]);
+  store.publish({count:1,source:'test',readOnly:true},new Date().toISOString());
+  const route='/history/review?filter=documents&page=1';
+  const buyer=await issue(u);
+  await visit(route,403,buyer);
+  const inbox=async()=> (await visit(route,200,admin)).body;
+  const fields=(body,action)=>{
+    const form=body.match(/<form [^>]*action="\/history\/confirm"[^>]*>([\s\S]*?)<\/form>/)[1];
+    return {...Object.fromEntries([...form.matchAll(/name="(\w+)" value="([^"]+)"/g)]
+      .filter(m=>m[1]!=='action').map(m=>[m[1],m[2]])),action};
+  };
+  const queue=await inbox();
+  assert.match(queue,/Совпало пар · 2/);
+  assert.match(queue,/Это один заказ/);
+  assert.match(queue,/Разные заказы/);
+  assert.equal(history.current().forUser(u.id).length,3);
+  const b=fields(queue,'merge');
+  delete b.token;
+  await visit('/history/confirm',403,buyer,b);
+  assert.equal((await visit('/history/confirm',303,admin,b)).to,route);
+  await visit('/history/confirm',409,admin,b);
+  assert.equal(history.current().forUser(u.id).length,2);
+  const reviewed=await inbox();
+  assert.match(reviewed,/Отменить решение/);
+  await visit('/history/confirm',303,admin,fields(reviewed,'undo'));
+  assert.equal(history.current().forUser(u.id).length,3);
+  assert.match(await inbox(),/Ожидают решения · 2/);
 });

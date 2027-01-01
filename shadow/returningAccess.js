@@ -139,13 +139,7 @@ async function resolve(db,phone,archiveService){
     UNION ALL SELECT FROM v2.client_assignments WHERE subject=$2
     UNION ALL SELECT FROM public.analytics_actions WHERE subject=$2 LIMIT 1`,[uid,target]))return review;
   const subjects=cid?[target,'c'+cid]:[target];
-  const assignments=(await db.query(`WITH latest AS (
-    SELECT DISTINCT ON(subject) subject,manager,result FROM public.analytics_actions
-      WHERE subject=ANY($1::text[]) ORDER BY subject,id DESC
-    ) SELECT s.subject,l.result,coalesce(a.manager,CASE WHEN l.subject IS NULL THEN d.manager ELSE l.manager END) AS manager
-    FROM unnest($1::text[]) s(subject) LEFT JOIN latest l USING(subject)
-    LEFT JOIN v2.client_assignments a USING(subject)
-    LEFT JOIN v2.desk_clients d ON 'u'||d.id=s.subject`,[subjects])).rows;
+  const assignments=(await db.query(require('./staffAssignment').assignedSubjects,[subjects])).rows;
   const owners=new Set(assignments.map(a=>a.manager).filter(Boolean));
   if(assignments.some(a=>a.result==='stop')||owners.size>1||archiveService.current()!==index)return review;
   const manager=[...owners][0]??null;

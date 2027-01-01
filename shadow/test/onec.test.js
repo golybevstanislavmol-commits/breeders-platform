@@ -175,3 +175,54 @@ test('Расширенная сверка читает два документа
     assert.doesNotMatch(url.href,/Post\(|dummy|private/);
   }
 });
+
+test('Счётчики GET ограничены пятью минутами, не содержат запросов и не меняют число обращений',async t=>{
+  const {metrics}=require('../onecRead');
+  let now=Date.parse('2050-01-01T12:00:00Z');
+  t.mock.method(Date,'now',()=>now);
+  const calls=fake(t,[page(order),page(bill),page(order),page(bill),
+    {status:403,json:{}},{status:429,json:{}},{error:Object.assign(Error('private'),{code:'ETIMEDOUT'})},
+    {json:{value:[],'odata.nextLink':'https://outside.invalid/private'}},page(order),page(bill)]);
+  const read=createOnec(config);
+  await read(ref);await read(ref);
+  for(const reason of ['onec_pause','onec_pause','onec_read','onec_read'])
+    await assert.rejects(read(ref),{message:reason});
+  const first=metrics();
+  const stats=first.current.counts.documents;
+  assert.equal(calls.length,8);
+  assert.deepEqual([stats.requests,stats.repeated,stats.ok,stats.denied,stats.throttled,stats.timeout,stats.invalid],
+    [8,6,4,1,1,1,1]);
+  assert.ok(stats.bytes>0&&stats.durationMs>=stats.maxMs);
+  assert.doesNotMatch(JSON.stringify(first),/private|9999999999aa|ut\.invalid|outside|dummy|Basic|filter|Тест/);
+  now+=300000;
+  await read(ref);
+  const next=metrics();
+  assert.equal(calls.length,10);
+  assert.deepEqual(next.previous,first.current);
+  assert.equal(next.current.counts.documents.repeated,0);
+  first.current.counts.documents.requests=999;
+  assert.equal(metrics().previous.counts.documents.requests,8);
+  now+=600000;
+  assert.equal(metrics().previous,null);
+  assert.deepEqual(metrics().current.counts,{});
+});
+
+test('Общая граница GET не допускает смену узла и ограничивает учёт повторов',async t=>{
+  const {reader,metrics}=require('../onecRead');
+  t.mock.method(Date,'now',()=>Date.parse('2050-01-02T12:00:00Z'));
+  const calls=fake(t,Array.from({length:1027},()=>page()));
+  const options={source:'documents',check:assert.ok,maxBytes:1024};
+  const first=reader(config,options),other=reader(config,{...options,source:'history'});
+  const request={entity:'Catalog_Склады',fields:'Ref_Key',filter:'',top:1,signal:AbortSignal.timeout(10000)};
+  for(const entity of ['https://outside.invalid/','//outside.invalid','../','Document_Order/Post()'])
+    await assert.rejects(first({...request,entity}));
+  assert.equal(calls.length,0);
+  for(let n=0;n<1025;n++)await first({...request,filter:'Code eq '+n});
+  await other({...request,filter:'Code eq 0'});
+  await other({...request,filter:'Code eq 1024'});
+  const {documents,history}=metrics().current.counts;
+  assert.equal(calls.length,1027);
+  assert.equal(documents.untracked,1);
+  assert.equal(history.repeated,1);
+  assert.equal(history.untracked,1);
+});

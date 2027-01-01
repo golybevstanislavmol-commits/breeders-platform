@@ -10,8 +10,10 @@ const {create}=require('../historyDirect');
 const env={SHADOW_MODE:'mirror',SHADOW_ONEC_URL:'https://example.invalid/ut/odata/$metadata',
   SHADOW_ONEC_USER:'fixture',SHADOW_ONEC_PASSWORD:'fixture-password'};
 const now=Date.parse('2026-01-01T23:00:00Z');
-const partner=randomUUID(),party=randomUUID(),manager=randomUUID(),item=randomUUID(),pack=randomUUID(),
-  store=randomUUID(),currency=randomUUID(),legacy=randomUUID(),fresh=randomUUID(),outside=randomUUID();
+// Fixed references keep apartment/intercom digits out of both GUIDs and
+// derived numeric order IDs. The privacy assertions inspect the entire row.
+const [partner,party,manager,item,pack,store,currency,legacy,fresh,outside]=Array.from(
+  {length:10},(_,i)=>'12345678-aaaa-4bbb-8ccc-00000000000'+i);
 const customer='+79000000010',courier='+79000000011';
 const base={Ref_Key:fresh,DataVersion:'a',Date:'2026-01-02T01:01:30',Number:'УТ-0001',
   Партнер_Key:partner,Контрагент_Key:party,Менеджер_Key:manager,Валюта_Key:currency,Склад_Key:store,

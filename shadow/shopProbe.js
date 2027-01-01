@@ -3,7 +3,7 @@
 // Only the catalogue, warehouses, stock snapshot and pickup list are shared.
 const http=require('node:http');
 const {once}=require('node:events');
-const {randomBytes,createHash}=require('node:crypto');
+const {randomBytes}=require('node:crypto');
 const {loginName}=require('./roles');
 const {rub}=require('./view').helpers;
 const {countText,balanceFor}=require('./catalogView');
@@ -89,10 +89,8 @@ async function check({desk,status,catalog}){
         }
         const html=Buffer.concat(chunks).toString();
         if(path==='/purchases'||path.startsWith('/purchases?order=')){
-          const css=html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
-          ensure(css?.includes('.shop-repeat button')&&css.includes('font-display:optional'));
-          const digest=createHash('sha256').update(css).digest('base64');
-          ensure(res.headers['content-security-policy']?.includes("'sha256-"+digest+"'"));
+          ensure(!html.includes('<style>')&&/<link rel="stylesheet" href="\/purchases\.css\?v=\d+">/.test(html));
+          ensure(res.headers['content-security-policy']?.includes("style-src 'self';"));
         }
         return html;
       }

@@ -88,10 +88,11 @@ function activeTab(title){
   return ({'Клиенты':'clients','Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
     'Вступление в клуб':'apply','Моя заявка':'apply','Клуб ЛигаЛап':'club','Создать заказ':'create'})[title]||'account';
 }
-// Only static, CSP-hashed application styles are trusted as markup here.
+// Versioned by the HTTP asset pipeline. Keep the optional font behaviour
+// and load the stylesheet before painting the history controls.
 const purchaseStyles=html`<link rel="preload" as="font" type="font/woff2" href="/brand/cyrillic.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/brand/latin.woff2" crossorigin>
-<style>${new Markup(require('./styles').purchases)}</style>`;
+<link rel="stylesheet" href="/purchases.css">`;
 const favicon=html`<link rel="icon" href="/favicon.ico?v=2" type="image/x-icon">`;
 const sharedStyles=html`<link rel="stylesheet" href="/style.css">`;
 function frame(title, content, token, canCreate=false, role, counts, active=activeTab(title), head, embeddedHeader=false) {
@@ -561,11 +562,22 @@ function integrationPanel(r,links){
       </article>`;
     })}</section>`;
 }
-function cjm({report:r,status,token,role}){
+function cjm({report:r,status,token,role,stock,snapshot}){
   const tasks=require('./replay/tasks');
   const title='Сверка CJM · 27 задач';
   const links=ids=>ids.map(id=>orderPath(id)&&html`<a href="${orderPath(id)}">№ ${id}</a> `);
-  const intro=html`<div class="heading"><h1>${title}</h1>${modeBadge(status.training)}</div>`;
+  const refused=/^HTTP[45]\d{2}$/.test(stock?.last)?stock.last.slice(4):null;
+  const intro=html`<div class="heading"><h1>${title}</h1>${modeBadge(status.training)}</div>
+    ${role==='admin'&&(stock||snapshot)&&html`<section aria-label="Источники данных">
+      <h2>Источники данных</h2>
+      <p>Остатки и серии · ${stock?.at?time(stock.at)+' МСК':'нет снимка'}
+        ${refused?html`<strong role="alert">Чтение регистров 1С отклонено (HTTP ${refused})</strong>`:
+          !stock?.fresh&&html`<strong role="alert">Обновление не подтверждено</strong>`}</p>
+      <p>Оптовый прайс · ${snapshot?.pricesAt?time(snapshot.pricesAt)+' МСК':'дата обновления в 1С не подтверждена'}</p>
+      <p>Характеристики XML · ${snapshot?.xmlAt?time(snapshot.xmlAt)+' МСК':'дата неизвестна'}
+        ${snapshot?.xmlSource==='seed'&&' · встроенная копия'}
+        ${snapshot?.xmlSource==='cache'&&' · сохранённая копия'}</p>
+    </section>`}`;
   if(!r)return frame(title,html`${intro}<p>Сверка ещё не готова. Обновите страницу после загрузки заказов.</p>`,token,status.training===false,role);
   const all=Object.entries(r.tasks);
   const examples=all.filter(([,v])=>v.observed>0).length;

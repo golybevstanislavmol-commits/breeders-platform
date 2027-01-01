@@ -197,7 +197,7 @@ function products(snapshot,query,stocks,{allow,allMatches=false,discounts}={}){
 function priceFor(product,discounts,kind){
   const {id,sku,pack}=product,cents=Math.round(product.price*100);
   return discounts?.length&&cents>0&&kind?
-    require('./discountPrice').quote(discounts,{id,sku,pack,cents},kind,'desk'):{cents,percent:0};
+    require('./discountPrice').quote(discounts,{id,sku,pack,cents},kind,'desk',true):{cents,percent:0};
 }
 // A picker page may be prefetched before a buyer is chosen. Send only its
 // two applicable rates and never attach them to the shared catalog snapshot.

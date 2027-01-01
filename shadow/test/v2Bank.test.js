@@ -100,6 +100,8 @@ test('Независимая оплата V2 и восстановление б�
     await ledger.heartbeat(db,'bank',true);
     assert.equal((await bank.tick(db)).state,'idle');
     await ledger.heartbeat(db,'onec',true);
+    assert.equal((await bank.pollDue(db)).state,'idle');
+    assert.equal(checks.length,0);
     for(const changes of [{external:'KM-000001'},{covered:false},{posted:false},{closed:true},{deleted:true},
       {version:''},{ref:'invalid'},{checkedAt:new Date(0)},{currency:'USD'},{total:10100},{paid:-1},
       {paid:10031,due:0},{due:9031},{invoice:{...doc.invoice,posted:false}},{invoice:{...doc.invoice,total:9030}}]){
@@ -164,7 +166,16 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(await bank.callback(db,hook),true);
     assert.equal((await row(104)).state,'pending');
     reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:9030,refundedAmount:0}};
-    await bank.tick(db);
+    await ledger.heartbeat(db,'onec',false);
+    let denied=0;
+    const refused=create(env,{verify:assert.fail,transport:async()=>({ok:false,status:403}),onDenied:()=>denied++});
+    assert.equal((await refused.pollDue(db)).state,'checking');
+    assert.equal((await refused.pollDue(db)).state,'idle');
+    assert.equal(denied,1);
+    await due(104);
+    assert.equal((await bank.pollDue(db)).state,'paid');
+    assert.equal(registrations().length,1);
+    await ledger.heartbeat(db,'onec',true);
     assert.equal((await job(104)).state,'done');
     assert.equal((await row(104)).form_url,null);
     assert.equal(await bank.link(db,104),null);

@@ -13,6 +13,9 @@ const isoDay=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&dateKey(v)===v
 const unknown='Не указан';
 const models=new WeakMap();
 const clientStats=new WeakMap();
+// Each published history generation owns one stable ordering. Never cache
+// staff queries, choices from local drafts, or a user's selected scope.
+const recentOrders=new WeakMap();
 const noManager='Без ответственного';
 const definitions={
  orders:{
@@ -93,18 +96,50 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
  const tabs=clients?{all:()=>true,idle:r=>!!r.lastBuy&&Date.parse(dateKey(r.sales.last))<=cut,empty:r=>!r.orders.length}:
    {all:()=>true,active:r=>r.active,alert:r=>!!r.action||!!r.pendingPrice};
  const choices=Object.fromEntries(Object.keys(config.facets).map(key=>[key,new Map()]));
- const keys=Object.keys(choices),counts=Object.fromEntries(Object.keys(tabs).map(k=>[k,0]));
- const hits=[],{rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
- const query=q&&/\d|[a-f]{8}/i.test(q)?orders.numberQuery(q):null;
- const exact=query?new Set((clients?index.visible:rows).filter(e=>orders.byNumber(e,query))):null;
- const onlyNumber=exact?.size||/^(?:заказ\s*[№#]|[№#]|(?:00)?ут-)/iu.test(q);
- const found=clients&&q&&!onlyNumber?new Set(index.matchPeople(q,people)):null;
- for(const row of rows){
-  let r=clients?person(row,index):project(row,index,session.role);
+ const keys=Object.keys(choices),tabKeys=Object.keys(tabs),counts=Object.fromEntries(tabKeys.map(k=>[k,0]));
+ const filters=keys.filter(k=>f[k]?.length);
+ let hits=[];
+ const {rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
+ const recent=!clients&&sort==='recent'&&!q;
+ const all=recent&&scope==='all'&&tab==='all'&&!Object.keys(f).length;
+ function describe(r){
   for(const k of keys){
    const v=String(r[k]||unknown);
    if(!choices[k].has(v))choices[k].set(v,k==='owner'?(r.manager||(v===noManager?noManager:'Менеджер без имени')):v);
   }
+ }
+ function count(r){
+  for(const key of tabKeys)if(tabs[key](r))counts[key]++;
+ }
+ let initial=0;
+ if(all){
+  let byRole=recentOrders.get(index);
+  if(!byRole)recentOrders.set(index,byRole=new Map());
+  const saved=byRole.get(session.role);
+  initial=index.visible.length;
+  if(saved&&saved.source===index.visible&&saved.hits.length===initial){
+   hits=saved.hits;
+   for(const k of keys)choices[k]=new Map(saved.choices[k]);
+   Object.assign(counts,saved.counts);
+  }else{
+   for(const e of index.visible){
+    const r=project(e,index,session.role);
+    describe(r);count(r);hits.push(r);
+   }
+   hits.sort(newest);
+   byRole.set(session.role,{source:index.visible,hits,counts:{...counts},
+     choices:Object.fromEntries(keys.map(k=>[k,new Map(choices[k])]))});
+  }
+  if(rows.length>initial)hits=hits.slice();
+ }
+ const query=q&&/\d|[a-f]{8}/i.test(q)?orders.numberQuery(q):null;
+ const exact=query?new Set((clients?index.visible:rows).filter(e=>orders.byNumber(e,query))):null;
+ const onlyNumber=exact?.size||/^(?:заказ\s*[№#]|[№#]|(?:00)?ут-)/iu.test(q);
+ const found=clients&&q&&!onlyNumber?new Set(index.matchPeople(q,people)):null;
+ for(let i=initial;i<rows.length;i++){
+  const row=rows[i];
+  let r=clients?person(row,index):project(row,index,session.role);
+  describe(r);
   if(scope==='mine'&&(!mine||mine.key!==r.owner))continue;
   if(q){
    if(onlyNumber){
@@ -117,13 +152,13 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
     }else if(!exact?.has(row))continue;
    }else if(clients?!found.has(row):!orders.matches(r,q))continue;
   }
-  if(keys.some(k=>f[k]?.length&&!f[k].includes(String(r[k]||unknown))))continue;
+  if(filters.some(k=>!f[k].includes(String(r[k]||unknown))))continue;
   if(f.from&&r.day<f.from||f.to&&(!r.day||r.day>f.to)||f.due&&r.due!==f.due)continue;
-  for(const key of Object.keys(tabs))if(tabs[key](r))counts[key]++;
+  count(r);
   if(tabs[tab](r))hits.push(r);
  }
  const compare=sortBy[kind][sort];
- hits.sort((a,b)=>compare(a,b)||(clients?cmp(a.name,b.name)||cmp(a.subject,b.subject):
+ if(!all||rows.length>initial)hits.sort((a,b)=>compare(a,b)||(clients?cmp(a.name,b.name)||cmp(a.subject,b.subject):
    newest(a,b)));
  const size=clients?25:30,pages=Math.ceil(hits.length/size),page=Math.min(state.page,pages||1);
  return {config,kind,state:{...state,page},counts,choices,today,tomorrow,mine,clients,pages,size,total:hits.length,applications,

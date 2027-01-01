@@ -1,7 +1,7 @@
 'use strict';
 // A group read uses the same registers and availability calculation as V1.
 // No shop connection, import, background job or write-enabled 1C client.
-const https=require('node:https');
+const onecRead=require('./onecRead');
 const {stores}=require('../src/cities');
 const {warehouseFor}=require('../src/onec/orderRouting');
 const {ref,variant,zero}=require('../src/onec/identity');
@@ -17,56 +17,32 @@ const check=(ok,reason='invalid')=>{if(!ok)throw Error(reason)};
 const maxBytes=6000000;
 function configure(env){
   const {SHADOW_ONEC_URL:url,SHADOW_ONEC_USER:user,SHADOW_ONEC_PASSWORD:password}=env;
-  check(env.SHADOW_MODE==='mirror'&&[url,user,password].every(s=>typeof s==='string'&&s.trim()&&!/[\x00-\x1f]/.test(s)));
-  check(!user.includes(':')&&!/[?#\\]/.test(url));
-  const root=new URL(url);
-  check(root.protocol==='https:'&&root.hostname&&!root.username&&!root.password);
-  root.pathname=root.pathname.replace(/\/+$/,'').replace(/\/\$metadata$/i,'')+'/';
+  check(env.SHADOW_MODE==='mirror');
+  const read=onecRead.reader({url,user,password},{source:'inventory',check,maxBytes});
   const warehouses=new Map(),cfg={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   for(const store of stores){
     const id=ref(warehouseFor(store,cfg));
     if(id){check(!warehouses.has(id));warehouses.set(id,store)}
   }
   check(warehouses.size);
-  return {root,warehouses,authorization:'Basic '+Buffer.from(user+':'+password).toString('base64')};
+  return {read,warehouses};
 }
 
 // The three register readers only pass internal filters built from the
 // configured stores or groups of at most 24 verified catalog identities.
 async function get(ctx,entity,fields,filter,top){
   check(!ctx.stop&&ctx.stats.requests<128&&!ctx.deadline.aborted,'limit');
-  const url=new URL(entity,ctx.cfg.root);
-  url.search='?$format=json&$top='+top+'&$select='+fields.join(',')+'&$filter='+encodeURIComponent(filter);
   const signal=AbortSignal.any([ctx.deadline,AbortSignal.timeout(18000)]);
   ctx.stats.requests++;
   if(entity===series)ctx.stats.directoryReads++;
   else if(top===4000)ctx.stats.batches++;
   else ctx.stats.warehouseReads++;
-  const res=await new Promise((resolve,reject)=>https.get(url,{
-    method:'GET',signal,rejectUnauthorized:true,
-    headers:{Authorization:ctx.cfg.authorization,Accept:'application/json','Accept-Encoding':'identity'}
-  },resolve).once('error',reject));
-  try{
-    if([401,403,429].includes(res.statusCode))ctx.stop='HTTP'+res.statusCode;
-    if(res.statusCode!==200)throw Error('HTTP'+res.statusCode);
-    check(/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
-    check(!res.headers['content-length']||Number(res.headers['content-length'])<=maxBytes,'size');
-    const chunks=[];
-    let bytes=0;
-    for await(const data of res){
-      bytes+=data.length;ctx.bytes+=data.length;
-      check(ctx.bytes<=96000000,'limit');
-      check(bytes<=maxBytes,'size');
-      chunks.push(data);
-    }
-    const page=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(Buffer.concat(chunks)));
-    const rows=page.value??page.d?.results,count=page['odata.count']??page['@odata.count']??page.d?.__count;
-    // stockRegisters understands 'format' as a signal to discard that
-    // register's partial warehouse result and re-read it in item batches.
-    check(Array.isArray(rows)&&rows.length<=top&&!page['odata.nextLink']&&!page['@odata.nextLink']&&!page.d?.__next&&
-      (count==null||String(count)===String(rows.length)),'format');
-    return rows;
-  }finally{res.destroy()}
+  return ctx.cfg.read({entity,fields:fields.join(','),filter,top,signal,
+    account:n=>{ctx.bytes+=n;check(ctx.bytes<=96000000,'limit')},
+    onStatus:status=>{
+      if([401,403,429].includes(status))ctx.stop='HTTP'+status;
+      throw Error('HTTP'+status);
+    }});
 }
 
 function packages(source){

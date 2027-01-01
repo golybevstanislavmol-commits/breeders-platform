@@ -119,3 +119,54 @@ test('Заказ менеджера. Скидка по роли из профи�
   assert.equal(noDiscount.items[0].unit,10105);
   assert.equal(noDiscount.items[0].discountPercent,undefined);
 });
+
+test('Редактор сохраняет согласованную акцию после её окончания, повтор получает текущую цену',async()=>{
+  const {snapshot,options,desk}=setup();
+  const session={role:'manager',token:randomUUID(),identity:{id:'7',role:'manager'}};
+  const client={subject:'u27',kind:'owner',name:'Покупатель',phone:'+79000000027'};
+  desk.buyers.client=async()=>client;
+  desk.terms={validate:async()=>({workerPayment:'qr_cash',payment:'qr_cash',fee:0})};
+  const store={profiles:new Map(),currentOrders:()=>[]};
+  const winner={...discounts[0],id:randomUUID(),percent:15};
+  const repeat=require('../deskRepeat');
+  async function place(line,campaigns,edit,street='Дом 1'){
+    form.page(options,session,client,edit,campaigns);
+    const key=Array.from(session.forms.keys()).at(-1);
+    const b={key,subject:client.subject,orderWarehouse:'Варшавка',method:'courier',city:'Москва',street,
+      payment:'qr_cash',who:'me',order_manager:'7:1',lines:JSON.stringify([line]),...(edit&&{repeat_id:edit.id})};
+    let saved;
+    const save=async({record})=>{saved=record;return {path:'/saved',url:'/saved'}};
+    const result=await form.submit({b,session,sid:randomUUID(),desk,checkout:checkout(),snapshot,valid:()=>true,
+      discounts:campaigns,orderAccess:{},store,orders:{submit:save},revise:save});
+    return saved||result;
+  }
+  const initial=await place({...priced,discountPercent:15},[...discounts,winner]);
+  assert.equal(initial.items[0].campaignId,winner.id);
+  const {repeat:edit}=await repeat.editRecord({record:initial,store,desk,snapshot,session,
+    change:{source:'ledger',id:initial.id,version:1}});
+  assert.equal(edit.lines[0].customPrice,undefined);
+  assert.equal(edit.lines[0].discountPercent,15);
+  assert.equal(edit.lines[0].agreedPrice,8589);
+  const line={...priced,discountPercent:15,campaignId:'ignored'};
+  for(const qty of [3,4]){
+    const saved=await place({...line,qty},[],edit,'Дом 2');
+    const p=saved.items[0];
+    assert.equal(saved.details.street,'Дом 2');
+    assert.equal(p.priceSource,'campaign');
+    assert.equal(p.campaignId,winner.id);
+    assert.equal(p.discountPercent,15);
+    assert.equal(p.base_price,101.05);
+    assert.equal(p.unit,8589);
+    assert.equal(p.cash,8589*qty);
+    assert.ok(!p.manual);
+  }
+  assert.ok((await place({...line,discountPercent:70},[],edit)).error);
+  const changed=await place({...priced,customPrice:'81,01'},[],edit);
+  assert.equal(changed.items[0].priceSource,'manual');
+  assert.equal(changed.items[0].unit,8101);
+  assert.equal(changed.items[0].campaignId,undefined);
+  const copy={id:initial.id,lines:repeat.linesOf(snapshot,initial.items),details:initial.details};
+  const again=await place({...priced,discountPercent:10},discounts,copy);
+  assert.equal(again.items[0].unit,9095);
+  assert.equal(again.items[0].campaignId,discounts[0].id);
+});

@@ -4,7 +4,7 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js','deskDraft.js',
+const assets=new Map(['deskLots.css','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js','deskDraft.js',
   'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
@@ -12,16 +12,12 @@ const assets=new Map(['deskLots.css','deskLots.js','checkoutAddress.js','deskNot
 // Use the same integer arithmetic in the manager picker and on the server.
 assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPrice').reduce.toString()+';\n';
 
-// The browser and server use the exact same pack/lot planner. Load the
-// CommonJS branch of the shared file inside a private closure. Only the
-// shadow dialog supports explicit partial allocations without a reservation.
-const sharedLots=assets.get('/deskLots.js');
-sharedLots.body=`(() => {
-  const module={exports:{}};
-  ${sharedLots.body}
-  const {planRows}=module.exports;
+// The shared planner and the sole V2 controller run in a private closure.
+assets.set('/deskLots.js',{type:'text/javascript',body:`(() => {
+  'use strict';
+  ${require('./deskPlan').browser}
   ${readFileSync(__dirname+'/deskSeries.js','utf8')}
-})();`;
+})();`});
 assets.set('/deskTheme.css',{body:readFileSync(__dirname+'/deskTheme.css','utf8')+'\n'+
   readFileSync(__dirname+'/actingView.css','utf8'),type:'text/css'});
 assets.set('/deskTheme.js',{body:readFileSync(__dirname+'/deskTheme.js','utf8'),type:'text/javascript'});

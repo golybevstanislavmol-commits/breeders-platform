@@ -332,7 +332,17 @@ test('Единая шапка магазина · кабинет, профиль
       assert.equal(await page.locator('.dc-grid .dc-card').count(),1);
       await checkShopHeader(page);
       await navigate('/purchases');
+      const historyCSS=async()=>page.evaluate(()=>{
+        const links=document.querySelectorAll('link[rel="stylesheet"][href^="/purchases.css?v="]');
+        const file=performance.getEntriesByName(links[0]?.href)[0];
+        return [links.length,document.querySelectorAll('style').length,file?.transferSize,file?.decodedBodySize];
+      });
+      const [links,inline,first,bytes]=await historyCSS();
+      assert.deepEqual([links,inline],[1,0]);
+      assert.ok(first>0&&bytes===Buffer.byteLength(require('../styles').purchases));
       await navigate('/cart');
+      await navigate('/purchases');
+      assert.deepEqual(await historyCSS(),[1,0,0,bytes],'Повторный переход не скачивает стили заново');
       assert.deepEqual(errors,[]);
     });
   }

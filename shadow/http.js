@@ -1,6 +1,8 @@
 'use strict';
 const crypto=require('node:crypto');
 const http=require('node:http');
+const {gzipSync}=require('node:zlib');
+const compressed=new WeakMap();
 const fs=require('node:fs');
 const views=require('./view');
 const acting=require('./acting');
@@ -11,7 +13,7 @@ const catalogPreferences=require('./catalogPreferences');
 const repeats=require('./deskRepeat');
 const changes=require('./orderChanges');
 const v2=require('./v2Checkout');
-const {css,purchasesHash}=require('./styles');
+const {css,purchases}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const brandAssets=new Map([
   ['/discountAdminClient.js',{type:'text/javascript',body:discountAdmin.client}],
@@ -72,10 +74,21 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=require('./sessions').create({storage:training?null:store.sessions,training,clock});
+  let warmed=false;
+  function ready(){
+    // Only gate initial traffic. Transient upstream failures after startup
+    // must not evict the last usable catalog or trigger a restart loop.
+    if(!warmed){
+      const s=status?.();
+      warmed=!s?.independent||!!(s.matched&&s.readOnly&&catalog()?.readOnly);
+    }
+    return warmed;
+  }
   const maxAge=sessions.ttl/1000;
   // Only static code, styles and public map data are fingerprinted. Login, orders,
   // cart, catalog responses and session refreshes always remain private.
   const files=new Map([...brandAssets,...v2.assets,...logistics?.assets||[],
+    ['/purchases.css',{body:purchases,type:'text/css'}],
     ['/style.css',{body:css,type:'text/css'}],['/catalogClient.js',{body:catalogClient,type:'text/javascript'}]]);
   const versions=new Map();
   for(const [name,file] of files){
@@ -104,9 +117,6 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     return user?.live===true&&roles.valid(user.role)&&user.role!=='admin'?user:null;
   }
   const checkout=training?null:v2.checkout();
-  let geoProbe,roleProbe,orderProbe,pickerProbe,shopProbe;
-  let consumed=false;
-  const until=/^\d{13}\.[\w-]{43}$/.test(reportAccess||'')?Number(reportAccess.slice(0,13)):0;
   let failures=[],active=0;
   const intake=orders?.intake?.submit?orders.intake:null;
   const smsAccess=intake&&orders.smsAccess;
@@ -119,21 +129,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   const applicationKey=crypto.randomBytes(32);
   const applicationToken=id=>crypto.createHmac('sha256',applicationKey).update(id).digest('base64url');
   let recentApplications=[],submitting=0;
-  // The private probe contains no order, account, customer or credential fields.
-  function readiness(){
-    const s=status();
-    return {
-      mirror:!training, source:s.source, readOnly:!!s.readOnly,
-      ...(s.independent&&{independent:true,importedAt:s.importedAt,accountLogin:!!liveAccess}),
-      ...(s.transfer&&{transfer:s.transfer}),
-      ...(orders&&{exchange:orders.health(),registrationSms:!!orders.sms?.enabled}),
-      ...(sites&&{sites:sites.health()}),
-      owner:s.owner===true, populated:s.count>0,
-      complete:!!s.syncedAt&&s.matched===true, syncedAt:s.syncedAt,
-      onec:s.onec, associated:s.linked>0, confirmed:!!s.utAt, failures:s.failed>0
-    };
-  }
-
+  const internal=require('./privateChecks').create({status,store,history,catalog,checkout,access,liveAccess,orders,sites,photos,logistics,desk,training,
+    suggest,audit,auditView,inspection,reportAccess,clock,equal});
   function auditView(){
     const report=audit(),s=status();
     if(!report?.integrations?.stockSample?.size||!s.matched||report.stamp!==s.syncedAt)return report;
@@ -153,8 +150,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     const staffPath=/^\/admin\/staff(?:\/(?:new|[1-9]\d{0,9}))?(?:\?|$)/.test(req.url);
     const path=staffFilter?'/'+staffFilter[1]:applicationPage?'/applications':invited?'/application':historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
-    const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
-    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     // Authorise only the scripts rendered with this response. The catalogue
     // separately permits same-origin requests for its filtered fragments.
     function scriptNonce(){
@@ -203,7 +199,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     function redirect(to){
       res.setHeader('Location',to);return send(303);
     }
-    if(req.method==='GET'&&path==='/health')return send(200,'ok','text/plain');
+    if(req.method==='GET'&&path==='/live')return send(200,'ok','text/plain');
+    if(req.method==='GET'&&path==='/health')return ready()?send(200,'ok','text/plain'):send(503,'starting','text/plain');
     const sub=!!publicHost&&!!kennel?.subdomain?.(host);
     const secure=!!publicHost&&(host===publicHost||sub);
     if(secure){
@@ -212,119 +209,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     }else if(!hostPattern.test(host))return send(403);
     if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence','/catalog-summary'].includes(path)&&!req.headers['x-forwarded-host']&&
       /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
-      if(path==='/cjm-evidence'){
-        // Short-lived service-scoped verifier capability. Not an account or session.
-        const remaining=until-clock();
-        if(training||consumed||remaining<=0||remaining>3600000||
-           !equal(req.headers.authorization||'','Bearer '+reportAccess))return send(403);
-        const r=audit(),s=status();
-        if(!s.readOnly||!s.owner||!s.matched||!r?.research||r.stamp!==s.syncedAt)return send(503);
-        const packet=require('./replay/research').evidence(r.research);
-        const {discrepancy}=require('./replay/discrepancy');
-        for(const [i,d] of packet.disputes.entries()){
-          const row=store.get(d.id);
-          if(!row||row.failed||row.pending||row.revision!==d.revision)return send(503);
-          const fresh=discrepancy(row,store.history(row.id),inspection(row)||d.detail);
-          if(!fresh)return send(503);
-          packet.disputes[i]=fresh;
-        }
-        consumed=true;
-        return send(200,JSON.stringify(packet),'application/json');
-      }
-      if(path==='/catalog-summary'){
-        const snapshot=catalog();
-        if(!snapshot)return send(503);
-        // Only a bounded sample of already public, strictly allow-listed CDN
-        // images. The regular readiness response never includes product data.
-        const checks=require('./catalog');
-        const check=req.headers['x-catalog-check'];
-        if(logistics&&check==='logistics'){
-          const result=await logistics.probe(desk);
-          return send(200,JSON.stringify(result),'application/json');
-        }
-        if(photos&&check==='photos'&&snapshot.readOnly&&!snapshot.stale){
-          const skus=req.headers['x-catalog-skus'];
-          if(skus!==undefined&&!/^\d{1,16}(?:,\d{1,16}){0,2}$/.test(skus))return send(400);
-          return send(200,JSON.stringify(await photos.probe(snapshot,skus?.split(','))),'application/json');
-        }
-        if(history&&desk&&checkout&&check==='unified-history'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
-          try{return send(200,JSON.stringify(await require('./historyProbe').check({history,store,snapshot,desk})),'application/json')}
-          catch{return send(503)}
-        }
-        if(desk&&checkout&&check==='shop-journey'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly||!desk.health?.().fresh)return send(503);
-          if(!shopProbe||shopProbe.until<=clock())shopProbe={until:clock()+60000,
-            probe:require('./shopProbe').check({desk,status,catalog})};
-          try{return send(200,JSON.stringify(await shopProbe.probe),'application/json')}
-          catch{return send(503)}
-        }
-        if(desk&&checkout&&check==='manager-picker'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly||!access.owner)return send(503);
-          if(!pickerProbe||pickerProbe.until<=clock())pickerProbe={until:clock()+60000,
-            probe:require('./managerProbe').check({desk,status,catalog,access})};
-          try{return send(200,JSON.stringify(await pickerProbe.probe),'application/json')}
-          catch{return send(503)}
-        }
-        if(desk&&checkout&&check==='order-flow'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
-          if(!orderProbe||orderProbe.until<=clock())orderProbe={until:clock()+60000,
-            probe:require('./deskCheck').check({desk,store,snapshot,checkout})};
-          try{return send(200,JSON.stringify(await orderProbe.probe),'application/json')}
-          catch{return send(503)}
-        }
-        if(desk&&checkout&&check==='desktop'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
-          return send(200,JSON.stringify(require('./roleChecks').desktop({desk,snapshot})),'application/json');
-        }
-        if(desk&&checkout&&check==='roles'){
-          const state=status();
-          if(!state.readOnly||!state.matched||!state.owner||snapshot.stale||!snapshot.readOnly)return send(503);
-          if(!roleProbe||roleProbe.until<=clock())roleProbe={until:clock()+60000,
-            probe:require('./roleChecks').check({desk,store,status:state,snapshot,checkout,index:history?.current()})};
-          try{return send(200,JSON.stringify(await roleProbe.probe),'application/json')}
-          catch{return send(503)}
-        }
-        if(desk&&checkout&&check==='inventory')return send(200,JSON.stringify(desk.health()),'application/json');
-        if(desk&&checkout&&(check==='desk'||check==='geosuggest')){
-          if(snapshot.stale||!snapshot.readOnly)return send(503);
-          const release=require('./desk');
-          try{
-            if(check==='geosuggest'&&(!geoProbe||geoProbe.until<=clock()))
-              geoProbe={until:clock()+60000,probe:release.geoCheck(suggest)};
-            const result=await (check==='desk'?release.diagnostics(desk,snapshot):geoProbe.probe);
-            return send(200,JSON.stringify(result),'application/json');
-          }catch{return send(503)}
-        }
-        if(checkout&&check==='manager-order'){
-          if(snapshot.stale||!snapshot.readOnly)return send(503);
-          try{return send(200,JSON.stringify(await checkout.verify(snapshot)),'application/json')}
-          catch{return send(503)}
-        }
-        if(req.headers['x-catalog-skus']!==undefined){
-          if(snapshot.stale||!snapshot.readOnly)return send(503);
-          const counts=checks.skuCounts(snapshot,req.headers['x-catalog-skus']);
-          if(!counts)return send(400);
-          return send(200,JSON.stringify(counts),'application/json');
-        }
-        if(req.headers.accept==='text/uri-list')return send(200,checks.mediaSample(snapshot).join('\r\n'),'text/uri-list');
-        return send(200,JSON.stringify(checks.summary(snapshot)),'application/json');
-      }
-      if(path==='/cjm-summary'){
-        const r=auditView(),s=status();
-        if(!s.readOnly||!s.matched||!r||r.stamp!==s.syncedAt)return send(503);
-        return send(200,JSON.stringify(require('./replay').summary(r)),'application/json');
-      }
-      if(path==='/ready'&&req.headers['x-registration-check']==='smsc'&&orders?.sms?.checkAccess){
-        const authenticated=await orders.sms.checkAccess();
-        return send(200,JSON.stringify({enabled:orders.sms.enabled,authenticated}),'application/json');
-      }
-      return send(200,JSON.stringify(readiness()),'application/json');
+      return internal(req,path,send);
     }
     if(!secure&&publicHost)return send(403);
     const origin=(secure?'https://':'http://')+host;
@@ -347,11 +232,21 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       return kennel.handle({req,res});
     }
     if(!post&&versions.has(assetPath)&&(checkout||!v2.assets.has(assetPath)||assetPath==='/deskPhone.js')){
-      const file=files.get(assetPath),version=versions.get(assetPath),tag='"'+version+'"';
+      const file=files.get(assetPath),version=versions.get(assetPath);
+      const gzip=file.body.length>=1024&&(req.headers['accept-encoding']||'').split(',').some(part=>
+        /^gzip(?:\s*;\s*q=(?:1(?:\.0{0,3})?|0?\.(?=\d*[1-9])\d{1,3}))?$/i.test(part.trim()));
+      const tag='"'+version+(gzip?'-gzip':'')+'"';
+      res.setHeader('Vary','Accept-Encoding');
       res.setHeader('Cache-Control',path===assetPath+'?v='+version?
         'private, max-age=31536000, immutable':'private, no-cache');
       res.setHeader('ETag',tag);
       if(req.headers['if-none-match']===tag){res.writeHead(304);return res.end()}
+      if(gzip){
+        if(!compressed.has(file))compressed.set(file,gzipSync(file.body,{level:4}));
+        res.setHeader('Content-Encoding','gzip');
+        res.writeHead(200,{'Content-Type':file.type+'; charset=utf-8'});
+        return res.end(compressed.get(file));
+      }
       return send(200,file.body,file.type);
     }
     if(!post&&(brandAssets.has(assetPath)||assetPath.startsWith('/brand-logos/'))){
@@ -1205,7 +1100,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
       return send(200,views.catalog({...options,snapshot,availability,catalogNonce:!training&&scriptNonce()}));
     }
-    if(!post&&path==='/cjm')return send(200,views.cjm({report:auditView(),status:status(),token:t,role:training?null:role}));
+    if(!post&&path==='/cjm')return send(200,views.cjm({report:auditView(),status:status(),token:t,role:training?null:role,
+      stock:role==='admin'&&desk?.health?.(),snapshot:role==='admin'&&catalog()}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);

@@ -7,7 +7,7 @@ const {warehouseFor}=require('../src/onec/orderRouting');
 const {zero,ref,variant}=require('../src/onec/identity');
 const {forCheckout}=require('./catalog');
 const {forProduct,validChoice,seriesGroup}=require('../src/deskSeries');
-const {planRows}=require('../public/deskLots');
+const {planRows}=require('./deskPlan');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 
 // Use the original desk's package identity, with the same exception for verified
@@ -33,12 +33,10 @@ async function managers(db){
 const pickupKeys=['point','city','address','hours','note'];
 const containsGuid=/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i;
 async function pickupRows(db){
-  const {rows:[table]}=await db.query("SELECT to_regclass('public.settings') IS NOT NULL AS present");
-  if(!table.present)return [];
-  const {rows:[row]}=await db.query("SELECT value::text FROM public.settings WHERE key='checkout'");
-  if(!row?.value)return [];
-  let saved;
-  try{saved=JSON.parse(row.value)}catch{return []}
+  try{return pickupOf(await require('./deskTerms').readCheckout(db))}
+  catch(error){if(error instanceof SyntaxError)return [];throw error}
+}
+function pickupOf(saved){
   if(!saved||typeof saved!=='object')return [];
   // The same order and legacy text parser as checkout.config. Never return
   // the rest of checkout settings, hidden locations, or 1C references.
@@ -307,7 +305,12 @@ function createDesk(env,archiveService,intake=false,cache){
   const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));
   const warehouses=[...map.keys()].map(id=>({id,name:warehouseLabel(id)}));
-  const options=()=>source(async db=>({warehouses,managers:await managers(db),pickup:await pickupRows(db),inventoryAt:feed.availability()?.at||null}));
+  const options=({form=false,customer=false}={})=>source(async db=>{
+    const staff=customer?{}:{warehouses,managers:await managers(db),inventoryAt:feed.availability()?.at||null};
+    if(!form)return {...staff,pickup:await pickupRows(db)};
+    const {pickup,settings,validate}=await terms.receiving(db,pickupOf);
+    return {...staff,pickup,settings,...(customer&&{validate})};
+  });
   const feed=require('./deskRefresh').refresher({
     registers:require('./deskLive').createInventory(env),stores:[...map.keys()],
     cache,warehouseKeys:[...map.entries()],read:()=>source(readCatalog),
@@ -343,7 +346,8 @@ function createDesk(env,archiveService,intake=false,cache){
       catch{return {error:'Обновите каталог и проверьте состав заказа.'}}
     }
     const checked=await source(async db=>{
-      if(data.pickup!=null&&!(await pickupRows(db)).some(r=>pickupKeys.every(k=>data.pickup[k]===r[k])))
+      const receiving=data.pickup!=null&&data.withTerms?await terms.receiving(db,pickupOf):null;
+      if(data.pickup!=null&&!(receiving?.pickup||await pickupRows(db)).some(r=>pickupKeys.every(k=>data.pickup[k]===r[k])))
         return {error:'Пункт самовывоза изменился. Обновите форму и выберите его заново.'};
       const list=await managers(db);
       const manager=list.find(m=>m.value===order_manager)||null;
@@ -358,12 +362,13 @@ function createDesk(env,archiveService,intake=false,cache){
         if(pack&&pack.cents!==cents||line.price!=null&&(!Number.isFinite(line.price)||Math.round(line.price*100)!==cents))
           return {error:'Цена в прайсе изменилась. Обновите каталог и подберите товар заново.'};
       }
-      return {rows,manager};
+      return {rows,manager,receiving};
     });
     if(checked.error)return checked;
     const rows=available(checked.rows,orderWarehouse,date,feed);
     const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])),data.priceEdit===true);
-    return result.error?result:{orderWarehouse,manager:checked.manager,items:result.items};
+    return result.error?result:{orderWarehouse,manager:checked.manager,items:result.items,
+      ...(checked.receiving&&{validateTerms:checked.receiving.validate})};
   }
   async function diagnostics(){
     return source(async db=>{

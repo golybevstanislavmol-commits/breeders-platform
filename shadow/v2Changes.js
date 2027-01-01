@@ -163,7 +163,7 @@ async function save(db,ctx,env=process.env){
       data=orders.project({record,channel:'desk'});
       // Like desk.compose, keep the agreed terms on edits. Only a new or
       // repeated order is quoted against the currently running campaigns.
-      await orders.catalog(db,data.items,ctx.packages);
+      await orders.catalog(db,data.items,ctx.packages,{previous:o.items});
       const review=await orders.receiving(db,data,actor,env,'desk');
       check(d.managerRef?data.details.managerRef===d.managerRef:o.channel==='shop'&&!d.onec_manager_id,
         'Привязка менеджера изменилась. Проверьте заказ.');

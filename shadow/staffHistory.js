@@ -51,11 +51,11 @@ function entry(index,r,summary){
     address:[d.city,d.street].filter(Boolean).join(', '),total:total/100,
     onec_manager_id:d.onec_manager_id,onec_manager_ref:managerRef};
   const row={id:r.id,order,related:{buyer},ut:document?{ref:document,number:r.doc_number}:null};
-  return {origin:'v2',ref:'v'+r.id,number:r.number,path:summary.path,row,
+  return {origin:'v2',channel:r.channel,ref:'v'+r.id,number:r.number,path:summary.path,row,
     uid:linked?user.id??null:null,contact:linked&&contact||null,date,total,items,lines:items,statusLabel:summary.label,
     manager:d.managerName||'',managerRef,exchangeState:r.exchange_state,
     exchangeReason:r.exchange_reason,paymentReason:r.payment_reason,
-    sale:['confirmed','delivered','shipped'].includes(r.status)&&total>0&&r.fee_cents!=null};
+    sale:['confirmed','warehouse','to_ship','prepared','shipped','delivered'].includes(r.status)&&total>0&&r.fee_cents!=null};
 }
 
 function merge(index,rows,summary){

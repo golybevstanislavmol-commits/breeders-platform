@@ -99,6 +99,17 @@ test('Скидка покупателя проходит через расчёт
   assert.equal(first.items[0].unit,9635);
   assert.equal(first.items[0].base_price,107.05);
   assert.equal(first.items[0].discountPercent,10);
+  assert.equal(first.items[0].campaignId,campaign.id);
+  assert.equal(first.items[0].priceSource,'campaign');
+  assert.equal(first.items[0].sum,28905);
+  const lines=[{...first.items[0],qty:4}];
+  for(const key of ['priceSource','campaignId','base_price','discountPercent','sum'])delete lines[0][key];
+  await ledger.catalog(db,lines,forCheckout(raw),{previous:first.items});
+  assert.equal(lines[0].sum,38540);
+  assert.equal(lines[0].campaignId,campaign.id);
+  assert.equal(lines[0].base_price,107.05);
+  assert.equal(lines[0].discountPercent,10);
+  await assert.rejects(ledger.catalog(db,[{...lines[0],unit:1}],forCheckout(raw),{previous:first.items}),{public:true});
   assert.equal(first.items[0].manual,false);
   assert.equal(shop.size(session),0);
   const receipt=await require('../v2Receipts').receipt(db,orderAccess,success.key,env,session.token);

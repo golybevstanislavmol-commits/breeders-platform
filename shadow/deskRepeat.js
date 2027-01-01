@@ -221,6 +221,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
   // A repeat can aggregate repeated products and omit promotional gifts.
   // An edit must never silently drop lines or replace an agreed price.
   if(lines.length!==r.items.length)return null;
+  const agreed=new Map();
   for(const [i,line] of lines.entries()){
     const was=r.items[i];
     if(line.qty!==Number(was.qty))return null;
@@ -228,7 +229,15 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
     if(r.shopPricing&&was.unpriced&&was.unit==null)continue;
     const unit=was.unit??Math.round(Number(was.price)*100);
     if(!Number.isSafeInteger(unit)||unit<=0)return null;
-    if(was.manual||was.manualPrice||unit!==Math.round(line.p.price*100)){
+    const rate=require('./discountPrice').agreed({...was,unit});
+    if(rate&&!line.p.manualPrice){
+      agreed.set(line.p.id,{...rate,sku:line.p.sku,pack:line.p.pack,packKey:was.packKey});
+      if(rate.percent||unit!==Math.round(line.p.price*100)){
+        line.agreedPrice=unit;
+        line.before=rate.before;
+        line.discountPercent=rate.percent;
+      }
+    }else if(was.manual||was.manualPrice||unit!==Math.round(line.p.price*100)){
       line.customPrice=String(unit/100).replace('.',',');
     }
     if(was.seriesChoice?.length){
@@ -256,7 +265,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
         previousPrice:previousPrice??(price!==p.price?price:undefined)};
     });
   }
-  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,pricing:!!r.shopPricing,priceEdit:require('./priceOrders').pending(r),change,profileSubject,lines,details,total:r.total,restoreLines}};
+  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,pricing:!!r.shopPricing,priceEdit:require('./priceOrders').pending(r),change,profileSubject,lines,agreed,details,total:r.total,restoreLines}};
 }
 
 async function load({store,desk,snapshot,session,id,key,archiveService,orderAccess,orders}){

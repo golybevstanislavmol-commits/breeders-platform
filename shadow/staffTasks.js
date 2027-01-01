@@ -216,18 +216,12 @@ function create({connect,env,store,clock=Date.now,archiveService}){
   const run=work=>connect(db=>transaction(db,()=>work(db)));
   async function contact(subject){
     if(!/^[uc][1-9]\d{0,9}$/.test(subject))return null;
-    return run(async db=>await one(db,`WITH latest AS (
-        SELECT manager,result FROM public.analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1
-      ), assigned AS (
-        SELECT coalesce((SELECT manager FROM v2.client_assignments WHERE subject=$1),
-          (SELECT manager FROM v2.desk_clients WHERE 'u'||id=$1),
-          (SELECT manager FROM latest)) AS manager
-        WHERE NOT EXISTS(SELECT 1 FROM latest WHERE result='stop')
-      )
+    return run(async db=>await one(db,`WITH assigned AS (${require('./staffAssignment').assignedSubjects})
       SELECT u.name,n.phone FROM assigned a
         LEFT JOIN v2.staff_absences x ON x.manager=a.manager AND ${activeCoverage('x','$2::timestamptz')}
         JOIN public.users u ON u.id=coalesce(x.substitute,a.manager)
-        LEFT JOIN v2.staff_contact_numbers n ON n.manager=u.id WHERE ${eligible}`,[subject,new Date(clock())])||null);
+        LEFT JOIN v2.staff_contact_numbers n ON n.manager=u.id
+      WHERE a.result IS DISTINCT FROM 'stop' AND ${eligible}`,[[subject],new Date(clock())])||null);
   }
   const viewer=async(db,session)=>require('./v2Receipts').viewer(db,orderScope(session),env);
   // One connection, one current employee check and one result for the

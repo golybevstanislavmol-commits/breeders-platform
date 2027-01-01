@@ -152,7 +152,7 @@ function project({record,channel}){
   return {items:items.sort((a,b)=>a.id-b.id),details,goods,fee,total};
 }
 
-async function catalog(db,items,packages,{activeDiscounts,kind,channel}={}){
+async function catalog(db,items,packages,{activeDiscounts,kind,channel,previous}={}){
   check(Array.isArray(packages),wrongItems);
   const packs=new Map(packages.map(p=>[p.id,p]));
   const {rows}=await db.query(`SELECT id,sku,name,brand,pack,active,(price*100)::bigint AS cents,
@@ -161,6 +161,7 @@ async function catalog(db,items,packages,{activeDiscounts,kind,channel}={}){
   check(rows.length===items.length,wrongItems);
   const prices=require('./discountPrice');
   const discounts=activeDiscounts?.()||[];
+  const original=new Map(previous?.map(l=>[l.id,l]));
   for(const [i,l] of items.entries()){
     const p=rows[i],pack=packs.get(l.id),key=[p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units].join('/');
     check(l.id===p.id&&pack&&l.sku===(p.sku||'')&&l.pack===(p.pack||'')&&
@@ -168,9 +169,13 @@ async function catalog(db,items,packages,{activeDiscounts,kind,channel}={}){
       l.packKey===key&&[pack.item,pack.variant,pack.unit,pack.factor].join('/')===key&&
       pack.cents===Number(p.cents)&&
       (l.base>0?p.active:l.manual&&p.sku?.trim()&&![p.sku,p.name].some(v=>/архив|^\s*del[-\s]/i.test(v))),wrongItems);
-    const quoted=prices.quote(discounts,pack,kind,channel);
+    // Use the locked order revision, never an identifier or percentage
+    // supplied by the editor. Newly added packages remain at list price.
+    const old=original.get(l.id);
+    const retained=old&&old.sku===l.sku&&old.pack===l.pack&&old.packKey===key&&prices.agreed(old);
+    const quoted=retained||prices.quote(discounts,pack,kind,channel,true);
     check(l.manual?l.base===pack.cents:l.unit===quoted.cents,wrongItems);
-    if(!l.manual&&quoted.percent)Object.assign(l,{base_price:pack.cents/100,discountPercent:quoted.percent});
+    prices.record(l,retained||{...quoted,before:pack.cents});
     Object.assign(l,{name:p.name,brand:p.brand,price:l.unit/100});
     if(l.manual)Object.assign(l,{manualPrice:true,base_price:l.base/100});
   }
@@ -258,6 +263,14 @@ async function submit(db,ctx,env=process.env){
     const {actor,customer}=await authorize(db,ctx,env);
     const data=project(ctx);
     const {items,details,goods,fee,total}=data;
+    if(ctx.pricing){
+      const p=ctx.pricing;
+      check(channel==='desk'&&p.shopPricing?.live===true&&!p.shopPricing.issued&&p.id===key&&
+        p.buyerSubject==='u'+customer.id&&p.details.kind===customer.kind&&p.phone===customer.phone,wrongBuyer);
+      if(p.details.orderNote)details.orderNote=text(p.details.orderNote,500);
+      if(p.details.addr_note&&details.method==='delivery')details.addr_note=text(p.details.addr_note,300);
+      details.priceRequestedBy=p.shopPricing.actor;
+    }
     const acting=!!session.admin;
     // Fingerprint only reviewed purchase data. Preview IDs, transient lot
     // labels, tokens and synthetic checkout contacts cannot affect replay.
@@ -273,7 +286,7 @@ async function submit(db,ctx,env=process.env){
       check(existing.request_hash===fingerprint,'Эта форма уже использована для другого заказа. Откройте новую форму.');
       return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
     }
-    await catalog(db,items,packages,{activeDiscounts:ctx.activeDiscounts,kind:customer.kind,channel});
+    await catalog(db,items,packages,{activeDiscounts:ctx.activeDiscounts,kind:customer.kind,channel,previous:ctx.pricing?.items});
     const review=await receiving(db,data,actor,env,channel);
     applyBuyer(details,customer);
     const state=await status(db);

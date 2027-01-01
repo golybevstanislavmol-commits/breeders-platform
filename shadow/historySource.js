@@ -3,6 +3,7 @@
 // The caller passes the existing source.readOnly wrapper. A complete generation
 // comes from one MVCC snapshot. Nothing here opens a connection or stores a cache.
 const {normalize}=require('./access');
+const {legacyKindSQL,legacyBuyerRole}=require('./roles');
 const {guid}=require('../src/onec/identity');
 const {labels}=require('../src/onec/commentStats');
 const {staleSql,status:paymentStatus}=require('../src/utPaymentView');
@@ -62,12 +63,12 @@ const directory=`SELECT id,phone,display_name AS name,city,kennel,disposition,su
 // V1's role='breeder' includes owners. Order context is only a hint for a
 // preview, never an approval. An empty order history is a valid profile.
 const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,u.desk_guest AS guest,u.desk_contact_id AS cid,
-    u.access_epoch AS epoch,u.staff_epoch,u.source='iam' AS registered_iam,v.verified,
+    u.access_epoch AS epoch,u.staff_epoch,u.source='iam' AS registered_iam,v.verified,k.mixed,
     ${mode.iam?`CASE WHEN m.user_id IS NULL THEN k.kind ELSE m.kind END AS kind,
       m.status AS membership,m.user_id IS NOT NULL AS applied,m.has_approved,m.revision,m.active_epoch`:
       'k.kind,NULL::text AS membership,false AS applied,false AS has_approved'}
   FROM public.users u LEFT JOIN (
-    SELECT user_id,CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(details->>'kind') END AS kind
+    SELECT user_id,${legacyKindSQL} AS kind,count(DISTINCT details->>'kind')>1 AS mixed
     FROM public.orders WHERE details->>'kind' IN ('owner','breeder') GROUP BY user_id
   ) k ON k.user_id=u.id LEFT JOIN (
     SELECT uid,array_agg(phone ORDER BY main DESC,phone) AS verified FROM public.verified_phones GROUP BY uid
@@ -272,8 +273,10 @@ async function readHistory(read){
       // Match liveAccess's immutable applicant version, including the
       // membership revision. A fresh decision voids the old approval.
       const decision=r.applied?[r.kind,r.membership,r.revision,r.active_epoch].join('/'):'new';
+      const legacy=(mode.iam||mode.legacy)&&!r.guest&&!r.applied&&!r.registered_iam;
       customers.push({id:r.id,phone,name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
-        guest:r.guest,contactId:r.cid,verified,role:r.kind,
+        guest:r.guest,contactId:r.cid,verified,role:legacy?legacyBuyerRole(r.kind):r.kind,
+        ...(legacy&&!r.kind&&{legacyFallback:true,roleConflict:!!r.mixed}),
         ...(canApprove&&{applicationVersion:['v1',r.id,r.epoch,r.staff_epoch,'applicant',decision].join('/')}),
         staffOnly:!!r.guest&&!r.applied&&!r.registered_iam,
         epoch:r.epoch,membership:r.membership,approved:!r.guest&&r.membership==='approved',

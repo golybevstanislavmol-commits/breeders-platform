@@ -3,6 +3,7 @@
 // Search, policy and address checks share a snapshot. Only the independent
 // V2 database has a local extension of the imported customer directory.
 const {normalize}=require('./access');
+const {legacyBuyerRole,legacyKindSQL}=require('./roles');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
@@ -61,7 +62,9 @@ const directory=intake=>`${latest}, ${qualify(labels.buyers)}, imported AS (
 )`;
 const buyerFields=`b.subject,b.name,b.phone,b.city,b.guest,b.kennel,b.site_titles,b.profile,b.local,
   EXISTS(SELECT FROM public.orders o WHERE o.user_id=b.profile) AS has_orders,
-  coalesce(b.local_kind,(SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1)) AS kind`;
+  coalesce(b.local_kind,CASE WHEN b.guest THEN
+    (SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1)
+    ELSE (SELECT ${legacyKindSQL} FROM public.orders WHERE user_id=b.profile AND details->>'kind' IN ('owner','breeder')) END) AS kind`;
 // SQL fallback for a fresh order not yet in the staff snapshot. Mirror the
 // document namespace only for numeric keys, retaining custom prefixes as-is.
 const documentNo=column=>`regexp_replace(${labels.fold('trim('+column+')')},'^((00)?ут-)?0*([0-9]+)$','\\3')`;
@@ -130,7 +133,7 @@ function profile(row,archiveService){
   const pending=guest&&!row.local&&!row.has_orders&&!contact;
   if(!pending&&!contact&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
   const profile=row.profile&&archiveService?.current()?.users?.get(row.profile);
-  const kind=(profile?.approved&&profile.phone===phone?profile.role:row.kind)==='owner'?'owner':'breeder';
+  const kind=legacyBuyerRole(profile?.phone===phone&&profile.role?profile.role:row.kind);
   const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,kind,
     kennel:row.kennel,site_titles:row.site_titles,...(pending&&{pending:true}),
     ...(row.profile&&row.subject.startsWith('c')&&{profileSubject:'u'+row.profile})});

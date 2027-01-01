@@ -23,16 +23,20 @@ function config(raw={},zones={}){
   settings.revision=createHash('sha256').update(JSON.stringify(settings)).digest('hex');
   return settings;
 }
-async function read(db){
+async function readCheckout(db){
   const {rows:[r]}=await db.query("SELECT to_regclass('public.settings') IS NOT NULL AS present");
-  if(!r.present)return {settings:config()};
+  if(!r.present)return null;
   const {rows:[row]}=await db.query("SELECT value::text FROM public.settings WHERE key='checkout'");
-  const raw=JSON.parse(row?.value||'{}');
+  return JSON.parse(row?.value||'{}')||{};
+}
+async function read(db){
+  const raw=await readCheckout(db);
+  if(raw===null)return {settings:config()};
   // V1's read-only loader uses an unqualified name. The mirror deliberately
   // excludes public from its search path. Provide just the fixed settings row.
   const zones=await require('../src/delivery/config').load({query:()=>db.query(
     "SELECT value::text, extract(epoch FROM updated_at)::text AS version FROM public.settings WHERE key='delivery_zones'")});
-  return {settings:config(raw||{},zones),zones:zones.config,checkout:raw||{},zoneRevision:zones.revision};
+  return {settings:config(raw,zones),zones:zones.config,checkout:raw,zoneRevision:zones.revision};
 }
 function compute(settings,zones,b,goods,address){
   if(b.method==='pickup')return {price:0,dates:[],matched:false};
@@ -89,6 +93,16 @@ function create(source,env){
     }
     return pending;
   }
+  async function validate(data,b,goods,entry){
+    const address=b.method==='courier'&&addressValid(b)&&data.settings.delivery?.enabled?await geo.locate(b,data.zones):null;
+    const t=terms(data,b,goods,entry,address);
+    if(t.error||entry.customer||entry.priceEdit||!onec)return t;
+    const details={method:b.method};
+    const error=await routing.apply(details,{orderWarehouse:b.orderWarehouse},{},directory,config);
+    if(error)t.routingNotice=error;
+    else t.division=details.division?.name;
+    return t;
+  }
   return {
     async settings(){return (await source(read)).settings},
     async quote(b,{pending=false}={}){
@@ -99,17 +113,14 @@ function create(source,env){
       // The browser never authorizes a route. The server recomputes it on submit.
       return {quote:q,ticket:'preview'};
     },
-    async validate(b,goods,entry){
-      const data=await source(read);
-      const address=b.method==='courier'&&addressValid(b)&&data.settings.delivery?.enabled?await geo.locate(b,data.zones):null;
-      const t=terms(data,b,goods,entry,address);
-      if(t.error||entry.customer||entry.priceEdit||!onec)return t;
-      const details={method:b.method};
-      const error=await routing.apply(details,{orderWarehouse:b.orderWarehouse},{},directory,config);
-      if(error)t.routingNotice=error;
-      else t.division=details.division?.name;
-      return t;
+    async validate(b,goods,entry){return validate(await source(read),b,goods,entry)},
+    // Bound only to the current validation request. Never store this
+    // function or the private checkout settings in a session or a form.
+    async receiving(db,pickupOf){
+      const data=await read(db);
+      return {settings:data.settings,pickup:pickupOf(data.checkout),
+        validate:(b,goods,entry)=>validate(data,b,goods,entry)};
     }
   };
 }
-module.exports={read,config,create,terms,allowedDate};
+module.exports={read,readCheckout,config,create,terms,allowedDate};

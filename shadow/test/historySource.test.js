@@ -190,12 +190,30 @@ test('Одна согласованная проекция архива, про�
   assert.equal(legacy.owners,null);
   assert.ok(legacy.blockedPhones.has(phone(1)));
   const member=legacy.customers.find(u=>u.id===2);
-  assert.equal(member.role,null);
+  assert.equal(member.role,'breeder');
+  assert.equal(member.roleConflict,false);
+  assert.equal(require('../history').stamp(member),require('../history').stamp({...member,role:null,legacyFallback:false}));
   assert.equal(member.membership,null);
   assert.equal(member.blocked,false);
   assert.equal(member.approved,false);
   assert.equal(member.epoch,0);
   assert.equal(legacy.customers.find(u=>u.id===16).blocked,true);
+  await db.query('UPDATE public.users SET password_hash=$1 WHERE id=2',[require('bcryptjs').hashSync('local-only',4)]);
+  for(const [kind,expected,mixed] of [['owner','owner',false],['breeder','breeder',true]]){
+    await db.query(`INSERT INTO public.orders(user_id,items,total,address,details)
+      VALUES(2,'[]',100,'',$1)`,[{kind}]);
+    const profile=(await readHistory(read)).customers.find(u=>u.id===2);
+    const user=await require('../liveAccess').lookup(db,{id:2});
+    assert.equal(user.identity.role,expected);
+    assert.equal(profile.role,user.identity.role);
+    assert.equal(!!profile.roleConflict,mixed);
+    const history={current:()=>({cards:new Map([[profile.id,profile]])})};
+    const session={identity:{role:'admin',id:'1',epoch:'0'},role:'admin',token:'local'};
+    const enter=role=>require('../acting').handle({session,history,post:true,b:{action:'start',subject:'u2',role},
+      send:()=>null,redirect:path=>path,replace:next=>assert.equal(next.customer.role,expected)});
+    assert.equal(enter(expected),'/account');
+    assert.equal(enter(expected==='owner'?'breeder':'owner'),null);
+  }
 });
 
 test('Создание гостя и одобрение заявки сразу обновляют справочник, включая уже начатую синхронизацию',async t=>{

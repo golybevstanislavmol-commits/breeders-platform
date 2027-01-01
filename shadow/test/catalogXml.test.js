@@ -121,6 +121,26 @@ test('Фоновая загрузка и кеш, при сбое или поте
   assert.doesNotMatch(JSON.stringify(logs),/fixture|kotmatros/);
 });
 
+test('После перезапуска восстанавливаются проверенные параметры своего источника, независимо от даты чтения прайса',async()=>{
+  const cache=new Map(),seed=parse(fixture());
+  const request=async()=>new Response(fixture('Новый','2026-03-01'));
+  const first=create({url,cache,seed,request});
+  await first.refresh();
+  assert.equal(cache.size,1);
+  assert.ok(!JSON.stringify([...cache.values()]).includes(url));
+  const report={rows:[{id:1,sku:'00-А0',cents:1456}],expected:1,readOnly:true,source:'v2'};
+  const next=create({url,seed,cache}).enrich(report);
+  assert.equal(next.xmlSource,'cache');
+  assert.equal(next.rows[0].xmlCatalog.features[0][1],'Новый');
+  const snapshot=build(next,'v2',Date.now());
+  assert.equal(snapshot.xmlAt,'2026-03-01');
+  assert.equal(snapshot.pricesAt,null);
+  assert.equal(snapshot.products[0].owner,1456);
+  const other=create({url:url.replace('fixture','changed'),seed,cache}).enrich(report);
+  assert.equal(other.xmlSource,'seed');
+  assert.equal(other.rows[0].xmlCatalog.features[0][1],'Корм');
+});
+
 test('Текст документа, в том числе URL, остаётся текстом. Адрес XML-выгрузки исключён',()=>{
   const sample=fixture().toString().replace('Номер ДС 1','https://example.org/sample.pdf');
   const seed=parse(Buffer.from(sample));

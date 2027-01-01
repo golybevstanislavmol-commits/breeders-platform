@@ -16,7 +16,8 @@ const rubles=v=>/^(?:руб(?:\.|ль|ли|лей)?|российский руб�
 const cents=v=>v!=null&&Number.isFinite(+v)?Math.round(+v*100):null;
 const day=t=>Math.floor((Date.parse(t)+10800000)/86400000);
 const numeral=q=>norm(q).replace(/^(?:заказ\s*)?[№#]?\s*/,'');
-const stamp=u=>u&&hash(u.guest?['guest',u.id,u.phone,u.contactId,u.epoch]:[u.id,u.phone,u.role,u.epoch]);
+// Preserve manual history links made before a legacy profile's display role was filled.
+const stamp=u=>u&&hash(u.guest?['guest',u.id,u.phone,u.contactId,u.epoch]:[u.id,u.phone,u.legacyFallback?null:u.role,u.epoch]);
 const registered=u=>u&&!u.guest&&!u.blocked&&u.phone&&(!u.membership||u.membership==='approved');
 const phoneSet=u=>[u.phone,...u.verified||[]].filter(Boolean);
 const names=u=>[u.name,u.kennel,u.city].map(norm).join(' ');
@@ -63,7 +64,7 @@ function stats(list){
     favorites:[...goods.values()].sort((a,b)=>b.qty-a.qty).slice(0,3)};
 }
 function signature(e){
-  if(!e.uid||!e.total||!e.sale||e.row?.related?.ut?.ref||e.row?.ut?.ref)return;
+  if(!e.uid||!e.total||!e.sale||!Number.isFinite(day(e.date))||e.row?.related?.ut?.ref||e.row?.ut?.ref)return;
   const lines=new Map();
   for(const l of e.lines){
     if(l?.cancelled)continue;
@@ -149,7 +150,7 @@ function compile(data,store,profiles=store.profiles){
     add(e);
   }
   let duplicates=0;
-  const known=new Set(),paired=new Set();
+  const known=new Set(),paired=new Set(),documentPairs=new Map();
   for(const o of data.orders){
     const doc=o.ref.toLowerCase(),existing=byDoc.get(doc),who=o.manager||managers.get(o.managerId)?.name||'';
     inheritManager(existing,o,who);
@@ -172,17 +173,30 @@ function compile(data,store,profiles=store.profiles){
     const entry={origin:'archive',ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
       manager:who,managerRef:managerKey(o.managerRef),total,statusLabel,sale:o.posted&&total>0&&statusLabel!=='Отменён',
       id,group,single,override:!!override,choice,uid,automatic,needsReview,decided:!!valid||automatic};
-    const match=possible.get(signature(entry))?.find(e=>!paired.has(e));
-    if(match){
-      paired.add(match);
-      inheritManager(match,entry);
-      entry.duplicate=match.ref;
-      entry.sale=false;
-      duplicates++;
+    // Same basket on the same day is evidence for review, never a document link.
+    // Bind decisions to both source documents, their buyer and their contents.
+    const sign=signature(entry);
+    for(const site of possible.get(sign)||[]){
+      const pair=hash([entry.id,site.ref,site.date,entry.date,sign,stamp(cards.get(uid))]);
+      const decision=state.documents?.[pair];
+      documentPairs.set(pair,{pair,entry,site,decision,proof:hash([state.revision,pair])});
     }
     if(!groups.has(group))groups.set(group,[]);
     groups.get(group).push(entry);
     add(entry);
+  }
+  // A site order can account for just one document. An explicit 1C link
+  // always takes precedence over earlier manual matching.
+  for(const {entry,site,decision} of documentPairs.values()){
+    if(decision?.action!=='merge'||paired.has(site)||entry.duplicate)continue;
+    paired.add(site);
+    inheritManager(site,entry);
+    entry.duplicate=site.ref;
+    entry.sale=false;
+    duplicates++;
+  }
+  for(const [pair,{entry,site}] of documentPairs){
+    if((entry.duplicate||paired.has(site))&&entry.duplicate!==site.ref)documentPairs.delete(pair);
   }
   const recent=(a,b)=>Date.parse(b.date)-Date.parse(a.date)||b.ref.localeCompare(a.ref);
   all.sort(recent);
@@ -222,9 +236,27 @@ function compile(data,store,profiles=store.profiles){
     return hash([state.revision,e.id,scope,stamp(u),u?.name,u?.city,u?.kennel,u?.verified,
       target.map(x=>[x.id,x.group,x.uid,x.order.phones,x.order.name,x.order.kennel,x.order.city,x.order.street,x.date,x.total])]);
   }
+  function saveDecision(changes,event){
+    profiles.set(key,{...state,...changes,revision:state.revision+1,audit:[...state.audit.slice(-999),event]});
+    return true;
+  }
+  function decideDocument(b,actor){
+    const match=documentPairs.get(b.pair);
+    if(!match||match.proof!==b.proof||b.ref!==match.entry.ref||b.uid||
+       (profiles.get(key)?.revision??0)!==state.revision||
+       !(match.decision?b.action==='undo':['merge','distinct'].includes(b.action)))return false;
+    const documents={...state.documents};
+    const event={scope:'document',action:b.action,actor:actor.id,at:new Date().toISOString(),
+      target:b.pair,document:match.entry.id,site:match.site.ref,before:match.decision?.action??null};
+    if(b.action==='undo')delete documents[b.pair];
+    else documents[b.pair]=event;
+    return saveDecision({documents},event);
+  }
   function decide(b,actor){
+    if(!actor?.id||actor.role!=='admin')return false;
+    if(b.scope==='document')return decideDocument(b,actor);
     const e=byId.get(b.ref),group=b.scope==='group',link=b.action==='link';
-    if(!actor?.id||actor.role!=='admin'||e?.origin!=='archive'||!['link','separate'].includes(b.action)||
+    if(e?.origin!=='archive'||!['link','separate'].includes(b.action)||
        !['group','order'].includes(b.scope)||group&&e.single)return false;
     const user=link&&cards.get(Number(b.uid));
     if(link&&(!user||String(user.id)!==b.uid)||!link&&b.uid)return false;
@@ -232,9 +264,7 @@ function compile(data,store,profiles=store.profiles){
     const record={group:e.group,uid:user?.id||null,stamp:user?stamp(user):null,actor:actor.id,at:new Date().toISOString()};
     const bucket=group?'groups':'orders',target=group?e.group:e.id;
     const event={...record,target,scope:b.scope,before:state[bucket][target]?.uid??null};
-    profiles.set(key,{...state,revision:state.revision+1,[bucket]:{...state[bucket],[target]:record},
-      audit:[...state.audit.slice(-999),event]});
-    return true;
+    return saveDecision({[bucket]:{...state[bucket],[target]:record}},event);
   }
   function list(q,page,source){
     const word=norm(q),id=numeral(word),phone=normalize(word);
@@ -256,7 +286,7 @@ function compile(data,store,profiles=store.profiles){
     return {total:found.length,rows:found.slice((page-1)*30,page*30).map(e=>e.row?store.get(e.ref):e),unified:{
       total:visible.length,source,archive:visible.filter(e=>e.origin==='archive').length,at:data.at,direct:data.direct}};
   }
-  return {byId,groups,contacts,contactAccount,users,cards,visible,duplicates,forUser,search,matchPeople,candidates,proof,decide,list,
+  return {byId,groups,contacts,contactAccount,users,cards,visible,duplicates,documentPairs,forUser,search,matchPeople,candidates,proof,decide,list,
     direct:data.direct,managers,byManagerRef,owners:data.owners,revision:state.revision};
 }
 function customerOrder(e,match,display=require('./staffOrder').project(e)){

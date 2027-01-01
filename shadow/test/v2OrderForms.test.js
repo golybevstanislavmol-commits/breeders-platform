@@ -106,15 +106,24 @@ test('Формы магазина и отдела → штатный расчё�
     return result.rendered;
   };
   const staff=await identity(2);
-  await t.test('Shadow. Заказ без цены → правка в отделе → ручная цена и согласованный итог без движения денег и остатков',async t=>{
+  async function priceJourney(t,live){
     const pricing=require('../priceOrders'),changes=require('../orderChanges');
     const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
     t.after(()=>store.close());
     const view=require('../catalog').orderable(snapshot);
     assert.equal(require('../catalogSearch').search(view,'breeder',{q:'34100028'}).total,1);
-    const pendingOrders=await require('../v2Runtime').create({...env,V2_ORDER_MODE:'prepared'},{store,connect:read});
-    assert.ok(changes.prepared(pendingOrders));
+    const runtime=()=>require('../v2Runtime').create(live?{...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',
+      V2_FINAL_KM:'KM-000100',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-production.up.railway.app'}:
+      {...env,V2_ORDER_MODE:'prepared'},{store,connect:read,...(live&&{
+        onecApi:{install:async()=>{},create:()=>({ready:true})},
+        bankApi:{install:require('../v2Bank').install,create:()=>({ready:true})}})});
+    const pendingOrders=await runtime();
+    assert.equal(changes.prepared(pendingOrders),!live);
+    assert.equal(pendingOrders.health().enabled,live);
     for(const id of [4,5]){
+      const before=await count();
+      const jobs=async()=>Number((await one('SELECT count(*) n FROM v2.queue')).n);
+      const previousJobs=await jobs();
       const {session,orderAccess,card}=await identity(id),role=session.role,sid=randomUUID();
       session.personal={orderWarehouse:'Варшавка'};
       require('../shopCity').prepare(session,(await desk.options()).warehouses);
@@ -136,15 +145,18 @@ test('Формы магазина и отдела → штатный расчё�
       assert.equal(pricing.purchases(store,{...card,phone:phone(9)},role,view).length,0);
       const load=()=>session.purchases=pricing.purchases(store,card,role,view);
       assert.equal(load()[0].pendingPrice,true);
+      assert.equal(await count(),before);
+      assert.equal(await jobs(),previousJobs);
       assert.equal(load()[0].items[0].unit,null);
       assert.match((await go('/purchases',null,'q'+key)).body,/Менеджер назначит цену/);
       const priceDesk={...desk,async validate(data){
-        assert.equal(data.priceEdit,true);
+        // Live pricing enforces the same manager and stock checks as any desk order.
+        assert.equal(data.priceEdit,!live);
         const v=await desk.validate(data);
-        if(id===5)v.items[0].stockUnknown=true;
+        if(!live&&id===5)v.items[0].stockUnknown=true;
         return v;
       }};
-      const ctx={...staff,desk:priceDesk,snapshot,orders:pendingOrders,store,sid:randomUUID(),checkout:engine,valid:()=>true};
+      const ctx={...staff,desk:priceDesk,snapshot,orders:await runtime(),store,sid:randomUUID(),checkout:engine,valid:()=>true};
       const state=await changes.load(ctx,key);
       assert.equal(state.canPay,false);assert.equal(state.canEdit,true);
       const data=await require('../deskRepeat').editRecord({...ctx,record:state.record,change:changes.descriptor(state)});
@@ -155,8 +167,36 @@ test('Формы магазина и отдела → штатный расчё�
       const editKey=markup.match(/name="key" value="([^"]+)"/)[1];
       const lines=data.repeat.lines.map(({p,qty})=>({id:p.id,price:p.price,sku:p.sku,qty,...(p.manualPrice&&{customPrice:'8017,35'})}));
       const b={key:editKey,token:staff.session.token,revision:'shadow',subject:'u'+id,method:'pickup',point:'0',
-        payment:'online',orderWarehouse:'Варшавка',who:'me',expected_delivery:'0',repeat_id:key,lines:JSON.stringify(lines)};
+        ...(live&&{order_manager:manager.value}),payment:'online',orderWarehouse:'Варшавка',who:'me',expected_delivery:'0',repeat_id:key,lines:JSON.stringify(lines)};
       const result=await editor.submit({...ctx,b,revise:input=>changes.revise(ctx,input)});
+      if(live){
+        assert.equal(result.url,'/v2/orders/'+key,result.error);
+        assert.equal((await editor.submit({...ctx,b,revise:input=>changes.revise(ctx,input)})).url,result.url);
+        const placed=await one('SELECT * FROM v2.orders WHERE checkout_key=$1',[key]);
+        assert.equal(placed.details.orderNote,post.comment);
+        assert.equal(Number(placed.total_cents),801735+(id===4?30015:0));
+        assert.equal(placed.items.find(x=>x.id===31).manual,true);
+        assert.equal(placed.user_id,id);
+        assert.equal(placed.actor_id,manager.id);
+        assert.equal(await count(),before+1);
+        assert.equal(await jobs(),previousJobs+2);
+        assert.equal(load().length,0);
+        assert.equal(store.staffTrials('manager').filter(pricing.pending).length,0);
+        // A process can exit after the queue transaction but before the
+        // local projection knows that pricing has completed.
+        const raw=store.trial(key);
+        assert.ok(store.reviseTrial({...raw,shopPricing:{...raw.shopPricing,issued:false}},raw.version));
+        assert.equal(load().length,1);
+        const resumed=await runtime();
+        assert.equal(load().length,0);
+        assert.equal(await count(),before+1);
+        assert.equal(await jobs(),previousJobs+2);
+        assert.equal(await changes.load({...ctx,orders:resumed},key),null);
+        const index=require('../history').compile({customers:[card],orders:[],contacts:[],managers:[]},
+          {currentOrders:()=>[],profiles:new Map()});
+        assert.equal((await resumed.buyerHistory(orderAccess,index)).forUser(id).filter(o=>o.id===placed.id||o.ref==='v'+placed.id).length,1);
+        continue;
+      }
       assert.equal(result.url,'/manager/v2-orders/'+key,result.error);
       assert.equal(store.staffTrials('manager').filter(pricing.pending).length,0);
       const [updated]=load();
@@ -169,7 +209,8 @@ test('Формы магазина и отдела → штатный расчё�
       assert.equal(await count(),0);
       assert.equal((await one('SELECT count(*)::int n FROM v2.queue')).n,0);
     }
-  });
+  }
+  await t.test('Shadow. Заказ без цены → ручная цена без движения денег и остатков',t=>priceJourney(t,false));
   const client=await shopper(4);
   const shipping={key:client.key,method:'pickup',point:'0',payment:'online',who:'me',expected_delivery:'0'};
   await t.test('До переключения клиенту возвращается корзина без записи в журнал',async()=>{
@@ -423,4 +464,5 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(last.pages,2);
     assert.deepEqual(last.rows.map(r=>r.name),['Клиент 101']);
   });
+  await t.test('Имитатор после переключения. Один номер и одна очередь после ручной цены, для обеих ролей',t=>priceJourney(t,true));
 });

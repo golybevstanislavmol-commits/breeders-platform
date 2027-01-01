@@ -58,7 +58,7 @@ function create({connect,env,store,archiveService,directory=require('./staffDire
     if(action==='bind')check(binding&&binding.ref===ref(b.ref),'Сотрудник не найден в действующем справочнике 1С.');
     const subjects=[];
     const to=b.to?Number(b.to):null;
-    const result=await run(async db=>{
+    const work=async db=>{
       await records.serialize(db);
       const actor=await authorize(db,session);
       check(current(),'Сеанс завершён.',403);
@@ -124,14 +124,23 @@ function create({connect,env,store,archiveService,directory=require('./staffDire
         }
       }
       check(current(),'Сеанс завершён.',403);
-      return {id,profile,staff:await records.employee(db,id)};
-    });
-    if(result.profile?.identity){
+      const staff=await records.employee(db,id);
+      if(action==='warehouse'){
+        check(profile?.identity&&current(),'Сеанс завершён.',403);
+        check((preference(store,identity)?.warehouse||'')===b.before,changed,409);
+      }
+      return {id,profile,staff};
+    };
+    function apply(result){
+      if(!result.profile?.identity)return;
       const {identity,warehouse,manager}=result.profile;
       const target={identity,role:identity.role};
       if(warehouse)defaults.write(store,target,warehouse,manager);
       else store.profiles.set(defaults.key(target),null);
     }
+    const atomic=action==='warehouse'&&store.withProfile;
+    const result=atomic?await atomic(work,apply):await run(work);
+    if(!atomic)apply(result);
     const {staff}=result;
     if(!['password','warehouse'].includes(action))archiveService?.staffChanged?.({
       id:staff.id,name:staff.name,active:active(staff.role),ref:staff.manager_ref,revision:staff.revision

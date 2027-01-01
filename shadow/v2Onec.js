@@ -38,6 +38,13 @@ async function install(db){
     invoice_ref uuid UNIQUE, invoice_version text, invoice_number text,
     stage text NOT NULL, doc jsonb, updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
   )`);
+  await db.query(`CREATE INDEX IF NOT EXISTS v2_onec_poll_due ON v2.queue(due_at,order_id)
+    WHERE target='onec' AND state='done'`);
+  await db.query(`CREATE TABLE IF NOT EXISTS v2.onec_events (
+    order_id integer NOT NULL REFERENCES v2.orders(id), ref uuid NOT NULL, version text NOT NULL,
+    event text NOT NULL, recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(order_id,ref,version,event)
+  )`);
 }
 
 // Only the explicitly configured V2 credentials reach this transport, even
@@ -56,7 +63,7 @@ function financialRows(remote,expected){
     remote.Товары?.length===expected.Товары.length&&expected.Товары.every((t,i)=>
       ['ИдентификаторСтроки','Сумма','СуммаСНДС','СуммаНДС','СтавкаНДС_Key'].every(k=>remote.Товары[i]?.[k]===t[k]));
 }
-function transport(config,send,readOnly=false){
+function transport(config,send,readOnly=false,onDenied){
   async function request(path,method='GET',body){
     ensure(!readOnly||method==='GET','READ_ONLY');
     const target=new URL(path,config.url);
@@ -64,6 +71,7 @@ function transport(config,send,readOnly=false){
     const response=await send(target,{method,redirect:'error',signal:AbortSignal.timeout(25000),
       headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},
       body:body?JSON.stringify(body):undefined});
+    if([401,403,429].includes(response.status))onDenied?.();
     if(!response.ok||method!=='GET'){
       await response.body?.cancel();
       ensure(response.ok,'HTTP');
@@ -364,6 +372,23 @@ async function acquire(db){
     return order;
   });
 }
+// A warehouse document proves shipment only, never receipt by the customer.
+// No inferred delivery, cancellation or payment. Keep the original sales row.
+const stages=['new','confirmed','warehouse','to_ship','prepared','shipped'];
+async function event(db,id,reference,version,name){
+  await db.query(`INSERT INTO v2.onec_events(order_id,ref,version,event) VALUES($1,$2,$3,$4)
+    ON CONFLICT DO NOTHING`,[id,reference,version,name]);
+}
+async function advance(db,order,link,next){
+  if(stages.indexOf(next)<=stages.indexOf(order.status))return;
+  const updated=await first(db,`UPDATE v2.orders o SET status=$2
+    WHERE id=$1 AND request_hash=$3 AND status=$4 AND EXISTS(
+      SELECT FROM v2.onec_documents d WHERE d.order_id=o.id AND d.stage='done'
+        AND d.ref=$5 AND d.version=$6 AND d.external=o.number AND d.request_hash=o.request_hash)
+    RETURNING id`,[order.id,next,order.request_hash,order.status,link.ref,link.version]);
+  ensure(updated,'CHANGED');
+  await event(db,order.id,link.ref,link.version,next);
+}
 function checkpoint(db,order){
   return async(stage,p={})=>ledger.transaction(db,async()=>{
     const current=await first(db,`SELECT ${orderProjection} ${source} ${owned}
@@ -375,6 +400,7 @@ function checkpoint(db,order){
       invoice_ref=coalesce($7,invoice_ref),invoice_version=coalesce($8,invoice_version),
       invoice_number=coalesce($9,invoice_number) WHERE order_id=$1`,
       [order.id,stage,p.doc?JSON.stringify(p.doc):null,p.ref,p.number,p.version,p.invoiceRef,p.invoiceVersion,p.invoiceNumber]);
+    if(stage==='done'&&p.confirmed)await advance(db,order,p,'confirmed');
     await db.query(`UPDATE v2.queue SET state=$2,reason=NULL,due_at=clock_timestamp()+interval '10 minutes'
       WHERE order_id=$1 AND target='onec'`,[order.id,stage==='done'?'done':'processing']);
   });
@@ -392,10 +418,61 @@ async function dispatch(db,order,config,account,api){
   ensure(guid(result.ref)&&result.version&&result.number&&result.posted&&!result.closed&&
     guid(b?.ref)&&b.version&&b.number&&b.posted&&!b.annulled,'CONFIRMATION');
   await save('done',{ref:result.ref,number:result.number,version:result.version,doc:result.doc,
-    invoiceRef:b.ref,invoiceVersion:b.version,invoiceNumber:b.number});
+    invoiceRef:b.ref,invoiceVersion:b.version,invoiceNumber:b.number,confirmed:result.remote==='КОбеспечению'});
 }
 
-// This read-only path is used before bank registration and again before
+function checkedDocument(link,order,remote){
+  const {doc}=link;
+  ensure(remote&&ref(remote.Ref_Key)===link.ref&&remote.Number===link.number&&
+    typeof remote.DataVersion==='string'&&remote.DataVersion.trim()&&
+    remote.СуммаДокумента===Number(order.total_cents)/100&&shipment.paymentTerms(doc,remote)&&
+    Array.isArray(remote.Товары)&&same(remote,doc)&&financialRows(remote,doc)&&
+    remote.Товары.every(t=>t.Отменено===false&&t.Склад_Key===remote.Склад_Key),'DOCUMENT');
+}
+
+// One outstanding poll per idle worker cycle. A lease never reopens a
+// completed dispatch. No network request occurs inside a SQL transaction.
+async function pollShipment(db,io){
+  const link=await first(db,`UPDATE v2.queue lease SET due_at=clock_timestamp()+interval '5 minutes'
+    FROM (SELECT d.*,o.id,o.status,o.total_cents,o.number AS km ${source} ${owned}
+      WHERE ${eligible} AND q.state='done' AND d.stage='done' AND q.due_at<=clock_timestamp()
+        AND (SELECT count(*)=2 FROM v2.order_consumers WHERE ready
+          AND checked_at BETWEEN clock_timestamp()-interval '90 seconds' AND clock_timestamp())
+        AND o.status IN ('new','confirmed','warehouse','to_ship','prepared')
+      ORDER BY q.due_at,o.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED) picked
+    WHERE lease.order_id=picked.id AND lease.target='onec' RETURNING picked.*`);
+  if(!link)return;
+  try{
+    ensure(link.km===ledger.number(link.id),'BINDING');
+    const remote=await io.lookup(link.km);
+    checkedDocument(link,link,remote);
+    ensure(remote.DataVersion===link.version&&series.matches(remote,link.doc)&&
+      remote.Товары.every((t,i)=>['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)&&
+        t.ВариантОбеспечения===link.doc.Товары[i].ВариантОбеспечения),'DOCUMENT');
+    const wh=await io.shipment(link.ref,undefined,remote.Товары,true);
+    const next=shipment.stage(wh);
+    if(next===null&&wh.state==='clear'&&['new','confirmed'].includes(link.status))return;
+    ensure(wh.state==='locked'&&wh.paymentCoverage==='full'&&stages.includes(next)&&
+      wh.orders.every(t=>t.deleted||t.posted),'COVERAGE');
+    const latest=await io.lookup(link.km);
+    ensure(isDeepStrictEqual(remote,latest),'CHANGED');
+    ensure(stages.indexOf(next)>=stages.indexOf(link.status),'REGRESSION');
+    await ledger.transaction(db,async()=>{
+      // A pending registration must remain pollable until its final result.
+      const current=await first(db,`SELECT o.status ${source} ${owned}
+        WHERE o.id=$1 AND o.status=$2 AND d.version=$3 AND q.state='done'
+        FOR UPDATE OF o,q,d`,[link.id,link.status,link.version]);
+      if(!current)return;
+      if(next==='shipped')ensure(!await first(db,`SELECT FROM v2.queue WHERE order_id=$1
+        AND target='bank' AND state='processing'`,[link.id]),'BANK_PENDING');
+      await advance(db,link,link,next);
+    });
+  }catch(e){
+    await event(db,link.id,link.ref,link.version,reason(e));
+  }
+}
+
+// This read-only 1C path is used before bank registration and again before
 // redirecting the buyer. A warehouse issue or posted invoice is not payment.
 async function payment(db,order,io){
   const link=await first(db,`SELECT d.* ${source} ${owned} WHERE ${eligible} AND o.id=$1 AND q.state='done'
@@ -405,23 +482,60 @@ async function payment(db,order,io){
     [order.id,order.request_hash,order.total_cents,order.user_id,order.number,JSON.stringify(order.items),JSON.stringify(order.details)]);
   ensure(link?.ref&&link.invoice_ref&&order.number===ledger.number(order.id),'BINDING');
   const {doc}=link,remote=await io.lookup(order.number);
-  ensure(remote&&ref(remote.Ref_Key)===link.ref&&remote.DataVersion===link.version&&remote.Number===link.number&&
-    remote.СуммаДокумента===Number(order.total_cents)/100&&shipment.paymentTerms(doc,remote)&&
-    same(remote,doc)&&financialRows(remote,doc)&&series.matches(remote,doc)&&remote.Товары.every(t=>!t.Отменено&&
-      t.Склад_Key===remote.Склад_Key&&['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)),'DOCUMENT');
+  checkedDocument(link,order,remote);
+  const changed=remote.DataVersion!==link.version;
+  // Only a confirmed transition from demand to full supply permits a
+  // rebind. Do not reinterpret another new version as a stock receipt.
+  const received=(t,i)=>doc.Товары[i].ВариантОбеспечения==='КОбеспечению'&&
+    t.ВариантОбеспечения==='Отгрузить';
+  ensure((!changed||remote.Товары.some(received))&&remote.Товары.every((t,i)=>
+    ['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)&&
+    (t.ВариантОбеспечения===doc.Товары[i].ВариантОбеспечения||changed&&received(t,i))),'DOCUMENT');
+  const expected=changed?{...doc,Товары:doc.Товары.map((t,i)=>{
+    const actual=remote.Товары[i];
+    if(!received(actual,i))return t;
+    ensure(!guid(t.Серия_Key)&&(!actual.Серия_Key||variant(actual.Серия_Key)),'SERIES');
+    return {...t,ВариантОбеспечения:'Отгрузить',Серия_Key:actual.Серия_Key,
+      СтатусУказанияСерий:actual.СтатусУказанияСерий};
+  })}:doc;
+  ensure(series.matches(remote,expected),'SERIES');
   await rubles(io.read,remote.Валюта_Key);
   const previous={ref:link.invoice_ref,version:link.invoice_version,number:link.invoice_number,posted:true,annulled:false};
   const wh=await warehouse.shipment(link.ref,io.read,remote.Товары,true);
   const stage=shipment.stage(wh);
   ensure(wh.state==='locked'&&['warehouse','to_ship','prepared'].includes(stage)&&wh.paymentCoverage==='full','COVERAGE');
-  await invoice.verify(io.invoice,remote,previous,check);
+  if(changed){
+    ensure((remote.ФормаОплаты??'')===(doc.ФормаОплаты??'')&&
+      ['БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','ТребуетсяДоставка','ХозяйственнаяОперация']
+        .every(k=>doc[k]===remote[k]),'DOCUMENT');
+    const balances=await io.stock(remote,link.ref);
+    ensure(supply.matches(remote,balances)&&balances.every(b=>b.need===0&&b.seriesMatch!==false),'MOVEMENTS');
+  }
+  const verifyInvoice=()=>invoice.verify(io.invoice,remote,previous,check).catch(()=>{throw new Halt('ONEC_INVOICE')});
+  await verifyInvoice();
   const checkedAt=new Date();
   const data=(await readPayments([link.ref],io.read)).get(link.ref);
   ensure(validSettlement(data)&&!data.closed&&data.total===Number(order.total_cents)&&data.due>=0,'PAYMENT');
   const latest=await io.lookup(order.number);
-  ensure(latest?.Ref_Key===remote.Ref_Key&&latest.DataVersion===remote.DataVersion&&latest.Posted===true&&
-    latest.DeletionMark===false&&latest.СуммаДокумента===remote.СуммаДокумента,'CHANGED');
-  return {ref:link.ref,number:link.number,external:order.number,version:link.version,posted:true,covered:true,
+  ensure(isDeepStrictEqual(remote,latest),'CHANGED');
+  if(changed){
+    await verifyInvoice();
+    ensure(isDeepStrictEqual(wh,await io.shipment(link.ref,undefined,remote.Товары,true)),'COVERAGE');
+    await ledger.transaction(db,async()=>{
+      const current=await first(db,`SELECT d.order_id ${source} ${owned}
+        WHERE o.id=$1 AND o.request_hash=$2 AND d.ref=$3 AND d.version=$4 AND d.stage='done'
+          AND d.invoice_ref=$5 AND d.invoice_version=$6 AND q.state='done'
+          AND o.status IN ('new','confirmed','warehouse','to_ship','prepared')
+        FOR UPDATE OF o,q,d`,[order.id,order.request_hash,link.ref,link.version,link.invoice_ref,link.invoice_version]);
+      ensure(current&&await first(db,`SELECT order_id FROM v2.queue WHERE order_id=$1 AND target='bank'
+        AND attempts=0 AND state='held' AND reason='awaiting_reconciliation'
+        AND NOT EXISTS (SELECT FROM v2.bank_payments WHERE order_id=$1) FOR UPDATE`,[order.id]),'CHANGED');
+      await db.query(`UPDATE v2.onec_documents SET version=$2,doc=$3::jsonb,updated_at=clock_timestamp()
+        WHERE order_id=$1`,[order.id,remote.DataVersion,JSON.stringify(expected)]);
+      await event(db,order.id,link.ref,remote.DataVersion,'supply_verified');
+    });
+  }
+  return {ref:link.ref,number:link.number,external:order.number,version:remote.DataVersion,posted:true,covered:true,
     total:data.total,paid:data.paid,due:data.due,currency:'643',invoice:{...previous,total:data.total},checkedAt};
 }
 
@@ -429,7 +543,7 @@ const running=new WeakSet();
 function create(env={},options={}){
   let config,account,verifiedAt=0;
   try{config=settings(env)}catch{/* Incomplete/legacy environment: fail closed. */}
-  const api=config&&transport(config,options.fetch||globalThis.fetch);
+  const api=config&&transport(config,options.fetch||globalThis.fetch,false,options.onDenied);
   const ready=!!api;
   async function heartbeat(db){
     if(!ready)return false;
@@ -456,7 +570,7 @@ function create(env={},options={}){
       const age=Date.now()-verifiedAt;
       if((age<0||age>10000)&&!await heartbeat(db))return {state:'unavailable'};
       const order=await acquire(db);
-      if(!order)return {state:'idle'};
+      if(!order){await pollShipment(db,api.inspection);return {state:'idle'}}
       try{
         await dispatch(db,order,config,account,api);
         return {state:'done',orderId:order.id};
@@ -470,7 +584,15 @@ function create(env={},options={}){
   }
   async function verify(db,order){
     ensure(ready,'DISABLED');
-    try{return await payment(db,order,api.inspection)}catch(error){throw Error(reason(error))}
+    let proof,code;
+    try{proof=await payment(db,order,api.inspection)}catch(error){code=reason(error)}
+    // Keep the bank queue eligible for a future check. Never persist an
+    // exception body, customer data or a raw provider response.
+    if(code!=='ONEC_BINDING')await db.query(`UPDATE v2.queue q SET reason=$3 FROM v2.orders o
+      WHERE o.id=$1 AND o.request_hash=$2 AND q.order_id=o.id AND q.target='onec' AND q.state='done'
+        AND q.reason IS DISTINCT FROM $3`,[order.id,order.request_hash,code||null]);
+    if(code)throw Error(code);
+    return proof;
   }
   return {ready,heartbeat,runOnce,verify};
 }

@@ -76,7 +76,7 @@
 
   // Shadow пересчитывает тот же план на свежем снимке перед сохранением.
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {planRows};
+    module.exports = {planRows, lotQty};
     return;
   }
 

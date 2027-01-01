@@ -159,7 +159,7 @@ function project(e,index){
   const payLabel=trim(d.paymentLabel)||trim(paymentLabel(d))||'Не указан';
   const p={entry:e,number:number(e),path:path(e),subject:who.subject||'',name:who.name,
     phone:who.phone||'',kennel:who.kennel||'',...stage(e),...receiving(e,who.hidden),
-    owner:assignee?.key,ownerOnly:!!(e.pricing&&assignee&&!e.managerRef&&!o?.onec_manager_id&&!d.onec_manager_id),manager:e.manager||assignee?.name||'',managerRef:e.managerRef||'',
+    owner:assignee?.key,ownerOnly:!!assignee?.ownerOnly,manager:e.manager||assignee?.name||'',managerRef:e.managerRef||'',
     managerId:o?.onec_manager_id||d.onec_manager_id||e.order?.managerId||null,
     payMethod:from(methods,d.payment)||payLabel,payLabel,pay:settlement(e,provisional)||'Нет данных',
     date:e.date,total:e.total??null,...(e.pendingPrice&&{pendingPrice:true}),provisional};

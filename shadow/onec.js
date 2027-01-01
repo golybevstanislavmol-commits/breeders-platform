@@ -2,7 +2,7 @@
 
 // No dependency on the application's exchange queue or its write-capable gateway.
 // Accept only typed GUIDs from an existing order link or imported archive row.
-const https = require('node:https');
+const onecRead = require('./onecRead');
 
 const ORDERS = 'Document_ЗаказКлиента';
 const INVOICES = 'Document_СчетНаОплатуКлиенту';
@@ -65,59 +65,18 @@ function item(row) {
   };
 }
 
-async function rows(target, authorization, limit, signal) {
-  // https.get never follows redirects or sends a request body. Neither continuation
-  // links nor any URL returned by 1C is used as a request target.
-  const res = await new Promise((resolve, reject) => {
-    https.get(target, {
-      method: 'GET', rejectUnauthorized: true, signal,
-      headers: { Authorization: authorization, Accept: 'application/json', 'Accept-Encoding': 'identity' }
-    }, resolve).once('error', reject);
-  });
-  try {
-    if([401,403,429].includes(res.statusCode))throw Error('onec_pause');
-    check(res.statusCode === 200 && /^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
-    check(!res.headers['content-length'] || Number(res.headers['content-length']) <= MAX_BYTES);
-    const chunks = [];
-    let bytes = 0;
-    for await (const chunk of res) {
-      bytes += chunk.length;
-      check(bytes <= MAX_BYTES);
-      chunks.push(chunk);
-    }
-    const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-    const result = data.value ?? data.d?.results;
-    check(Array.isArray(result) && result.length <= limit &&
-      !data['odata.nextLink'] && !data['@odata.nextLink'] && !data.d?.__next);
-    const count = data['odata.count'] ?? data['@odata.count'] ?? data.d?.__count;
-    check(count == null || String(result.length) === String(count));
-    return result;
-  } finally {
-    res.destroy();
-  }
-}
-
 function createOnec({ url, user, password } = {}) {
-  let root;
+  let get;
   try {
-    check([url, user, password].every(v => typeof v === 'string' && v.trim() && !/[\x00-\x1f]/.test(v)));
-    check(!user.includes(':') && !/[?#\\]/.test(url));
-    root = new URL(url);
-    check(root.protocol === 'https:' && root.hostname && !root.username && !root.password);
-    root.pathname = root.pathname.replace(/\/+$/, '').replace(/\/\$metadata$/i, '') + '/';
+    get = onecRead.reader({url,user,password},{source:'documents',check,maxBytes:MAX_BYTES});
   } catch {
     throw new Error('onec_config');
   }
-  const authorization = 'Basic ' + Buffer.from(user + ':' + password, 'utf8').toString('base64');
 
   function requests(){
     const signal = AbortSignal.timeout(18000);
-    return (entity, select, filter, limit) => {
-        const target = new URL(entity, root);
-        target.search = '?$format=json&$top=' + (limit + 1) + '&$select=' + select +
-          '&$filter=' + encodeURIComponent(filter);
-        return rows(target, authorization, limit, signal);
-    };
+    return (entity, fields, filter, limit) => get({entity,fields,filter,top:limit+1,limit,signal,
+      onStatus:status=>{if([401,403,429].includes(status))throw Error('onec_pause')}});
   }
   async function read(ref,{inspect=false}={}) {
     try {

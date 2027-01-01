@@ -30,6 +30,21 @@ test('Задачи после одобрения, замещения и конв
   let now=new Date('2026-02-13T14:30:00Z'); // Friday, 17:30 Moscow.
   const trials=[];
   const service=tasks.create({connect,env,clock:()=>now,store:{customerTrials:subject=>trials.filter(r=>subject===r.buyerSubject)}});
+  await t.test('Контакт следует назначению и снятию, запрет приоритетнее явного назначения',async()=>{
+    await db.exec(`INSERT INTO v2.desk_clients(id,phone,name,city,kennel,kind,manager,actor,creation_key)
+      VALUES(90,'+79000000090','Гость','','','owner',2,1,gen_random_uuid())`);
+    assert.equal((await service.contact('u90')).name,'Имя 2');
+    const assign=(id,result='owner')=>db.query(`INSERT INTO public.analytics_actions(subject,manager,result,note)
+      VALUES('u90',$1,$2,'')`,[id,result]);
+    await assign(3);
+    assert.equal((await service.contact('u90')).name,'Имя 3');
+    await assign(null);
+    assert.equal(await service.contact('u90'),null);
+    await db.query("INSERT INTO v2.client_assignments(subject,manager,actor) VALUES('u90',4,1)");
+    assert.equal((await service.contact('u90')).name,'Имя 4');
+    await assign(2,'stop');
+    assert.equal(await service.contact('u90'),null);
+  });
   async function activate(id){
     const applicationId=randomUUID(),subject='u'+id;
     await db.query(`INSERT INTO v2.client_applications(id,user_id,epoch,identity_version,phone,name,city,kennel,

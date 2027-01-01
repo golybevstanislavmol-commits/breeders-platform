@@ -1,6 +1,7 @@
 'use strict';
 
 const C=require('../src/catalog');
+const {priceFor,state:priceState}=require('./catalogPrice');
 const S=require('../src/search');
 const {cardsFor,suggestions}=require('../src/services/productSearch');
 const {balanceFor}=require('./catalogView');
@@ -63,19 +64,19 @@ function popularity(snapshot,id){
   return cache(snapshot).sold.get(id)||0;
 }
 function scope(snapshot,kind){
-  const data=cache(snapshot);
-  if(!data.scopes.has(kind)){
-    const unpriced=kind==='owner'&&snapshot.priceState==='unassigned';
+  const data=cache(snapshot),state=priceState(snapshot,kind);
+  if(data.scopes.get(kind)?.state!==state){
+    const priceOf=priceFor(kind,snapshot);
     const list=snapshot.products.map((p,sort)=>{
-      const price=!unpriced&&Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]/100:null;
+      const cents=priceOf(p),price=cents===null?null:cents/100;
       const row={...p,price,sort,variant_group:+p.variant_group>0?p.variant_group:null};
       row.facets=facetsOf(snapshot,p.id);
       Object.defineProperty(row,'sold',{value:popularity(snapshot,p.id)});
       return row;
     });
-    data.scopes.set(kind,list);
+    data.scopes.set(kind,{state,list});
   }
-  return data.scopes.get(kind);
+  return data.scopes.get(kind).list;
 }
 function groups(snapshot,facets,f){
   const {visibleGroups,defs,xml}=cache(snapshot).facets;

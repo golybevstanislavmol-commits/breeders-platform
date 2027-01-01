@@ -19,6 +19,22 @@ function fixture(){
  const run=(kind,body)=>select({kind,index,people:directory(index),session,now,state:read(body,kind)});
  return {index,orders:b=>run('orders',b),clients:b=>run('clients',b)};
 }
+test('Повторные страницы отдела сохраняют порядок и область доступа, локальные заказы не попадают в индекс',()=>{
+ const {orders,index}=fixture();
+ const initial=orders({});
+ const paths=[...initial.rows,...orders({page:2}).rows].map(r=>r.path);
+ assert.equal(new Set(paths).size,32);
+ initial.choices.status.clear();
+ initial.counts.all=0;
+ assert.ok(orders({}).choices.status.size);
+ assert.equal(orders({}).counts.all,32);
+ const mine=select({kind:'orders',index,session,state:read({scope:'mine'},'orders'),mine:{key:'u11'}});
+ assert.equal(mine.total,1);
+ assert.equal(mine.rows[0].owner,'u11');
+ assert.equal(orders({q:'№ 130'}).total,1);
+ assert.deepEqual(orders({page:2}).rows.map(r=>r.path),paths.slice(-2));
+ assert.equal(select({kind:'orders',index:{...index,visible:index.visible.slice(1)},session,state:read({},'orders')}).total,31);
+});
 test('Отбор и сортировка предшествуют страницам, ответственный клиента и заказа независимы',()=>{
  const {orders,clients}=fixture();
  assert.equal(orders({}).rows.length,30);

@@ -7,7 +7,7 @@ const {createHash}=require('node:crypto');
 function synchronizer(store,env,{postgres=require('./source'),onec=require('./onec'),clock=Date.now,access,snapshot:imported,photos}={}){
   const url=env.SHADOW_SOURCE_URL;
   const xml=env.SHADOW_MODE==='mirror'&&postgres.readCatalog?
-    require('./catalogXml').create({url:env.LL_CATALOG_XML_URL,clock}):null;
+    require('./catalogXml').create({url:env.LL_CATALOG_XML_URL,clock,cache:imported&&store.profiles}):null;
   let lastAudit=null,archive=null,archiveAt=0,catalog=null;
   const markStale=()=>{if(catalog)catalog={...catalog,stale:true}};
   const details=new Map();
@@ -173,7 +173,7 @@ function synchronizer(store,env,{postgres=require('./source'),onec=require('./on
     }
     loop(site,env.SHADOW_MODE==='training'?60000:180000);
     if(reader)loop(document,10000);
-    return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all(jobs)};
+    return async()=>{stopped=true;for(const h of handles)clearTimeout(h);await Promise.all([...jobs,xml?.pending()])};
   }
   return {site,document,start,status,catalog:()=>catalog,audit:()=>lastAudit,inspection};
 }

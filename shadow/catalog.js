@@ -53,7 +53,9 @@ function build(report,source,now){
   const at=new Date(now).toISOString();
   const excluded=(report.excluded||[]).map(({sku,brand,name,pack,active,priced,linked,illustrated})=>
     ({sku,brand,name,pack,active,priced,linked,illustrated}));
-  const snapshot={at,stale:false,products,excluded,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',pricesAt:at,
+  // Reading the local database does not establish when 1C changed the price.
+  const snapshot={at,stale:false,products,excluded,ownerLabel:priceList,breederLabel:priceList,priceState:'ready',
+    pricesAt:report.pricesAt??null,xmlAt:report.xmlAt??null,xmlSource:report.xmlSource,
     expected:report.expected,illustrated:report.illustrated,readOnly:true};
   const linked=r=>r.linked&&r.onec_ref&&r.onec_pack&&r.onec_units>0;
   const unpriced=(report.excluded||[]).filter(p=>p.unpriced&&linked(p));

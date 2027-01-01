@@ -318,16 +318,14 @@ function pictures(p,href,detail,pic,priority){
   </div>`;
 }
 const cartFor=({buyer,profile,kind})=>buyer&&profile?.shop?.kind===kind?profile.shop:null;
-const priceFor=(kind,snapshot)=>p=>!(kind==='owner'&&snapshot.priceState==='unassigned')&&
-  Number.isSafeInteger(p[kind])&&p[kind]>0?p[kind]:null;
+const {state:priceState,priceFor,orderable}=require('./catalogPrice');
 function productActions(ctx){
   const {kind,token,profile,snapshot,priceOf,buyer,readOnly}=ctx;
   const cart=cartFor(ctx);
   const fields=html`${tokenField(token)}${input('kind',kind)}`;
   return function actions(p){
     const price=priceOf(p);
-    const allow=buyer&&profile&&token&&!readOnly&&p.linked&&(price||p.manualPrice===true)&&!snapshot.stale&&
-      (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
+    const allow=buyer&&profile&&token&&!readOnly&&orderable(snapshot,p,kind);
     const has=allow&&profile.favorites?.includes(p.id);
     const row=cart?.lines?.get(p.id);
     const changed=row&&(row.needsReview||row.sku!==p.sku||row.pack!==p.pack||row.unit!==price||row.name!==p.name);
@@ -344,9 +342,9 @@ function productActions(ctx){
         <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
         <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
       </div>`}
-      <div class="dc-cost"><strong>${p.discount?.conditional&&'от '}${price?rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену'}</strong>
-        ${p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
-        ${!ctx.detail&&p.discount?.conditional&&html`<small class="dc-conditions">${coverage(p.discount)}</small>`}
+      <div class="dc-cost"><strong>${price&&p.discount?.conditional&&'от '}${price?rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену'}</strong>
+        ${price&&p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
+        ${price&&!ctx.detail&&p.discount?.conditional&&html`<small class="dc-conditions">${coverage(p.discount)}</small>`}
         ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
       ${allow&&html`
         <form class="dc-favorite" method="post" action="/profile">
@@ -400,7 +398,7 @@ function products(ctx,preferSaved=false){
           ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
             <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
           <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}
-            ${detail&&promotions(item)}</div>
+            ${detail&&priceOf(item)&&promotions(item)}</div>
           ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
           ${actions(item)}
           ${detail&&html`<div class="dc-description">
@@ -435,7 +433,7 @@ function action({snapshot,profile,role,token,id,detail=false}){
   const p=snapshot?.products.find(item=>String(item.id)===id);
   return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"${badgeData(profile,snapshot)}>
     ${p&&productActions(ctx)(p)}
-    ${p&&detail&&promotions(p)}
+    ${p&&detail&&ctx.priceOf(p)&&promotions(p)}
   </div>`;
 }
 function detailView(ctx,availability){
@@ -481,7 +479,7 @@ function viewButtons(){
           </div>`;
 }
 function favoritesView(ctx){
-  const {snapshot,profile,token,readOnly,priceOf}=ctx;
+  const {snapshot,profile,token,readOnly,kind}=ctx;
   const ids=[...(profile.favorites||[])].reverse();
   const byId=new Map(snapshot.products.map(p=>[p.id,p]));
   const visible=[],unavailable=[];
@@ -489,7 +487,7 @@ function favoritesView(ctx){
   // the same product, even if the latter happens to be in the cart.
   for(const id of ids){
     const p=byId.get(id);
-    if(p?.linked&&(priceOf(p)||p.manualPrice===true))visible.push(p);
+    if(orderable(snapshot,p,kind))visible.push(p);
     else unavailable.push(id);
   }
   return html`${searchBox(ctx,'')}
@@ -586,7 +584,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   if(!snapshot)return html`${buyer&&profile&&searchBox({role,kind,profile,token,city,warehouseId,favoritesPage},query.get('q')||'')}
     <section class="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href="${returnTo}">обновите страницу</a>.</p></section>`;
-  const owner=kind==='owner',unassigned=owner&&snapshot.priceState==='unassigned';
+  const owner=kind==='owner',state=priceState(snapshot,kind);
   const priceOf=priceFor(kind,snapshot);
   const ctx={role,kind,token,query,snapshot,profile,priceOf,buyer,favoritesPage,city,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
     stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!favoritesPage&&!!query.get('id')};
@@ -596,9 +594,9 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   other.set('kind',owner?'breeder':'owner');
   return html`${!role&&html`<a href="${url(other)}">${owner?'Заводчик':'Владелец'}</a>`}
     ${snapshot.stale&&html`<p role="alert">Каталог не обновился. Показана последняя доступная копия.</p>`}
-    ${unassigned&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
-    ${owner&&snapshot.priceState==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
-    ${owner&&snapshot.priceState==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
+    ${state==='unassigned'&&html`<p role="alert">Для владельца ещё не выбран вид цены в 1С.</p>`}
+    ${state==='waiting'&&html`<p role="status">Загружаем цены для владельца из 1С.</p>`}
+    ${state==='error'&&html`<p role="alert">Цены для владельца не обновились. Проверьте дату последней загрузки.</p>`}
     ${favoritesPage&&buyer&&profile?favoritesView(ctx):ctx.detail?detailView(ctx,availability):snapshot.products.length?listView(ctx):html`${searchBox(ctx,'')}<p>Активных товаров пока нет.</p>`}`;
 }
 function handle(options){

@@ -738,3 +738,43 @@ test('Стабильный ключ корзины не заменяет акт�
   assert.equal(f.orders.size,0);
   assert.equal(size(f.session),1);
 });
+
+test('Настройки и самовывоз в одном снимке. Новая проверка перед отправкой, сотрудники только менеджеру',async t=>{
+  const {Client}=require('pg');
+  const {ctx,review,add,go,purchases,session}=fixture();
+  const location={point:'Варшавка',city:'Москва',address:'Улица Первая, 1',hours:'9–18',enabled:true};
+  const cfg={pickup:true,pickup_locations:[location],courier:true,courier_price:200};
+  let connections=0,settings=0,zones=0,staff=0;
+  t.mock.method(Client.prototype,'connect',async()=>{connections++});
+  t.mock.method(Client.prototype,'end',async()=>{});
+  t.mock.method(Client.prototype,'query',async sql=>{
+    if(sql.startsWith('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')||sql==='ROLLBACK')return {};
+    if(sql.startsWith('SELECT current_setting'))return {rows:[{ro:'on',isolation:'repeatable read'}]};
+    if(sql.includes('to_regclass'))return {rows:[{present:true}]};
+    if(sql.includes('ut_managers')){staff++;return {rows:[{id:3,revision:2,name:'Сотрудник'}]}}
+    if(sql.endsWith("key='checkout'")){settings++;return {rows:[{value:JSON.stringify(cfg)}]}}
+    if(sql.endsWith("key='delivery_zones'")){zones++;return {rows:[]}}
+    assert.fail(sql);
+  });
+  const counts=()=>[connections,settings,zones,staff];
+  ctx.desk=require('../deskData').createDesk({SHADOW_SOURCE_URL:'postgres://reader:example@127.0.0.1/test'});
+  await add();
+  const initial=await review();
+  assert.deepEqual(counts(),[1,1,1,0]);
+  assert.equal(session.shop.quote.validate,undefined);
+  cfg.courier_price=300;
+  const changed=await go('/checkout',{...initial,expected_delivery:'0'});
+  assert.match(changed.body,/Условия доставки или оплаты изменились/);
+  assert.deepEqual(counts(),[2,2,2,0]);
+  const next=await review();
+  location.address='Новый адрес';
+  assert.match((await go('/checkout',{...next,expected_delivery:'0'})).body,/Пункт самовывоза изменился/);
+  assert.deepEqual(counts(),[4,4,4,0]);
+  assert.equal(purchases.length,0);
+  const options=await require('../desk').optionsFor(ctx.desk);
+  assert.deepEqual(counts(),[5,5,5,1]);
+  assert.equal(options.managers[0].value,'3:2');
+  assert.equal(options.settings.courier_price,300);
+  assert.equal(options.pickup[0].address,'Новый адрес');
+  assert.equal(options.validate,undefined);
+});

@@ -10,7 +10,7 @@ const {install}=require('../v2Ledger');
 const {buyerHistory,staffHistory,receipt}=require('../v2Receipts');
 const {openMemory}=require('../v2Memory');
 
-test('V2. Выдача заказа только владельцу и ответственным сотрудникам',async t=>{
+test('V2. Просмотр заказов отдела и персональные права на действия',async t=>{
   const db=await openMemory();
   t.after(()=>db.close());
   await db.exec('CREATE SCHEMA v2');
@@ -73,7 +73,7 @@ test('V2. Выдача заказа только владельцу и отве�
     id,phone:phone(id),role:id===4?'breeder':'owner',name:'Имя '+id
   })),orders:[],contacts:[],managers:[]},{profiles:new Map(),currentOrders:()=>[]});
   await t.test('URL без авторизации, чужой заказ, учебные логины и подмена роли не раскрывают данные или ссылку',async()=>{
-    for(const who of [null,owner,stranger,{role:'manager',identity:{id:'shadow.manager',role:'manager'}},
+    for(const who of [null,owner,{role:'manager',identity:{id:'shadow.manager',role:'manager'}},
       {...buyer,role:'owner'},{...buyer,identity:{...buyer.identity,customerId:5}},
       {...manager,identity:{...manager.identity,live:false}},{...act('manager'),admin:null}]){
       assert.equal(await load(who),null);
@@ -81,8 +81,11 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.equal(await load(buyer,other),null);
     assert.equal(await load(buyer,key+'?'),null);
     assert.equal(await load(buyer,101),null);
-    assert.equal(await load(manager,other),null);
-    assert.equal(await load(author,other),null);
+    for(const [staff,id] of [[manager,other],[author,other],[stranger,key]]){
+      const result=await receipt(db,staff,id,env,'token',bank,null,true);
+      assert.ok(result.rendered.includes('Заказ №'));
+      assert.doesNotMatch(result.rendered,/Изменить заказ|Изменить оплату|Повторить заказ|только для отдела|data-tbank|v2\/pay/);
+    }
     assert.equal(await buyerHistory(db,null,index,env),index);
     assert.deepEqual(calls,[]);
   });
@@ -126,7 +129,7 @@ test('V2. Выдача заказа только владельцу и отве�
   });
 
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
-    assert.equal(await load(act('manager')),null);
+    assert.equal((await load(act('manager'))).order.id,101);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
     assert.doesNotMatch((await load(act('manager'),delegated)).rendered,/Обмен с 1С|Причина проверки/);
     assert.equal((await load(act('breeder',4))).order.id,101);
@@ -153,6 +156,24 @@ test('V2. Выдача заказа только владельцу и отве�
     }
   });
 
+  await t.test('Блокировку сверки видит только администратор, продажа учитывается один раз',async()=>{
+    await db.query("UPDATE v2.queue SET state='done',reason='ONEC_MOVEMENTS' WHERE order_id=101 AND target='onec'");
+    const explanation=/Движения склада не подтверждают полное обеспечение/;
+    assert.match((await load({identity:admin,role:'admin'},key,null)).rendered,explanation);
+    for(const role of [manager,author,buyer])assert.doesNotMatch((await load(role,key,null)).rendered,explanation);
+    for(const status of ['confirmed','warehouse','to_ship','prepared','shipped']){
+      await db.query('UPDATE v2.orders SET status=$1 WHERE id=101',[status]);
+      const team=await staffHistory(db,manager,index,env);
+      const sales=team.visible.filter(e=>e.ref==='v101'&&e.sale);
+      assert.equal(sales.length,1);
+      const {order}=await load(buyer,key,null);
+      assert.equal(order.status,status);
+      assert.equal(sales[0].statusLabel,order.label);
+      assert.equal(sales[0].total,4008500);
+    }
+    await db.query("UPDATE v2.orders SET status='new' WHERE id=101");
+    await db.query("UPDATE v2.queue SET reason=NULL WHERE order_id=101 AND target='onec'");
+  });
   await t.test('Карточка отражает подтверждение 1С и проверенный ответ банка',async()=>{
     await db.query("UPDATE v2.queue SET state='done' WHERE order_id=101 AND target='onec'");
     await db.query("INSERT INTO v2.queue(order_id,target,state,job_key,reason) VALUES(101,'bank','done','bank/101','bank_paid')");
@@ -161,6 +182,28 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.doesNotMatch(card.rendered,/Передан в 1С|Обмен с 1С|сверк/);
     assert.match(card.rendered,/Подтверждена банком/);
     assert.doesNotMatch(card.rendered,/Перейти к оплате/);
+  });
+
+  await t.test('Отдел находит оба канала, «Мои» учитывает ответственного, клиент видит только своё',async()=>{
+    const keyShop=randomUUID();
+    await insert(108,keyShop,4,4,{...details,onec_manager_id:null,managerRef:null,managerName:null});
+    await db.query("UPDATE v2.orders SET channel='shop',actor_role='breeder' WHERE id=108");
+    const directory={...index,owners:new Map([['u4',{id:3}]]),
+      managers:new Map([2,3,6].map(id=>[id,{id,name:'Имя '+id}]))};
+    const {select,read}=require('../staffList');
+    for(const session of [manager,stranger,author,{identity:admin,role:'admin'}]){
+      const team=await staffHistory(db,session,directory,env);
+      assert.equal(team.visible.length,4);
+      assert.equal(team.visible.reduce((a,r)=>a+r.total,0),4*4008500);
+      const find=(q,scope='all')=>select({kind:'orders',index:team,session,state:read({q,scope},'orders')}).rows;
+      for(const id of [101,102,103,108])assert.equal(find('KM-000'+id).length,1);
+      assert.equal(find('KM-000108','mine').length,session===manager?1:0);
+      assert.equal(find('KM-000108')[0].ownerOnly,true);
+    }
+    assert.deepEqual((await buyerHistory(db,buyer,index,env)).visible.map(x=>x.ref).sort(),['v101','v108']);
+    assert.equal(await load(owner,keyShop),null);
+    await db.query('DELETE FROM v2.queue WHERE order_id=108');
+    await db.query('DELETE FROM v2.orders WHERE id=108');
   });
 
   await t.test('Единый список в обратном порядке, без чужих заказов и внутренних комментариев',async()=>{
@@ -174,7 +217,7 @@ test('V2. Выдача заказа только владельцу и отве�
     assert.ok(block.includes('/v2/orders/'+other));
     assert.ok(!block.includes('/v2/orders/'+key));
     assert.match(block,/Без доставки/);
-    assert.deepEqual((await staffHistory(db,manager,index,env)).visible.map(x=>x.ref),['v101']);
+    assert.deepEqual((await staffHistory(db,manager,index,env)).visible.map(x=>x.ref).sort(),['v101','v102','v103']);
     assert.deepEqual((await buyerHistory(db,buyer,index,env)).visible.map(x=>x.ref),['v101']);
     await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=3');
     assert.equal(await staffHistory(db,manager,index,env),index);

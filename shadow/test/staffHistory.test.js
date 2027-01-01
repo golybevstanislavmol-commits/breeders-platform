@@ -88,9 +88,10 @@ test('Общая история отдела включает доступные
   assert.equal(search('orders',phone(4)).some(o=>o.path===first.path),true);
   const card=await service.receipt(manager,keys.get(101),'token');
   assert.match(card.rendered,/<h1[^>]*>Заказ № 101 — 123<\/h1>/);
-  assert.equal(await service.receipt(stranger,keys.get(101),'token'),null);
+  assert.equal((await service.receipt(stranger,keys.get(101),'token')).order.id,101);
+  assert.equal((await service.staffHistory(stranger,index)).visible.length,22);
   assert.equal((await service.staffHistory(author,index)).visible.length,22);
-  for(const unauthorized of [stranger,null,buyer,{...manager,role:'admin'}]){
+  for(const unauthorized of [null,buyer,{...manager,role:'admin'}]){
     assert.equal(await service.staffHistory(unauthorized,index),index);
   }
   assert.equal(index.visible.length,2);

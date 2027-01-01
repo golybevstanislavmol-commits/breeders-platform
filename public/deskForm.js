@@ -35,6 +35,7 @@
   let sessionDraft;
   const spent = Number(edit?.dataset.points) || 0;
   const initialLines = JSON.parse((edit || repeat)?.dataset.lines || '[]');
+  const agreed = new Map(trialEdit ? initialLines.filter(l => l.p && l.agreedPrice).map(l => [l.p.id,l]) : []);
   const savedProducts = new Map(edit ? initialLines.filter(l => l.p).map(({p,qty}) => [p.id, {...p,qty}]) : []);
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const addressFields = window.checkoutAddress?.(form);
@@ -1077,6 +1078,9 @@
   // role for checkout or treat a role-specific promotion as a common price.
   function deskQuote(p) {
     const base = +p.price;
+    const saved = agreed.get(p.id);
+    if (saved && saved.p.sku === p.sku && saved.p.pack === p.pack)
+      return {price:saved.agreedPrice/100,percent:saved.discountPercent,before:saved.before/100};
     const rates = canDiscount() && !p.manualPrice && p.discountRates;
     if (!rates) return {price:base};
     const amount = percent => percent ? window.deskPrice.reduce(Math.round(base * 100), percent) / 100 : base;
@@ -1108,7 +1112,8 @@
         (quote.breeder === quote.owner ? '' : ' (' + money(quote[role]) + ')') : 'без скидки';
       const badge = node('small', 'df-discount', quote.percent ? 'Скидка ' + quote.percent + '%' :
         'Заводчик ' + condition('breeder') + ' · Владелец ' + condition('owner'));
-      if (quote.price < +p.price) badge.append(' · ',node('s', '', money(+p.price)));
+      const before = quote.before ?? +p.price;
+      if (quote.price < before) badge.append(' · ',node('s', '', money(before)));
       info.append(badge);
     }
     offers?.attach(info,p,inCart);
@@ -1461,7 +1466,7 @@
     if (keep) body.set('keep_delivery', '1');
     if (field('who')) body.set('who', field('who').checked ? 'other' : 'me');
     body.set('lines', JSON.stringify([...cart.values()].map(({ p, qty, customPrice, seriesChoice }) => {
-      const discountPercent = customPrice == null && priceKind && deskQuote(p).percent;
+      const discountPercent = customPrice == null && (priceKind || trialEdit) && deskQuote(p).percent;
       return { id: p.id, qty, price: +p.price, sku: p.sku, customPrice, seriesChoice: lineSeries(seriesChoice),
         ...(discountPercent && {discountPercent}) };
     })));

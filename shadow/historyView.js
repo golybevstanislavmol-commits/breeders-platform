@@ -140,7 +140,26 @@ function archive(e,index,session,q,snapshot){
   });
 }
 
+function documentPair({pair,entry,site,proof,decision},token){
+  return html`<article class="panel">
+    <h2><a href="${path(site)}">Заказ № ${site.number}</a> · <a href="${path(entry)}/compare">Документ № ${entry.number}</a></h2>
+    <p>${entry.order.name||entry.order.kennel||'Покупатель'} · ${total(entry)}</p>
+    <p>Заказ · ${time(site.date)} · ${site.manager||'Без менеджера'}<br>
+       Документ · ${time(entry.date)} · ${entry.manager||'Без менеджера'}</p>
+    <details><summary>Состав</summary>${entry.lines.filter(l=>!l.cancelled).map(l=>html`<p>${l.name} · ${l.sku} · ${l.pack>0?l.pack:l.qty} шт.</p>`)}</details>
+    ${decision&&html`<p>${decision.action==='merge'?'Объединены':'Разные заказы'} · Администратор № ${decision.actor} · ${time(decision.at)}</p>`}
+    <form class="actions" method="post" action="/history/confirm">${tokenField(token)}
+      ${field('scope','document')}${field('ref',entry.ref)}${field('pair',pair)}${field('proof',proof)}
+      ${decision?html`<button name="action" value="undo" class="quiet">Отменить решение</button>`:
+        html`<button name="action" value="merge">Это один заказ</button><button class="quiet" name="action" value="distinct">Разные заказы</button>`}
+    </form>
+  </article>`;
+}
 function review(index,token,filter,page,q){
+  const conflicts=[...index.users.values()].filter(u=>u.roleConflict);
+  const documents=filter==='documents';
+  const pairs=[...index.documentPairs.values()];
+  const pendingPairs=pairs.filter(p=>!p.decision).length;
   const queue={many:[],one:[],none:[]},chosen=[];
   const waiting=filter==='matches'||Object.hasOwn(queue,filter);
 
@@ -156,29 +175,36 @@ function review(index,token,filter,page,q){
     }
   }
   const matches=queue.many.concat(queue.one,queue.none);
-  const groups=waiting?(filter==='matches'?matches:queue[filter]):chosen;
+  const groups=documents?pairs.sort((a,b)=>Number(!!a.decision)-Number(!!b.decision)):waiting?(filter==='matches'?matches:queue[filter]):chosen;
   const pages=Math.ceil(groups.length/30);
   const url=n=>'/history/review?filter='+filter+'&page='+n;
   return html`<a href="/">← Все заказы</a><h1>Связать с клиентами</h1>
     <p>Если в заказе один телефон и он совпадает с одним профилем, заказ сразу попадает в историю клиента. Здесь можно проверить спорные случаи и исправить связь.</p>
+    ${conflicts.length>0&&html`<details class="panel"><summary>Проверить роль клиента · ${conflicts.length}</summary>
+      <p>В старых заказах встречаются обе роли. Сохранена роль действующего входа.</p>
+      ${conflicts.map(u=>html`<p><a href="/history/u${u.id}">${u.name||u.phone} · № ${u.id}</a> · ${roles.title(u.role)}</p>`)}
+    </details>`}
     ${find('/history/review',token,q)}
     ${q&&html`<section class="panel"><h2>Профили</h2>${index.search(q).map(u=>html`<p><a href="/history/u${u.id}">${u.name} · ${u.phone} · ${u.guest?'Гостевая карточка':'Зарегистрирован'}</a></p>`)}
       <h2>Заказы для сверки</h2>${timeline(index.list(q,1,'archive').rows,true)}
       <a href="/history/review">Сбросить поиск</a></section>`}
     <div class="ll-h-bar"><nav aria-label="Проверка заказов">
-      ${Object.entries({matches:'На проверке · '+matches.length,linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
+      ${Object.entries({matches:'На проверке · '+matches.length,documents:'Похожие заказы · '+pendingPairs,linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>
         html`<a href="/history/review?filter=${k}&amp;page=1" aria-current="${k===filter?'page':'false'}">${name}</a>`)}
     </nav></div>
     ${waiting&&html`<div class="ll-h-bar"><nav aria-label="Совпадения по телефону">
       ${Object.entries({many:'Несколько кандидатов',one:'Один кандидат',none:'Нет профиля'}).map(([k,name])=>
         html`<a href="/history/review?filter=${k}&amp;page=1" aria-current="${k===filter?'page':'false'}">${name} · ${queue[k].length}</a>`)}
     </nav></div>`}
-    <p>Групп и отдельных документов · ${groups.length}</p>
+    ${documents?html`<p>Совпало пар · ${pairs.length}. Ожидают решения · ${pendingPairs}.</p>
+      <p>Совпали клиент, день, сумма и состав. До подтверждения обе покупки учитываются отдельно. Решение не меняет клиента.</p>
+      ${groups.slice((page-1)*30,page*30).map(pair=>documentPair(pair,token))}`:
+      html`<p>Групп и отдельных документов · ${groups.length}</p>
     <div class="ll-h-list">${groups.slice((page-1)*30,page*30).map(e=>html`<a href="${path(e)}/compare">
       <span>${e.order.name||e.order.kennel||e.order.primary||'Без имени'}
       <small>${join([e.order.primary,e.order.city,e.order.kennel])}</small>
       <small>№ ${e.number} · ${date(e.date)} · Заказов в группе · ${index.groups.get(e.group).filter(v=>!v.duplicate).length}</small></span>
-      <span>${label(e)}<small>Профилей · ${index.candidates(e).length}</small></span></a>`)}</div>
+      <span>${label(e)}<small>Профилей · ${index.candidates(e).length}</small></span></a>`)}</div>`}
     ${pages>1&&html`<nav class="pager">${page>1&&html`<a href="${url(page-1)}">Назад</a>`} ${page} из ${pages} ${page<pages&&html`<a href="${url(page+1)}">Далее</a>`}</nav>`}`;
 }
 function reportUrl({from,to},page){
@@ -255,6 +281,7 @@ function customer(u,index,session,members,buyer,trials,snapshot){
     <div class="heading"><h1>История клиента</h1>
       ${buyer&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${buyer.pending?'Создать заявку':'Создать заказ для клиента'}</a>`}</div>
     ${identity(u)}
+    ${u.roleConflict&&session.role==='admin'&&html`<p class="alert">Проверьте роль клиента. В истории есть покупки владельца и заводчика. Сейчас для входа используется роль «${roles.title(u.role)}».</p>`}
     <p>Ответственный за клиента · <b>${require('./staffAssignment').client(index,u)?.name||'Не назначен'}</b></p>
     ${u.id&&session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
         ${field('action','start')}${field('subject','u'+u.id)}${(u.role?[u.role]:['owner','breeder']).map(r=>
@@ -281,14 +308,14 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
     if(!admin)return send(403);
     if(!index.decide(b,session.identity))return page('Повторная проверка',html`<p>Данные изменились. Сверьте профиль и заказ ещё раз.</p><a href="/history/review">Вернуться к проверке</a>`,409);
     history.changed();
-    return redirect('/history/'+b.ref+'/compare');
+    return redirect(b.scope==='document'?'/history/review?filter=documents&page=1':'/history/'+b.ref+'/compare');
   }
   if(reportRoute){
     const range=require('./historyReport').period(route.slice('/history/report'.length));
     if(!range)return page('Период отчёта',html`<p role="alert">Укажите обе даты. Начальная дата должна быть не позже конечной.</p><a href="/history/report">Вернуться к отчёту</a>`,400);
     return page('Продажи по менеджерам',report(index,range,session.role,partial));
   }
-  const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|many|one|none|separate|linked|all)&page=([1-9]\d{0,5}))?$/);
+  const reviewRoute=route.match(/^\/history\/review(?:\?filter=(matches|pending|many|one|none|separate|linked|all|documents)&page=([1-9]\d{0,5}))?$/);
   if(reviewRoute)return admin?page('Связать с клиентами',review(index,token,reviewRoute[1]==='pending'?'matches':reviewRoute[1]||'matches',Number(reviewRoute[2]||1),q)):send(403);
   const person=route.match(/^\/history\/([uc][1-9]\d{0,9})$/);
   async function profile(key){

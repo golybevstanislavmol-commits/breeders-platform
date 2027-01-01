@@ -257,7 +257,7 @@ async function orderCards(base,{store,catalog,cache}){
   const view=require('./view'),{html,rub}=view.helpers,customer=require('./customerHistory');
   const {project}=require('./staffOrder'),{order}=require('./staffView');
   const session={role:'manager',token:randomUUID()},paths=new Set();
-  const out={cards:0,unique:0,repeat:0,editable:0,paymentChanges:0,customers:0,
+  const out={cards:0,unique:0,documentReview:index.documentPairs?.size||0,repeat:0,editable:0,paymentChanges:0,customers:0,
     buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};
   const snapshot=catalog?.(),samples=new Set(),owners=new Map();
   const match=require('./catalog').ready(snapshot)&&repeat.matcher(snapshot);

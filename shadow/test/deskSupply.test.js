@@ -9,6 +9,25 @@ const {zero}=require('../../src/onec/identity');
 const {moscowDay}=require('../../src/delivery/runs');
 const {planRows}=require('../../public/deskLots');
 
+test('Один контроллер на форме, расчёт совпадает с сервером для разных остатков и фасовок',()=>{
+  const {browser}=require('../deskPlan');
+  const body=require('../v2Checkout').assets.get('/deskLots.js').body;
+  assert.ok(body.includes(browser));
+  assert.equal(body.match(/window\.deskLots\s*=/g)?.length,1);
+  assert.doesNotMatch(body,/module\.exports/);
+  const preview=require('node:vm').runInNewContext(browser+'\nplanRows');
+  const cart=new Map([[1,{p:{},qty:6,offerQty:7}],[2,{p:{},qty:1,seriesChoice:[{key:'a',packs:1}]}]]);
+  for(const availableUnits of [0,2.5,20]){
+    const stock=new Map([1,2].map(id=>[id,{group:'same',units:id===1?0.5:2,availableUnits,
+      tracked:true,supply:true,series:[{key:'a',freeUnits:2},{key:'b',freeUnits:1}]}]));
+    for(const reset of [null,cart.get(2)]){
+      const actual=structuredClone(preview(cart,stock,reset));
+      assert.deepEqual(actual,planRows(cart,stock,reset));
+      if(!availableUnits)assert.equal(actual.get(1).shortage,7);
+    }
+  }
+});
+
 const store='Варшавка',warehouse=randomUUID(),product=randomUUID(),lot=randomUUID();
 const row=(id,params={})=>({
   id,sku:String(id),price_cents:'43751',onec_ref:product,onec_pack:randomUUID(),onec_units:1,
@@ -134,23 +153,31 @@ test('Совпадение артикула и цены не скрывает з
 test('Форма Shadow показывает количество под обеспечение и позволяет обновить недоступный снимок',async t=>{
   const f=fixture(t,[row(1)]);
   const source=require('../v2Checkout').assets.get('/deskLots.js').body;
-  let fetchStock,error,current=[];
+  let fetchStock,error,current=[],requests=0,selectedStore=store;
   const window={},querySelector=()=>({dataset:{notice:'null'},querySelector});
   const box={replaceChildren(...nodes){current=nodes},append(...nodes){current.push(...nodes)}};
   require('node:vm').runInNewContext(source,{
     window,document:{getElementById:()=>box},AbortController,clearTimeout(){},setTimeout(fn){fetchStock=fn}
   });
   const item={id:1,sku:'1'},cart=new Map([[1,{p:item,qty:3}]]);
-  const totals=()=>{error=lots.sync(store,'')};
+  const totals=()=>{error=lots.sync(selectedStore,'')};
   let data,lots;
   const edit=pricing=>window.deskLots({cart,stores:[[store,'Москва']],form:{isConnected:true,hasAttribute:key=>key==='data-price-edit'&&pricing,querySelector},
     dialog:{querySelector},node:(tag,css,label)=>({label}),button:(label,onclick)=>({label,onclick}),
-    stockSeries:async()=>data,totals});
+    stockSeries:async()=>{requests++;return data},totals});
   lots=edit(false);
   totals();
+  totals();
   await fetchStock();
+  assert.equal(requests,1);
+  selectedStore='СПБ';
+  totals();
+  totals();
+  await fetchStock();
+  assert.equal(requests,2);
   assert.match(error,/Обновите остатки/);
   assert.doesNotMatch(current.map(n=>n.label).join(' '),/Под обеспечение/);
+  selectedStore=store;
   lots=edit(true);
   totals();
   await fetchStock();

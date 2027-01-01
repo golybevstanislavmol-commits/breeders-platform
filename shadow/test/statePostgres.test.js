@@ -88,6 +88,44 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
     await db.query('DELETE FROM v2.state_profiles');
     await assert.rejects(open(),/V2_STATE_INCOMPLETE/);
   });
+  test('Warehouse audit and profile share COMMIT, including a rejected settings update and a missing watermark',async t=>{
+    const {db,open,state}=await setup(t);
+    await db.query('CREATE TABLE v2.event(note text)');
+    const store=await open();
+    const write=name=>store.withProfile(async db=>{
+      await db.query('INSERT INTO v2.event VALUES ($1)',[name]);
+      return name;
+    },value=>store.profiles.set('warehouse',{value}));
+    await assert.rejects(store.withProfile(async()=>{throw Error('stale')},()=>assert.fail()),/stale/);
+    await Promise.all([write('first'),write('second')]);
+    await store.drain();
+    assert.equal(store.profiles.get('warehouse').value,'second');
+    await db.query('ALTER TABLE v2.state_profiles ADD CONSTRAINT reject_changes CHECK (false) NOT VALID');
+    await assert.rejects(write('third'));
+    await store.close();
+    assert.equal((await db.query('SELECT count(*)::int n FROM v2.event')).rows[0].n,2);
+    const check=await open();
+    assert.equal(check.profiles.get('warehouse').value,'second');
+    await check.close();
+    fs.renameSync(state.file+'.pg-v1',state.file+'.unmounted');
+    await assert.rejects(open(),/V2_STATE_BINDING/);
+  });
+  test('Проверочные логины и сессии учитываются при старте только общими числами',async t=>{
+    const {open}=await setup(t);
+    const store=await open();
+    store.profiles.set('manager',{hash:'test'});
+    store.profiles.set('owner',{hash:null});
+    store.profiles.set('history/access/42',{hash:'test'});
+    for(const id of ['shadow.manager','customer.42']){
+      store.sessions.save(randomBytes(32).toString('base64url'),{identity:{id},role:id==='shadow.manager'?'manager':'owner',
+        expires:Date.now()+3600000});
+    }
+    await store.close();
+    const next=await open();
+    assert.deepEqual(next.summary.review,{roleKeys:1,customerKeys:1,roleSessions:1,customerSessions:1});
+    assert.doesNotMatch(JSON.stringify(next.summary),/shadow\.manager|customer\.42/);
+    await next.close();
+  });
   test('The bounded reader pool preserves read-only isolation and discards failed transactions',async t=>{
     const {url}=await setup(t);
     const {enableReadPool,readOnly}=require('../source');

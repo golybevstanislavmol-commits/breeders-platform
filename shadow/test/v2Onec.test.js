@@ -64,14 +64,14 @@ function fake(factor=2){
         return x.ambiguous?[destination,{...destination,Ref_Key:id()}]:[destination];
       case wh+'_ТоварыПоРаспоряжениям':return x.warehouse?[row(ship,{...stock,Распоряжение:o.Ref_Key,
         Распоряжение_Type:'StandardODATA.'+doc,LineNumber:1,Количество:x.warehouse})]:[];
-      case wh:return [row(ship,{DataVersion:'1',Number:'R1',Posted:true,Статус:'КОтгрузке'})];
+      case wh:return [row(ship,{DataVersion:'1',Number:'R1',Posted:true,Статус:x.stage||'КОтгрузке'})];
       case 'AccumulationRegister_ТоварыНаСкладах/Balance':
         return [{...stock,ВНаличииBalance:x.free,КОтгрузкеBalance:out}];
       case 'AccumulationRegister_ЗапасыИПотребности/Balance':
         return [{...stock,Склад:store,ВНаличииBalance:x.free,РезервироватьНаСкладеBalance:0,ЗаблокированоВНаличииBalance:0,
           Заказ:o?.Ref_Key,Заказ_Type:'StandardODATA.'+doc,КОбеспечениюBalance:need}];
       case 'AccumulationRegister_ТоварыКОтгрузке/Balance':
-        return out?[{...stock,ДокументОтгрузки:o.Ref_Key,ВРезервеBalance:0,КОтгрузкеBalance:out,КОформлениюBalance:out,
+        return out?[{...stock,ДокументОтгрузки:o.Ref_Key,ВРезервеBalance:0,КОтгрузкеBalance:out,КОформлениюBalance:out-(x.missing||0),
           КСборкеBalance:0,СобираетсяBalance:0,СобраноBalance:0}]:[];
       case 'Catalog_ОбъектыРасчетов':return [row(object,{...links,Объект:o.Ref_Key,Объект_Type:'StandardODATA.'+doc})];
       case 'AccumulationRegister_РасчетыСКлиентами_RecordType':{
@@ -278,6 +278,90 @@ test('Синтетические KM в изолированной очереди
     assert.equal(x.order.Товары[0].ВариантОбеспечения,'КОбеспечению');
     await assert.rejects(x.api.verify(db,o),/ONEC_DOCUMENT/);
   });
+  await t.test('Склад подтверждает состояния ордерами, старое и повторное событие не меняют продажу',async()=>{
+    const x=fake(),o=await add();
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    const current=async()=>(await one('SELECT status FROM v2.orders WHERE id=$1',[o.id])).status;
+    assert.equal(await current(),'confirmed');
+    async function poll(stage,count=4){
+      x.warehouse=count;
+      x.stage=stage;
+      await db.query("UPDATE v2.queue SET due_at=now() WHERE order_id=$1 AND target='onec'",[o.id]);
+      assert.equal((await x.api.runOnce(db)).state,'idle');
+      return current();
+    }
+    assert.equal(await poll('ВОтборе'),'warehouse');
+    assert.equal(await poll('КОтгрузке'),'to_ship');
+    assert.equal(await poll('ВОтборе'),'to_ship');
+    assert.equal(await poll('КОтгрузке'),'to_ship');
+    assert.equal(await poll('Отгружен',2),'to_ship');
+    assert.equal(await poll('Подготовлен'),'prepared');
+    assert.equal(await poll('Отгружен'),'shipped');
+    assert.equal(await poll('Отгружен'),'shipped');
+    const history=(await db.query('SELECT event FROM v2.onec_events WHERE order_id=$1 ORDER BY recorded_at',[o.id])).rows;
+    assert.deepEqual(history.map(x=>x.event),['confirmed','warehouse','to_ship','ONEC_REGRESSION','ONEC_COVERAGE','prepared','shipped']);
+    assert.equal(x.posts.length,4);
+  });
+  await t.test('Обеспечение после нуля даёт одну ссылку на остаток после сверки сменившейся версии',async()=>{
+    const x=fake(),o=await add();
+    x.free=0;
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    const bank=require('../v2Bank');
+    await bank.install(db);
+    const calls=[],bankId=id();
+    const api=bank.create({V2_SBER_ENABLED:'1',V2_SBER_USERNAME:'fake',V2_SBER_PASSWORD:'fake',V2_SBER_SECRET:id()},
+      {verify:x.api.verify,transport:async(url,options)=>{
+        calls.push(JSON.parse(options.body).amount);
+        return {ok:true,status:200,json:async()=>({errorCode:'0',orderId:bankId,formUrl:'https://epay.sberbank.ru/pp/pay_ru?orderId='+bankId})};
+      }});
+    await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
+      VALUES($1,'bank',$2,'held','awaiting_reconciliation')`,[o.id,'bank/'+o.number]);
+    const before=x.order.DataVersion;
+    const version=async()=>(await one('SELECT version FROM v2.onec_documents WHERE order_id=$1',[o.id])).version;
+    const checkHeld=async code=>{
+      await db.query("UPDATE v2.queue SET due_at=now() WHERE target='bank' AND order_id=$1",[o.id]);
+      assert.equal((await api.tick(db)).state,'held');
+      assert.equal((await status(o)).reason,code);
+      assert.equal(await version(),before);
+      assert.deepEqual(calls,[]);
+    };
+    await checkHeld('ONEC_DOCUMENT');
+    x.order.DataVersion=id();
+    const line=x.order.Товары[0];
+    Object.assign(line,{ВариантОбеспечения:'Отгрузить',Серия_Key:lot,СтатусУказанияСерий:14});
+    x.warehouse=2;
+    await checkHeld('ONEC_COVERAGE');
+    x.warehouse=4;
+    x.missing=1;
+    await checkHeld('ONEC_MOVEMENTS');
+    x.missing=0;
+    line.Количество++;
+    await checkHeld('ONEC_DOCUMENT');
+    line.Количество--;
+    x.order.СуммаДокумента++;
+    await checkHeld('ONEC_DOCUMENT');
+    x.order.СуммаДокумента--;
+    const account=x.order.БанковскийСчет_Key;
+    x.order.БанковскийСчет_Key=id();
+    await checkHeld('ONEC_DOCUMENT');
+    x.order.БанковскийСчет_Key=account;
+    x.bill.Аннулирован=true;
+    await checkHeld('ONEC_INVOICE');
+    x.bill.Аннулирован=false;
+    x.paid=10;
+    x.pending=1;
+    await checkHeld('ONEC_PAYMENT');
+    x.pending=0;
+    await db.query("UPDATE v2.queue SET due_at=now() WHERE target='bank' AND order_id=$1",[o.id]);
+    assert.equal((await api.tick(db)).state,'pending');
+    assert.equal(await version(),x.order.DataVersion);
+    assert.equal((await status(o)).reason,null);
+    assert.ok(await api.link(db,o.id));
+    assert.equal((await api.tick(db)).state,'idle');
+    assert.equal((await x.api.verify(db,o)).due,1602400);
+    assert.deepEqual(calls,[1602400]);
+    assert.equal(x.posts.length,4);
+  });
   await t.test('Неоднозначные данные останавливают только выбранный заказ',async()=>{
     for(const options of [{fee:100},{manual:true,lotId:id()},{duplicate:true}]){
       const x=fake(),o=await add(options);
@@ -314,6 +398,12 @@ test('Синтетические KM в изолированной очереди
     assert.equal((await x.api.runOnce(db)).state,'idle');
     assert.equal((await status(o)).reason,'ONEC_INTERRUPTED');
     assert.equal(x.posts.length,0);
+  });
+  await t.test('HTTP 403 останавливает обработчик без отправки и сообщает о паузе',async()=>{
+    let denials=0;
+    const api=onec.create(env,{fetch:async()=>new Response(null,{status:403}),onDenied:()=>denials++});
+    assert.equal((await api.runOnce(db)).state,'unavailable');
+    assert.equal(denials,1);
   });
   await t.test('Неполная выдача справочников гасит готовность без отправки',async()=>{
     const x=fake(),o=await add();

@@ -10,6 +10,10 @@ const valid=role=>typeof role==='string'&&Object.hasOwn(roles,role);
 const loginName=role=>valid(role)&&role!=='admin'?'shadow.'+role:'';
 const title=role=>valid(role)?roles[role]:'';
 const shopper=role=>role==='breeder'||role==='owner';
+// V1 stored all registered customers under one role. Only a single
+// purchasing context distinguishes an owner. This never activates an applicant.
+const legacyKindSQL="CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(details->>'kind') END";
+const legacyBuyerRole=kind=>shopper(kind)?kind:'breeder';
 const manager=role=>role==='manager'||role==='lead';
 const staff=role=>role==='admin'||manager(role);
 const home=role=>valid(role)?({
@@ -54,7 +58,7 @@ function allowed(role,path,post,query){
     /^\/(?:create\/[1-9]\d{0,9}|[0-9a-f-]{36})$/.test(route);
 }
 function visible(record,role){
-  return !!record&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole)||
+  return !!record&&!record.shopPricing?.issued&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole)||
     role==='manager'&&record.reviewRole==='manager');
 }
-module.exports={names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};
+module.exports={legacyKindSQL,legacyBuyerRole,names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};

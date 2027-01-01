@@ -77,6 +77,8 @@ async function load(ctx,key){
   }
   const state=number?access(ctx)&&site(store,store.get(number)):trial(store,uuid,session.role);
   if(!state)return null;
+  if(state.record?.shopPricing?.live&&(!orderAccess||!orders?.health?.().enabled))
+    return {...state,canEdit:false,canPay:false};
   if(!state.canPay)return state;
   const settings=await desk.terms?.settings()||configure({});
   const options=alternatives(settings,state.record.details.payment);
@@ -126,7 +128,8 @@ async function revise(ctx,{change,record,buyer}){
     s.linked&&(d.method!==before.method||before.orderWarehouse&&d.orderWarehouse!==before.orderWarehouse))
     return {error:conflict};
   if(s.record.shopPricing){
-    if(!ctx.orderAccess||!access(ctx)||buyer.id!==Number(s.record.buyerSubject.slice(1))||
+    const live=s.record.shopPricing.live===true;
+    if(!ctx.orderAccess||!(live?ctx.orders?.health?.().enabled:access(ctx))||buyer.id!==Number(s.record.buyerSubject.slice(1))||
        buyer.phone!==s.record.phone||!record.items.length||
        record.items.some(l=>!Number.isSafeInteger(l.unit)||l.unit<=0))return {error:conflict};
     // A concurrent edit must not silently omit a line waiting for a price.
@@ -144,6 +147,13 @@ async function revise(ctx,{change,record,buyer}){
     record.phone=buyer.phone;
     record.buyer=buyer.name;
     Object.assign(d,{buyer_phone:buyer.phone,buyerName:buyer.name,addr_note:before.addr_note,orderNote:before.orderNote});
+    if(live){
+      if(!require('./priceOrders').pending(s.record)||!ctx.valid())return {error:conflict};
+      const result=await ctx.orders.submit({channel:'desk',session:ctx.orderAccess,key:s.id,
+        buyer,record,snapshot:ctx.snapshot,pricing:s.record});
+      require('./priceOrders').issued(ctx.store,s.id);
+      return {url:result.path};
+    }
   }
   if(s.source==='ledger'){
     await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,record,buyer,snapshot:ctx.snapshot});

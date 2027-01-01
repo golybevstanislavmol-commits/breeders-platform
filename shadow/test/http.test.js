@@ -69,6 +69,33 @@ async function run(t){
   }
   return {url,call,store,password,account,expire:()=>{now+=31*60000}};
 }
+test('Готовность V2 ждёт локальные данные, последующий отказ 1С не отключает каталог',async t=>{
+  const store=openStore(':memory:',secret());
+  let snapshot,matched=false;
+  const srv=web({store,access:makeOwner('x').access,catalog:()=>snapshot,
+    status:()=>({independent:true,readOnly:matched,matched})});
+  await new Promise(resolve=>srv.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{srv.close();srv.closeAllConnections();store.close()});
+  const code=async path=>(await fetch('http://127.0.0.1:'+srv.address().port+path)).status;
+  assert.equal(await code('/live'),200);
+  assert.equal(await code('/health'),503);
+  matched=true;
+  assert.equal(await code('/health'),503);
+  snapshot={readOnly:true};
+  assert.equal(await code('/health'),200);
+  matched=false;
+  snapshot.stale=true;
+  assert.equal(await code('/health'),200);
+});
+
+test('Состояние источников только у администратора, без текста внешних ошибок',()=>{
+  const render=(role,last)=>require('../view').cjm({role,token:'token',status:{training:false},
+    stock:{last,fresh:false,at:'2026-12-30T08:05:43Z'},snapshot:{xmlAt:'2026-12-25T11:06:16+03:00',xmlSource:'cache'}});
+  assert.match(render('admin','HTTP403'),/30.12.2026, 11:05 МСК[\s\S]+HTTP 403[\s\S]+не подтверждена[\s\S]+сохранённая копия/);
+  assert.doesNotMatch(render('lead','HTTP403'),/Источники данных|HTTP 403/);
+  assert.doesNotMatch(render('admin','secret-response'),/secret-response/);
+});
+
 test('Закрытая карточка, поиск, запрет внешних POST, проба в копии, проверка версии и выход',async t=>{
   const {call,password,store}=await run(t);
   assert.equal(await call('/health',null,200),'ok');
@@ -205,7 +232,14 @@ test('Статика отмечена версией по содержимому
   const css=await fetch(url+path);
   assert.equal(css.status,200);
   assert.match(css.headers.get('cache-control'),/immutable/);
+  assert.equal(css.headers.get('content-encoding'),'gzip');
+  assert.equal(css.headers.get('vary'),'Accept-Encoding');
   const tag=css.headers.get('etag');
+  const raw=await fetch(url+path,{headers:{'Accept-Encoding':'gzip;q=0, identity','If-None-Match':tag}});
+  assert.equal(raw.status,200);
+  assert.equal(raw.headers.get('content-encoding'),null);
+  assert.notEqual(raw.headers.get('etag'),tag);
+  assert.equal(await raw.text(),await css.clone().text());
   assert.equal(path,'/style.css?v='+require('node:crypto').createHash('sha256').update(await css.text()).digest().readUIntBE(0,6));
   assert.equal((await fetch(url+path,{headers:{'If-None-Match':tag}})).status,304);
   for(const old of ['/style.css?v=123','/catalogClient.js']){

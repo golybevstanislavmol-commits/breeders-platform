@@ -77,3 +77,70 @@ test('Wrong KM cannot activate an otherwise ready pair of workers',async t=>{
   assert.equal((await ledger.status(db)).activated,false);
   assert.equal(s.health().enabled,false);
 });
+
+test('Лимиты обмена, приоритет сверки и продолжение активных платежей при отказе 1С',async t=>{
+  const {db,connect}=await fixture(t);
+  const conf={...env,V2_ORDER_MODE:'live',V2_PREVIOUS_EXCHANGE:'stopped',V2_FINAL_KM:'KM-000112'};
+  await ledger.heartbeat(db,'onec',true);
+  await ledger.heartbeat(db,'bank',true);
+  await ledger.activate(db,{confirmedStopped:true,finalNumber:conf.V2_FINAL_KM});
+  const ids=Array.from({length:20},(_,i)=>i+1),orders=[],paid=[],calls=[];
+  let reject='',beats=0,ticks=0,next,finished;
+  const timers={
+    setTimeout(fn,delay){assert.equal(delay,20000);next=fn;finished();return fn},
+    clearTimeout(){next=null}
+  };
+  const step=async fn=>{
+    const done=new Promise(resolve=>{finished=resolve});
+    const stop=fn();
+    await done;
+    return stop;
+  };
+  const adapters={connect,timers,onecApi:{install:require('../v2Onec').install,
+    create:(_,options)=>({ready:true,async heartbeat(client){
+      beats++;
+      if(reject==='onec')options.onDenied();
+      await ledger.heartbeat(client,'onec',!reject);
+      return !reject;
+    },async runOnce(){
+      if(orders.length===ids.length)return {state:'idle'};
+      calls.push('order');orders.push(ids[orders.length]);return {state:'done'};
+    }})},bankApi:{install:require('../v2Bank').install,create:(_,options)=>{
+      async function poll(){
+        ticks++;
+        if(reject==='bank'){options.onDenied();return {state:'checking'}}
+        if(paid.length===ids.length)return {state:'idle'};
+        calls.push('poll');paid.push(ids[paid.length]);return {state:'paid'};
+      }
+      return {ready:true,pollDue:poll,tick:async()=>{assert.equal(reject,'');return poll()}};
+    }}};
+  let service=await runtime.create(conf,adapters);
+  let stop=await step(service.start);
+  assert.deepEqual([calls[0],orders.length,paid.length],['poll',4,4]);
+  await step(next);
+  assert.deepEqual([orders.length,paid.length],[8,8]);
+  await stop();
+  assert.equal(next,null);
+  service=await runtime.create(conf,adapters);
+  stop=await step(service.start);
+  await step(next);await step(next);
+  assert.deepEqual(paid,ids);
+  assert.deepEqual(orders,ids);
+  assert.equal(service.health().oldest_seconds,0);
+  paid.length=12;
+  reject='onec';
+  await step(next);
+  assert.equal(service.health().enabled,false);
+  assert.deepEqual(service.health().paused,['onec']);
+  const prior=beats;
+  await step(next);
+  assert.equal(beats,prior);
+  assert.deepEqual(paid,ids);
+  reject='bank';
+  await step(next);
+  assert.deepEqual(service.health().paused,['onec','bank']);
+  const attempted=ticks;
+  await step(next);
+  assert.equal(ticks,attempted);
+  await stop();
+});

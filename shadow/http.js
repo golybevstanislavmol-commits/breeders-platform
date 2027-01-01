@@ -1251,7 +1251,9 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   // The acceptance case cannot reach the ledger or impersonate a real user.
   if(desk&&checkout&&orders)server.checkChanges=()=>{
     const snapshot=catalog();
-    if(!snapshot?.readOnly||snapshot.stale||!desk.health?.().fresh||!changes.prepared(orders))return null;
+    const stock=desk.health?.();
+    if(!snapshot?.readOnly||snapshot.stale||!(stock?.fresh||stock?.at)||!changes.prepared(orders))return null;
+    if(['waiting','catalog','registers'].includes(stock.stage))return null;
     return require('./deskCheck').check({desk,store,snapshot,checkout,editOnly:true});
   };
   if(checkout?.preflight)server.preflight=snapshot=>checkout.preflight(snapshot);

@@ -281,6 +281,25 @@ test('Проверка выпуска не публикует данные кл�
   assert.equal(ctx.store.trials().length,0);
 });
 
+test('Проверка кабинетов разделяет свои заказы и заказы коллег, включая отсутствие назначений',async t=>{
+  const ctx=fixture(t),{store}=ctx;
+  const checkout=require('../v2Checkout').checkout();
+  t.after(()=>checkout.close());
+  const base=store.get('17'),buyer={...base.related.buyer,role:'breeder',verified:[]};
+  const managers=[{id:10,name:'Сотрудник'},{id:11,name:'Коллега'}];
+  store.page(managers.map(({id},n)=>({id:String(17+n),events:[],related:{buyer},
+    order:{...base.order,id:17+n,onec_manager_id:id,created_at:new Date(2026,11,10+n).toISOString()}})));
+  store.publish({count:2,readOnly:true,source:'test'},new Date().toISOString());
+  for(const group of [managers,[]]){
+    const index=require('../history').compile({customers:[buyer],contacts:[],managers:group,
+      orders:[],owners:new Map()},store);
+    assert.equal(index.visible.length,2);
+    const flags=await require('../roleChecks').check({...ctx,checkout,index});
+    for(const role of ['manager','lead','admin'])assert.equal(flags[role+'Account'],true,role);
+  }
+  assert.equal(store.trials().length,0);
+});
+
 test('Проверка ролей учитывает XML, склад и действующий тариф для товара под обеспечение',async t=>{
   const ctx=fixture(t,true);
   const {desk,snapshot,store}=ctx;

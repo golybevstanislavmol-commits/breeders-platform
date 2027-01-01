@@ -1,6 +1,6 @@
 'use strict';
 // Fixed private acceptance case. Never expose an identity, raw message or
-// HTML. The V2 worker rolls back. A local sink replaces the trial writer.
+// HTML. The private quote is side-effect free. A local sink replaces the trial writer.
 const {randomUUID,randomBytes}=require('node:crypto');
 const lookup=require('./deskLookup');
 const repeats=require('./deskRepeat');

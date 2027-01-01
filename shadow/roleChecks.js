@@ -127,20 +127,40 @@ async function cartCheck(snapshot,identity,attach){
 
 function accountPage(role,store,snapshot,token,index){
   const profile={role,token,hasArchive:true,personal:{entries:[],favorites:[]},favorites:[]};
+  let orderViewer,expected;
+  if(staff(role)){
+    profile.reviewAccess=role!=='manager';
+    const rows=cabinets.feed(store,index,null,role);
+    if(role!=='admin'){
+      // Model an assigned employee, without logging in or issuing any credentials.
+      // An unassigned employee must see an empty personal list even in a busy team.
+      const row=rows.find(r=>/^u\d+$/.test(r.owner)&&index?.managers?.get(Number(r.owner.slice(1))));
+      if(row)orderViewer=require('./staffAssignment').orderViewer(index,
+        {role,identity:{live:true,role,id:row.owner.slice(1)}});
+      if(row&&!orderViewer)return false;
+    }
+    expected=(role==='admin'?rows:rows.filter(r=>r.owner===orderViewer?.key)).slice(0,3);
+  }
+  function personalOrders(body){
+    if(!expected)return true;
+    const rendered=body.split('class="ll-order-line"').slice(1);
+    return rendered.length===expected.length&&expected.every((r,i)=>
+      rendered[i].split('</li>')[0].includes('href="'+r.path+'"'));
+  }
   const pages={
     admin:['/roles','/team','/cjm','/applications'],
     lead:['/team','/applications','/manager/v2-orders','/profile'],
-    manager:['/applications','/manager/v2-orders','/profile'],
+    manager:['/manager/v2-orders','/profile'],
     applicant:['/application','/club'],
     breeder:['/profile','/favorites','/catalog','/cart','/purchases'],
     owner:['/profile','/favorites','/catalog','/cart','/purchases']
   };
-  return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
+  return dashboard.show({path:'/account',profile,store,index,orderViewer,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&releaseCopy(body)&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
       body.split('class="ll-nav"').length===2&&body.includes('data-home="'+role+'"')&&
       (role==='applicant'?pages[role].every(p=>body.split('href="'+p+'"').length===2):body.includes('Быстрый доступ'))&&
       body.includes('class="ll-welcome"')&&
-      (!staff(role)||!index?.visible?.length||body.includes('class="ll-order-line"'))&&
+      personalOrders(body)&&(role!=='manager'||!body.includes('href="/applications"'))&&
       body.includes('href="/history/report"')===(role==='lead'||role==='admin')&&
       (role==='admin'||!body.includes('href="/roles"')&&!body.includes('href="/cjm"'))&&
       (staff(role)||!body.includes('/manager/v2-orders')&&!body.includes('href="/orders/'))&&

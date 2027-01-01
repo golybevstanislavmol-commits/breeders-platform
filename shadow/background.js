@@ -29,7 +29,8 @@ function acceptance({server,sync,history,desk,status,access,store}){
         const result=await require('./roleChecks').check({desk,store,snapshot,status:state,
           checkout:require('./v2Checkout').checkout(),index:history.current()});
         const names=require('./roles').names;
-        return {roles:names.length,accounts:names.filter(role=>result[role+'Account']).length,
+        const missing=names.filter(role=>!result[role+'Account']);
+        return {roles:names.length,accounts:names.length-missing.length,missing,
           login:result.roleLogin,acting:result.previewRoles,exit:result.previewExit};
       }
     };

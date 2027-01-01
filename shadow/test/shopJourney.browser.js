@@ -1246,3 +1246,38 @@ test('Каталог и кабинет · смена страницы, отме�
     assert.deepEqual(errors,[]);
   }
 });
+
+test('Смена города в другой вкладке · предупреждение не перекрывает поиск, разные остатки не смешиваются',async t=>{
+  const {login,origin}=await shop(t);
+  for(const [role,mobile] of [['owner',true],['breeder',false]]){
+    const {page,press,errors}=await login(t,role,mobile);
+    const row=page.locator('.dc-buyer-row');
+    const before=await row.getAttribute('data-warehouse');
+    const other=await page.context().newPage();
+    await other.goto(origin+'/catalog');
+    const after=before==='СПБ'?'Варшавка':'СПБ';
+    let posts=0;
+    other.on('request',r=>{if(r.method()==='POST'&&r.url()===origin+'/shop-city')posts++});
+    await Promise.all([other.waitForNavigation(),other.locator('.shop-city select').selectOption(after)]);
+    assert.equal(await other.locator('.dc-buyer-row').getAttribute('data-warehouse'),after);
+    assert.equal(posts,1);
+    await other.close();
+    await page.bringToFront();
+    const search=page.locator('.dc-search [name=q]');
+    await search.fill('Корм');
+    const notice=page.locator('.dc-status').filter({hasText:'Город заказа изменился'});
+    await notice.waitFor();
+    assert.equal(await page.locator('#dc-suggestions').isVisible(),false);
+    const query=page.waitForResponse(r=>r.request().headers()['x-ll-catalog']==='list');
+    await press(page.locator('.dc-search [type=submit]'));
+    await query;
+    await notice.waitFor();
+    assert.equal(await row.getAttribute('data-warehouse'),before);
+    assert.equal(await page.locator('.dc-grid [data-item="4"]').count(),1);
+    await page.reload();
+    assert.equal(await row.getAttribute('data-warehouse'),after);
+    await search.fill('Шампунь');
+    await page.locator('#dc-suggestions a[href*="id=4"]').waitFor();
+    assert.deepEqual(errors,[]);
+  }
+});

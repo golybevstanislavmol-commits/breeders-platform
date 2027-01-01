@@ -193,7 +193,12 @@
 .dc-more{padding:13px;text-align:center;background:var(--dc-soft);border-radius:12px}
 .dc-empty p{margin-bottom:14px}
 .dc-excluded{margin-bottom:14px}
-.dc-status{position:sticky;z-index:8;top:85px;color:#834112;padding:10px 15px;background:#fff3df;border-radius:12px;box-shadow:0 2px 8px #1743630a}
+/* The catalog header scrolls with the page. A fixed header offset here
+   would place this notice over the search field on desktop. */
+#content > .dc-status{
+  position:sticky;z-index:8;top:4px;width:fit-content;max-width:100%;margin:4px auto 8px;
+  color:#834112;padding:10px 15px;background:#fff3df;border-radius:12px;box-shadow:0 2px 8px #1743630a
+}
 
 /* Product page. A change of pack replaces the active pane in place. */
 .dc-crumbs{
@@ -357,7 +362,7 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
 }
 @media(max-width:1023.98px){
   .dc-layout{grid-template-columns:minmax(0,1fr);gap:10px}
-  .dc-status{top:4px;font-size:13px}
+  #content > .dc-status{font-size:13px}
   .dc-note{font-size:13px;margin:4px 0 8px;line-height:1.4}
   .dc-note a{margin-left:4px}
   #ll-catalog .dc-grid.is-list .dc-card{grid-template-columns:100px minmax(0,1fr) 18% 13% 122px 38px;column-gap:10px}

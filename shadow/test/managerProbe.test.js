@@ -7,11 +7,12 @@ const {build}=require('../catalog');
 const {refresher}=require('../deskRefresh');
 const {preview}=require('../deskData');
 
-async function fixture(){
+async function fixture(xml=false){
   const stores=['Варшавка','Краснодар'];
   const products=Array.from({length:27},(_,idx)=>({
     id:idx+1,sku:idx===26?'34100028':String(20000+idx),cents:idx===26?0:10000,
     active:idx!==26,unpriced:idx===26,brand:'Лапа',name:'Private товар',pack:'17 кг',
+    ...(xml&&{xmlCatalog:{path:['Корма'],vendor:'Поставщик',features:[['Бренд','Лапа']]}}),
     linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
   }));
   const snapshot=build({source:'test',readOnly:true,expected:26,rows:products.slice(0,26),
@@ -63,6 +64,13 @@ test('Временная HTTP-сессия менеджера сверяет д�
   assert.equal(ctx.calls[0].ids.split(',').length,25);
   assert.deepEqual(ctx.store,before);
   assert.doesNotMatch(JSON.stringify(result),/private|manager|34100028|cookie|password|token|Варшавка|Краснодар/i);
+});
+
+test('Проверка менеджера принимает Бренд из param XML вместо vendor',async()=>{
+  const ctx=await fixture(true);
+  const result=await check(ctx);
+  assert.equal(result.ok,true,JSON.stringify(result));
+  assert.equal(result.filters,true);
 });
 
 test('Остановка при неполном зеркале, отзыве доступа, ошибке источника или расхождении остатков',async()=>{

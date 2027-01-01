@@ -32,11 +32,10 @@ function filtersFor(value){
 
 // Keep the raw vector, internal codes, sales quantities and settings out of
 // the published product objects. The entire cache expires with its snapshot.
-function prepare(snapshot,report={}){
+function prepare(snapshot,report={},manual=[]){
   const options=report.search||{};
   const rows=report.rows||snapshot.products;
-  const extra=(report.excluded||[]).filter(p=>p.unpriced&&p.linked);
-  const docs=[...rows,...extra].map(p=>({...p,features:catalogFacets.publicFeatures(p)}));
+  const docs=[...rows,...manual].map(p=>({...p,features:catalogFacets.publicFeatures(p)}));
   const cached={...index.create(docs,options),facets:catalogFacets.create(docs,rows.length,filtersFor(options.filters)),
     sold:options.sold||new Map(),scopes:new Map()};
   caches.set(snapshot,cached);
@@ -48,15 +47,15 @@ function prepare(snapshot,report={}){
 const cache=snapshot=>caches.get(snapshot)||(snapshot.stale&&caches.get(snapshot.products))||prepare(snapshot);
 // Share text indexes and admin filter settings but never a priced list.
 function inherit(source,copy){
-  caches.set(copy,{...cache(source),scopes:new Map()});
+  caches.set(copy,{...cache(source),includeManual:copy.products.some(p=>p.manualPrice),scopes:new Map()});
 }
 const settings=snapshot=>cache(snapshot).facets.settings();
 const configure=(snapshot,rows=[])=>cache(snapshot).facets.configure(rows);
 const facetsOf=(snapshot,id)=>cache(snapshot).facets.standard.get(id);
 const productNavigation=(snapshot,p)=>cache(snapshot).facets.productNavigation(p);
 function parse(snapshot,params,fields,desk=false){
-  const {facets}=cache(snapshot);
-  const f=facets.parse(params,C.parseFilters(fields),desk);
+  const {facets,includeManual}=cache(snapshot);
+  const f=facets.parse(params,C.parseFilters(fields),desk,includeManual);
   if(desk)f.filterDefs=facets.defs;
   return f;
 }
@@ -126,8 +125,8 @@ function fieldsFor(query){
 function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   const data=cache(snapshot);
   function run(request,parsed,smart=false,fix=false){
-    if(grouped)request=data.facets.storefrontFilters(request);
-    const filterDefs=grouped?data.facets.searchDefs(request):data.facets.defs;
+    if(grouped)request=data.facets.storefrontFilters(request,data.includeManual);
+    const filterDefs=grouped?data.facets.searchDefs(request,data.includeManual):data.facets.defs;
     const rank=request.q&&data.rank(all,request.q);
     const applied={...request,...(rank&&{rank}),...(grouped||data.facets.xml?{filterDefs}:{})};
     const matched=C.filterProducts(subset,applied,{withFacets});
@@ -177,7 +176,7 @@ function available(p,stock,stocks,warehouseId){
   const i=stores.indexOf(stock);
   return i<0?state===stock:counts?.[i]>0;
 }
-function search(snapshot,kind,query,stocks,warehouseId){
+function search(snapshot,kind,query,stocks,warehouseId,{withFacets=true}={}){
   const params=query instanceof URLSearchParams?query:new URLSearchParams(query);
   const fields=fieldsFor(params),f=parse(snapshot,params,fields);
   const {xml}=cache(snapshot).facets;
@@ -190,7 +189,7 @@ function search(snapshot,kind,query,stocks,warehouseId){
     if(photo==='yes'||photo==='no')return !!cover({image:p.cover,images:p.photos})===(photo==='yes');
     return true;
   }):rows;
-  const result=select(snapshot,all,f,{subset,grouped:true,withFacets:true});
+  const result=select(snapshot,all,f,{subset,grouped:true,withFacets});
   // Unpriced packs cannot be the cheapest representative of a group.
   const sorted=result.f.sort==='cheap'?result.list.filter(p=>p.price!=null).concat(result.list.filter(p=>p.price==null)):result.list;
   // A direct SKU link still offers its sibling packs. After filtering,
@@ -198,8 +197,9 @@ function search(snapshot,kind,query,stocks,warehouseId){
   const restricted=subset!==rows||bounds.some(k=>result.f[k])||
     Object.keys(cache(snapshot).facets.defs).some(k=>result.f[k]?.length);
   const list=cardsFor(sorted,restricted?sorted:rows);
-  return {...result,xml,list,total:list.length,filters:cache(snapshot).facets.filters,stops:xml?[]:C.weightStops(all),
-    groups:groups(snapshot,result.facets,result.f)};
+  return {...result,xml,list,total:list.length,restricted,
+    ...(withFacets&&{filters:cache(snapshot).facets.filters,stops:xml?[]:C.weightStops(all),
+      groups:groups(snapshot,result.facets,result.f)})};
 }
 function suggest(snapshot,kind,input,stocks,warehouseId){
   const f=C.parseFilters({q:input});

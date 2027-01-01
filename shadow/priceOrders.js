@@ -1,6 +1,7 @@
 'use strict';
 // Before cutover reuse the same encrypted, versioned Shadow orders and editor.
 const {normalize}=require('./deskPhone');
+const {createHash}=require('node:crypto');
 const warehouseLabel=require('../src/warehouseLabel');
 const number=r=>r.id.slice(0,8).toUpperCase();
 const pending=r=>!!r?.shopPricing&&r.items.some(l=>l.unit==null);
@@ -11,7 +12,16 @@ function save(store,{customer,actor,key,record}){
   if(!details.recipientOther)Object.assign(details,{recipientPhone:customer.phone,recipientName:customer.name});
   const order={...record,id:key,details,buyerSubject:subject,buyer:customer.name,phone:customer.phone,
     reviewRole:'manager',shopPricing:{actor:actor.id}};
-  if(!pending(order)||!store.saveTrial(order)){
+  // A previous checkout may have committed before the cart was cleared.
+  // Never overwrite edits or return another buyer's result on a retry.
+  const fingerprint=createHash('sha256').update(JSON.stringify(order)).digest('hex');
+  order.shopPricing.request=fingerprint;
+  const sameRequest=()=>{
+    const prior=store.trial?.(key);
+    return prior?.buyerSubject===subject&&prior.shopPricing?.actor===actor.id&&
+      prior.shopPricing.request===fingerprint&&prior.details.kind===details.kind;
+  };
+  if(!pending(order)||!store.saveTrial(order)&&!sameRequest()){
     throw Object.assign(Error('Проверьте список заказов. Эта форма уже использована.'),{public:true});
   }
   return {path:'/purchases?order=q'+key};

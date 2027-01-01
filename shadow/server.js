@@ -36,12 +36,19 @@ async function start(env){
   const file=validate(env);
   if(!fs.statSync('/data').isDirectory())throw Error('VOLUME');
   const mode=database.mode(env);
+  if(mode!=='v2'&&fs.existsSync(file+'.pg-v1'))throw Error('V2_STATE_RETIRED');
   const snapshot=mode==='v2'?await database.prepare(env):null;
   env=await require('./v2Settings').resolve(env,snapshot);
+  const endReaders=snapshot&&require('./source').enableReadPool(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA);
   const liveAccess=snapshot?require('./liveAccess').create(env):null;
   const sites=snapshot?require('./siteDatabase').create(env,snapshot):null;
   const kennel=sites?require('./kennel').create({connect:sites.connect,base:'https://'+env.RAILWAY_PUBLIC_DOMAIN,domain:'ligalap.ru'}):null;
-  const store=openStore(file,env.SHADOW_KEY);
+  const store=snapshot?await require('./statePostgres').create(env,snapshot,file,()=>{
+    // A projection without the owning PG session may not serve requests.
+    console.error('V2 storage session closed. Restart required.');
+    setTimeout(()=>process.exit(1),250).unref();
+  }):openStore(file,env.SHADOW_KEY);
+  if(store.summary)console.log('V2 storage '+JSON.stringify(store.summary));
   const history=env.SHADOW_MODE==='mirror'?require('./historySync').create(store,env):null;
   const orders=snapshot?await require('./v2Runtime').create(env,{archiveService:history,store}):null;
   if(snapshot&&env.V2_STAFF_IMPORT_URL&&env.V2_STAFF_IMPORT_URL!=='off'){
@@ -71,27 +78,27 @@ async function start(env){
     console.log('LigaLap ready. Source: '+mode);
     if(transfer)require('./v2Import').run(env,transfer)
       .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
-    if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())));
-    const mirror=sync.start(),inventory=desk?.start(({stage,last,phase,requests,success,fresh,source,at,cacheError,coverage})=>{
-      console.log('Inventory refresh '+JSON.stringify({stage,last,phase,requests,success,fresh,source,at,cacheError,products:coverage?.products,series:coverage?.series}));
-    }),archive=history?.start(),exchange=orders?.start();
-    const stopCheck=history&&snapshot&&require('./historyProbe').onReady(history,status,
-      env.V2_ORDER_MODE==='prepared'?server.checkChanges:null,
-      env.V2_ORDER_MODE==='prepared'?{store,catalog:sync.catalog,cache:photos}:null);
-    stop=()=>{stopCheck?.();return Promise.all([mirror(),inventory?.(),archive?.(),exchange?.()])};
+    stop=require('./background').start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access});
   });
+  let closing=false;
   async function shutdown(){
-    server.close();
-    if(stop)await stop();
-    server.closeAllConnections();
+    if(closing)return;
+    closing=true;
+    const idle=new Promise(resolve=>server.close(resolve));
+    await Promise.all([idle,stop?.()]);
     photos.close();
-    store.close();
+    await store.close();
+    if(endReaders)await endReaders();
   }
   process.once('SIGTERM',shutdown);process.once('SIGINT',shutdown);
 }
 if(require.main===module){
   const stop=()=>{console.error('Shadow startup or execution error. Check isolated service configuration.');process.exit(1)};
   process.on('uncaughtException',stop);process.on('unhandledRejection',stop);
-  start(process.env).catch(stop);
+  start(process.env).catch(error=>{
+    const message=String(error?.message||'');
+    const code=/^V2_[A-Z_]+$/.test(message)?message:/^[0-9A-Z]{5}$/.test(error?.code)?error.code:'configuration';
+    console.error('V2 startup failed '+code);stop();
+  });
 }
 module.exports={validate};

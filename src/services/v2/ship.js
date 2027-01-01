@@ -86,13 +86,19 @@ function resolveAddress(b,user,profile,errors){
   return {kennelId:kennel?.id||null,addressId,address,comment,addressLabel};
 }
 async function prepare(db,{iam,user},body={}){
+  const profile=await book(db,user.id,iam.kind);
+  const {cities}=await one(db,'SELECT cities FROM sku_config WHERE id FOR SHARE');
+  const cfg=await settings(db,true);
+  return resolve({iam,user},body,{profile,cities,cfg});
+}
+
+// Keep field validation and recipient handling identical for a stored
+// address book and for a prevalidated profile passed in by the V2 desk.
+function resolve({iam,user},body,{profile,cities,cfg}){
   const errors=[];
   const fields=['method','date','desiredDate','point','payment','wish','contact','recipient','recipientName','recipientPhone',
     'saveRecipient','orderNote','addressLabel','addressBase','addressId','kennelBase','kennelId','comment',...Object.keys(addressFields)];
   if(fields.some(k=>body[k]!=null&&typeof body[k]!=='string')) errors.push('Обновите форму оформления заказа.');
-  const profile=await book(db,user.id,iam.kind);
-  const {cities}=await one(db,'SELECT cities FROM sku_config WHERE id FOR SHARE');
-  const cfg=await settings(db,true);
   const {prefs,recipients}=profile;
   const payments=cfg.payments.filter(p=>p[iam.kind]);
   const points=cfg.points.filter(p=>p.enabled&&p.effective_warehouse);
@@ -202,5 +208,5 @@ async function remember(db,{user,iam},d,q){
     ON CONFLICT(user_id,kind) DO UPDATE SET method=EXCLUDED.method,point=EXCLUDED.point,payment=EXCLUDED.payment`,
     [uid,iam.kind,d.method,d.point?.point,d.payment.key]);
 }
-module.exports={prepare,quote,remember,runs,pickup,payChoice,contacts,book,settings,contactsList,
+module.exports={prepare,resolve,quote,remember,runs,pickup,payChoice,contacts,book,settings,contactsList,
   suggestions,addressStamp,saveAddress,rememberRecipient,addressLabel,addressFields,clean,text,phone,one,list};

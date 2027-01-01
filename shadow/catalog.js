@@ -1,5 +1,6 @@
 'use strict';
 const {photos,cover}=require('./catalogPhotos');
+const {zero}=require('../src/onec/identity');
 // Private data for the isolated V2 database. Never serialize 1C identities
 // into a storefront, readiness response or any browser payload.
 const packages=new WeakMap();
@@ -8,6 +9,25 @@ const ready=snapshot=>!!snapshot?.readOnly&&!snapshot.stale&&packages.has(snapsh
 function forCheckout(snapshot){
   if(!ready(snapshot))throw Error('catalog_unavailable');
   return packages.get(snapshot);
+}
+
+// The picker, storefront and XML filters share exactly the same manual packs.
+// Keep the raw package projection for inventory and the final order checks.
+const allowed=new WeakMap();
+function selectable(snapshot){
+  const packs=forCheckout(snapshot);
+  if(!allowed.has(packs)){
+    const seen=new Set();
+    allowed.set(packs,packs.filter(({id,cents,item,unit,factor,active,sku,name})=>{
+      if(!Number.isSafeInteger(id)||id<1||seen.has(id)||!Number.isSafeInteger(cents)||cents<0)return false;
+      if(item===zero||unit===zero||!Number.isSafeInteger(+factor)||factor<1||factor>1000000)return false;
+      if(cents>0&&!active)return false;
+      if(!cents&&(typeof sku!=='string'||!sku.trim()||[sku,name].some(v=>/архив|^\s*del[-\s]/i.test(v))))return false;
+      seen.add(id);
+      return true;
+    }));
+  }
+  return allowed.get(packs);
 }
 
 // Both previews deliberately use the wholesale amount on the V1 package.
@@ -44,7 +64,13 @@ function build(report,source,now){
     ...(!p.cents&&{photos:photos(p),boxSize:boxes.size(p)}),
     active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
   })));
-  require('./catalogSearch').prepare(snapshot,report);
+  const manual=new Set(selectable(snapshot).filter(p=>!p.cents).map(p=>p.id));
+  // The raw feed report still counts unpriced offers as excluded. Once
+  // admitted to the order form they must not also look discontinued.
+  if(manual.size)excluded.forEach((p,i)=>{
+    if(manual.has(report.excluded[i].id))p.manualPrice=true;
+  });
+  require('./catalogSearch').prepare(snapshot,report,unpriced.filter(p=>manual.has(p.id)));
   return snapshot;
 }
 
@@ -101,18 +127,18 @@ const expanded=new WeakMap();
 function orderable(source){
   if(!ready(source))return source;
   if(expanded.has(source))return expanded.get(source);
-  const manual=new Set(require('./deskLookup').catalog(source).filter(p=>p.manualPrice).map(p=>p.id));
-  if(!manual.size){expanded.set(source,source);return source}
+  if(source.products.some(p=>p.manualPrice))return source;
+  const manual=selectable(source).filter(p=>!p.cents);
+  if(!manual.length){expanded.set(source,source);return source}
   const products=source.products.slice();
-  for(const p of forCheckout(source)){
-    if(!manual.has(p.id))continue;
-    manual.delete(p.id);
+  for(const p of manual){
     const {id,sku,brand,name,pack,barcode,category,pet,features,cover,variant_group,in_stock,boxSize}=p;
     products.push({id,sku,brand,name,pack,barcode,category,pet,features,cover,variant_group,in_stock,
       photos:p.photos||[],boxSize,linked:true,manualPrice:true,owner:null,breeder:null});
   }
   const copy=withPrices(source,products);
+  copy.excluded=source.excluded.filter(p=>!p.manualPrice);
   expanded.set(source,copy);
   return copy;
 }
-module.exports={orderable,build,summary,mediaSample,skuCounts,forCheckout,ready,withPrices};
+module.exports={orderable,build,summary,mediaSample,skuCounts,forCheckout,selectable,ready,withPrices};

@@ -1,0 +1,258 @@
+'use strict';
+
+// V2 is the sole durable store. Reuse the synchronous query/index code in
+// store.js as an in-process read model. Never open the old volume for writing.
+// A dedicated PG session owns the projection for its entire lifetime.
+const {DatabaseSync}=require('node:sqlite');
+const fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
+const {cipher,openStore}=require('./store');
+const {transaction}=require('./v2Ledger');
+const target=require('./v2Database');
+
+const layout=[
+  ['meta','state_meta','k text,v text',1],
+  ['current','state_orders','id bigint,version integer,changed text,digest text,data bytea,gone integer,differs integer,linked integer,due bigint,failed integer,draft bytea?',1],
+  ['versions','state_versions','id bigint,version integer,changed text,data bytea,gone integer,differs integer',2],
+  ['desk_trials','state_trials','id text,created bigint,data bytea,rowid bigint',1],
+  ['desk_changes','state_changes','id bigint,data bytea',1],
+  ['shadow_profiles','state_profiles','name text,data bytea',1],
+  ['shadow_sessions','state_sessions','id text,login text?,expires bigint,data bytea',1]
+].map(([name,table,config,n])=>{
+  const cols=config.split(',').map(def=>def.split(' ')[0]);
+  const keys=cols.slice(0,n);
+  const schema=config.split(',').map(s=>s.endsWith('?')?s.slice(0,-1):s+' NOT NULL').join(',');
+  const fields=cols.join(','),pk=keys.join(',');
+  const rest=cols.slice(n).map(k=>k+'=excluded.'+k).join(',');
+  return {name,table:'v2.'+table,schema,fields,cols,keys,pk,rest,
+    big:new Set(config.split(',').filter(c=>c.endsWith(' bigint')).map(c=>c.split(' ')[0]))};
+});
+function requireState(ok,reason='V2_STATE_MISMATCH'){if(!ok)throw Error(reason)}
+function normalize(spec,row){
+  for(const k of spec.big){
+    const value=Number(row[k]);
+    requireState(Number.isSafeInteger(value));
+    row[k]=value;
+  }
+  return row;
+}
+function validate(spec,row,open){
+  const {name}=spec;
+  if(name==='meta')return;
+  let label;
+  if(name==='current'||name==='versions'){
+    label='order/'+row.id+'/'+row.version;
+    if(row.draft)open('draft/'+label,row.draft);
+  }else if(name==='shadow_profiles')label='shadow-profile/'+row.name;
+  else if(name==='shadow_sessions')label='session/v1/'+row.id+'/'+row.expires;
+  else label=(name==='desk_trials'?'desk-trial/':'desk-change/')+row.id;
+  open(label,row.data);
+}
+function checkSource(local,hash,origin){
+  const value=k=>local.prepare('SELECT v FROM meta WHERE k=?').get(k)?.v;
+  requireState(value('check')===hash('ll-shadow/v1')&&value('source')===origin,'V2_STATE_SOURCE');
+}
+function same(spec,a,b){
+  return !!a&&spec.cols.every(k=>a[k] instanceof Uint8Array?
+    b[k] instanceof Uint8Array&&Buffer.from(a[k]).equals(b[k]):a[k]===b[k]);
+}
+async function put(db,spec,rows,update){
+  if(!rows.length)return;
+  const params=[];
+  const values=rows.map(r=>'('+spec.cols.map(k=>'$'+params.push(r[k])).join(',')+')');
+  const result=await db.query('INSERT INTO '+spec.table+' ('+spec.fields+') VALUES '+values.join(',')+
+    (update?' ON CONFLICT('+spec.pk+') DO UPDATE SET '+spec.rest:''),params);
+  requireState(result.rowCount===rows.length);
+}
+async function seed(db,legacy,spec){
+  let batch=[],bytes=0;
+  for(const r of legacy.prepare('SELECT '+spec.fields+' FROM '+spec.name).iterate()){
+    batch.push(r);bytes+=r.data?.length||0;
+    if(batch.length===100||bytes>=2*1024*1024){
+      await put(db,spec,batch,false);
+      batch=[];bytes=0;
+    }
+  }
+  await put(db,spec,batch,false);
+}
+// Read every stored byte back, including all historical revisions, session
+// bindings, previous edits, drafts and tombstones. Keep peak memory bounded.
+async function hydrate(db,cache,legacy,spec,open){
+  const {name,fields,cols,keys,table,pk}=spec;
+  const compare=legacy?.prepare('SELECT '+fields+' FROM '+name+' WHERE '+keys.map(k=>k+'=?').join(' AND '));
+  const insert=cache.prepare('INSERT INTO '+name+' ('+fields+') VALUES ('+cols.map(()=>'?').join(',')+')');
+  await db.query('DECLARE state_rows NO SCROLL CURSOR FOR SELECT '+fields+' FROM '+table+' ORDER BY '+pk);
+  let count=0;
+  while(true){
+    const {rows}=await db.query('FETCH FORWARD 100 FROM state_rows');
+    for(const raw of rows){
+      const r=normalize(spec,raw);
+      if(compare)requireState(same(spec,compare.get(...keys.map(k=>r[k])),r));
+      validate(spec,r,open);
+      insert.run(...cols.map(k=>r[k]));
+      count++;
+    }
+    if(rows.length<100)break;
+  }
+  await db.query('CLOSE state_rows');
+  if(legacy)requireState(legacy.prepare('SELECT count(*) n FROM '+name).get().n===count);
+  requireState(cache.prepare('SELECT count(*) n FROM '+name).get().n===count);
+  return count;
+}
+
+async function bootstrap(db,cache,{file,secret,origin,destination}){
+  const {hash,open}=cipher(secret);
+  const stamp=hash(['state/v1',origin,destination]);
+  const marker=file+'.pg-v1';
+  const bound=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker,'utf8')):null;
+  let legacy;
+  try{
+    return await transaction(db,async()=>{
+      await db.query(`CREATE TABLE IF NOT EXISTS v2.state_manifest(
+        singleton boolean PRIMARY KEY CHECK(singleton), migration uuid NOT NULL, binding text NOT NULL,
+        counts jsonb NOT NULL, imported_at timestamptz NOT NULL DEFAULT now(),
+        batch bigint NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now())`);
+      const {rows:[saved]}=await db.query('SELECT migration,binding,batch,counts FROM v2.state_manifest WHERE singleton FOR UPDATE');
+      const migration=saved?.migration||randomUUID();
+      if(saved)requireState(saved.binding===stamp&&(!bound||bound.migration===migration&&Number(saved.batch)>=bound.batch),'V2_STATE_BINDING');
+      else{
+        // Losing a DB or restoring a pre-migration backup must never replay
+        // the retired copy over newly accepted data.
+        requireState(bound===null&&fs.existsSync(file),'V2_STATE_MISSING');
+        legacy=new DatabaseSync(file,{readOnly:true,enableDoubleQuotedStringLiterals:false});
+        legacy.exec('PRAGMA trusted_schema=OFF; BEGIN');
+        requireState(legacy.prepare('PRAGMA quick_check').get().quick_check==='ok','V2_STATE_INTEGRITY');
+        checkSource(legacy,hash,origin);
+      }
+      const counts={};
+      cache.exec('BEGIN; DELETE FROM meta');
+      for(const spec of layout){
+        if(legacy){
+          await db.query('CREATE TABLE '+spec.table+' ('+spec.schema+',PRIMARY KEY('+spec.pk+'))');
+          await seed(db,legacy,spec);
+        }
+        counts[spec.name]=await hydrate(db,cache,legacy,spec,open);
+        if(saved)requireState(saved.counts[spec.name]===counts[spec.name],'V2_STATE_INCOMPLETE');
+      }
+      checkSource(cache,hash,origin);
+      cache.exec('COMMIT');
+      if(legacy)await db.query('INSERT INTO v2.state_manifest(singleton,migration,binding,counts) VALUES(true,$1,$2,$3)',
+        [migration,stamp,counts]);
+      return {summary:{phase:legacy?'imported':'restored',counts,batch:Number(saved?.batch||0)},
+        marker,migration,bound};
+    });
+  }finally{legacy?.close()}
+}
+
+// TEMP triggers participate in the same transactions as the read model, also
+// catching profile cleanup on session deletion. Only committed keys are read.
+function tracking(local){
+  local.exec('CREATE TEMP TABLE dirty(t INTEGER, a, b)');
+  const access=layout.map(({name,fields,keys},t)=>{
+    for(const action of ['INSERT','UPDATE','DELETE']){
+      const src=action==='DELETE'?'old':'new';
+      local.exec('CREATE TEMP TRIGGER track_'+t+'_'+action+' AFTER '+action+' ON '+name+
+        ' BEGIN INSERT INTO dirty VALUES('+t+','+src+'.'+keys[0]+','+(keys[1]?src+'.'+keys[1]:'null')+'); END');
+    }
+    return local.prepare('SELECT '+fields+' FROM '+name+' WHERE '+keys.map(k=>k+'=?').join(' AND '));
+  });
+  const keys=local.prepare('SELECT DISTINCT t,a,b FROM dirty');
+  const clear=local.prepare('DELETE FROM dirty');
+  const dirty=local.prepare('SELECT 1 FROM dirty LIMIT 1');
+  return {
+    dirty:()=>!!dirty.get(),
+    take(){
+      const batch=new Map();
+      for(const {t,a,b} of keys.all()){
+        const spec=layout[t],ids=spec.keys.length===2?[a,b]:[a];
+        const row=access[t].get(...ids);
+        if(!batch.has(spec))batch.set(spec,{save:[],remove:[],
+          count:local.prepare('SELECT count(*) n FROM '+spec.name).get().n});
+        const changes=batch.get(spec);
+        if(row)changes.save.push(row);
+        else changes.remove.push(ids);
+      }
+      clear.run();
+      return batch;
+    }
+  };
+}
+// A small watermark on the volume prevents accepting a stale PG restore
+// silently. It contains no profile or order content. If interrupted between
+// COMMIT and rename the database may be newer, never the reverse.
+function mark(marker,migration,batch){
+  const temp=marker+'.new';
+  fs.writeFileSync(temp,JSON.stringify({migration,batch}),{mode:0o600,flush:true});
+  fs.renameSync(temp,marker);
+}
+async function persist(db,batch,migration){
+  await transaction(db,async()=>{
+    const counts={};
+    for(const [spec,{save,remove,count}] of batch){
+      counts[spec.name]=count;
+      for(const ids of remove)await db.query('DELETE FROM '+spec.table+' WHERE '+
+        spec.keys.map((k,i)=>k+'=$'+(i+1)).join(' AND '),ids);
+      for(let i=0;i<save.length;i+=100)await put(db,spec,save.slice(i,i+100),true);
+    }
+    const result=await db.query('UPDATE v2.state_manifest SET counts=counts||$2::jsonb,batch=batch+1,updated_at=now() WHERE singleton AND migration=$1',[migration,counts]);
+    requireState(result.rowCount===1);
+  });
+}
+
+async function attach(db,{file,secret,origin,destination,onFatal}){
+  let cache,store,failed=false,closed=false,timer;
+  const fatal=()=>{
+    if(failed||closed)return;
+    failed=true;
+    clearInterval(timer);
+    onFatal?.();
+  };
+  db.on('error',fatal);
+  db.on('end',fatal);
+  try{
+    const lock=await db.query('SELECT pg_try_advisory_lock(17492673,217) AS ok');
+    requireState(lock.rows[0].ok,'V2_STATE_BUSY');
+    store=openStore(':memory:',secret,{onProjection:database=>{cache=database}});
+    const {summary,marker,migration,bound}=await bootstrap(db,cache,{file,secret,origin,destination});
+    if(!bound||bound.batch!==summary.batch)mark(marker,migration,summary.batch);
+    const queue=tracking(cache);
+    let tail=null;
+    function drain(){
+      if(failed||closed)throw Error('V2_STATE_OFFLINE');
+      if(!queue.dirty())return tail;
+      const batch=queue.take();
+      const after=tail||Promise.resolve();
+      const write=after.then(async()=>{
+        await persist(db,batch,migration);
+        mark(marker,migration,++summary.batch);
+        for(const [spec,change] of batch)summary.counts[spec.name]=change.count;
+      });
+      tail=write;
+      write.then(()=>{
+        if(tail===write)tail=null;
+      },fatal);
+      return write;
+    }
+    // Background scans do not have an HTTP response to wait on.
+    timer=setInterval(()=>{if(!failed&&!closed)drain()},1000);
+    timer.unref();
+    const close=store.close;
+    return Object.assign(store,{summary,drain,available:()=>!failed&&!closed,
+      async close(){
+        clearInterval(timer);
+        try{if(!failed)await drain()}
+        finally{closed=true;close();await db.end().catch(()=>{})}
+      }});
+  }catch(e){
+    closed=true;
+    store?.close();
+    await db.end().catch(()=>{});
+    throw e;
+  }
+}
+async function create(env,snapshot,file,onFatal){
+  requireState(target.mode(env)==='v2'&&snapshot?.destination===require('./source').sourceId(env.SHADOW_LIVE_URL));
+  return attach(await target.openClient(env),{file,secret:env.SHADOW_KEY,origin:snapshot.origin,
+    destination:snapshot.destination,onFatal});
+}
+module.exports={create,attach};

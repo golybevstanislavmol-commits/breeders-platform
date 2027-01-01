@@ -2,10 +2,9 @@
 
 const {buyerOf,priorAddresses}=require('./v2Checkout');
 const {normalize:phone}=require('./deskPhone');
-const {forCheckout}=require('./catalog');
+const {selectable}=require('./catalog');
 const {cover}=require('./catalogPhotos');
 const {stores}=require('../src/cities');
-const {zero}=require('../src/onec/identity');
 const C=require('../src/catalog');
 const {norm}=require('../src/search');
 const search=require('./catalogSearch');
@@ -127,25 +126,18 @@ const catalogs=new WeakMap();
 function catalog(snapshot){
   // The checkout allow-list is stricter than the preview. Revalidate even
   // for a cached snapshot, since a subsequent sync may have marked it stale.
-  const allowed=forCheckout(snapshot);
+  const allowed=selectable(snapshot);
   if(catalogs.has(snapshot))return catalogs.get(snapshot);
   const shown=new Map(snapshot.products.map(p=>[p.id,p]));
-  const items=[],seen=new Set();
+  const items=[];
   for(const pack of allowed){
     const {id,sku,brand,name,cents}=pack;
-    if(!Number.isSafeInteger(id)||id<1||seen.has(id)||!Number.isSafeInteger(cents)||cents<0)continue;
-    // The same eligibility as deskData.validate and V2 ordManual: a verified
-    // pack without a price can be quoted, but never a deleted archive row.
-    if(pack.item===zero||pack.unit===zero||!Number.isSafeInteger(+pack.factor)||pack.factor<1||pack.factor>1000000)continue;
-    if(cents>0&&!pack.active)continue;
-    if(!cents&&(!text(sku)||[sku,name].some(v=>/архив|^\s*del[-\s]/i.test(v))))continue;
     const details=shown.get(id)||pack;
     const item={id,sku,brand,name,pack:pack.pack,barcode:details.barcode,
       price:cents/100,manualPrice:cents===0,sort:items.length,
       image:cover({image:details.cover,images:details.photos}),in_stock:details.in_stock};
     Object.defineProperty(item,'sold',{value:search.popularity(snapshot,id)});
     item.facets=search.facetsOf(snapshot,item.id);
-    seen.add(id);
     items.push(item);
   }
   catalogs.set(snapshot,items);

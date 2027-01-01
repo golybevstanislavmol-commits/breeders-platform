@@ -11,8 +11,8 @@ const access=require('../liveAccess');
 const ledger=require('../v2Orders');
 const shop=require('../shop');
 
-// Local PGlite and the real network-isolated checkout worker. The clock for
-// the campaign advances independently of the worker and cutover heartbeats.
+// Local PGlite as a ledger fixture. The stateless quote and the transaction
+// that accepts it check the campaign independently.
 test('Скидка покупателя проходит через расчёт V2 и проверяется повторно при записи заказа',async t=>{
   const db=await openMemory(),engine=checkout();
   t.after(async()=>{await engine.close();await db.close()});
@@ -104,7 +104,7 @@ test('Скидка покупателя проходит через расчёт
   const receipt=await require('../v2Receipts').receipt(db,orderAccess,success.key,env,session.token);
   assert.match(receipt.rendered,/289,05 ₽/);
 
-  // The price changes after the worker returned, but before the ledger check.
+  // The price changes after quoting, but before the ledger check.
   await add();
   expireAtCommit=true;
   const failed=await submit();
@@ -116,7 +116,7 @@ test('Скидка покупателя проходит через расчёт
   assert.equal(Number((await one('SELECT count(*) n FROM v2.orders')).n),1);
   assert.equal(Number((await one('SELECT count(*) n FROM v2.queue')).n),1);
 
-  // Same worker, same catalogue. The temporary discounted price must be gone.
+  // Same catalogue. The temporary discounted price must be gone.
   expireAtCommit=false;
   await accept(/Ранее в корзине · 96,35 ₽<\/small>\s*<small>107,05 ₽ × 1/);
   const retry=await submit();

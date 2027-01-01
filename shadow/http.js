@@ -67,7 +67,7 @@ function parseDraft(b){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now}){
+function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now,legacyCheckout}){
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
@@ -169,7 +169,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     res.setHeader('X-Robots-Tag','noindex, nofollow');
     res.setHeader('X-Content-Type-Options','nosniff');
     let preview,renew,productPhotos=false;
-    function send(code,body='',type='text/html'){
+    function send(code,body='',type='text/html',receipt){
       // All pages need the local logo and tab icon. Only product views need the external photo hosts.
       if(type==='text/html'&&!res.getHeader('Content-Security-Policy').includes('img-src '))res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
         "; img-src 'self'"+(productPhotos?' '+imgSrc:''));
@@ -178,10 +178,30 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       if(type==='text/html'&&typeof body==='string')body=versionAssets(body);
       // A late response must not overwrite a subsequent login/logout cookie.
       if(renew&&code>=200&&code<400&&!res.hasHeader('Set-Cookie'))renew();
-      res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
+      const finish=()=>{
+        if(!res.destroyed&&!res.headersSent){
+          res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
+        }
+      };
+      // Never confirm a profile, address, cart, session or trial mutation
+      // before its PostgreSQL transaction is durable.
+      const offline=()=>{
+        if(!res.destroyed&&!res.headersSent){
+          res.removeHeader('Set-Cookie');
+          // A durable ledger receipt is still valid if a subsequent local
+          // preference or cart change could not be persisted.
+          if(/^\/v2\/orders\/[a-f0-9-]{36}$/.test(code===303?res.getHeader('Location'):receipt))return finish();
+          res.removeHeader('Location');
+          res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8'});
+          res.end('Не удалось подтвердить сохранение. Проверьте данные перед повтором.');
+        }
+      };
+      let pending;
+      try{pending=store.drain?.()}catch{return offline()}
+      return pending?pending.then(finish,offline):finish();
     }
     function redirect(to){
-      res.setHeader('Location',to);send(303);
+      res.setHeader('Location',to);return send(303);
     }
     if(req.method==='GET'&&path==='/health')return send(200,'ok','text/plain');
     const sub=!!publicHost&&!!kennel?.subdomain?.(host);
@@ -1062,7 +1082,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const u=new URL(path,'http://localhost'),route=u.pathname.slice(v2.base.length);
       const lookup=require('./deskLookup'),deskView=require('./desk');
       const current=()=>session===sessions.get(sid)&&session.expires>clock();
-      const json=(data,status=200)=>current()?send(status,JSON.stringify(data),'application/json'):send(403);
+      const json=(data,status=200,receipt)=>current()?send(status,JSON.stringify(data),'application/json',receipt):send(403);
       try{
         if(post&&route==='/payment-method'&&!training)
           return await changes.payment({store,desk,orders,session,orderAccess,valid:current},b,send,redirect);
@@ -1099,7 +1119,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(post&&route==='/new'){
           const ctx={session,orderAccess,orders,sid,store,desk,snapshot,b,discounts:discounts(),checkout,archiveService:history,valid:current};
           const data=await deskView.submit({...ctx,revise:input=>changes.revise(ctx,input)});
-          return json(data,data.error?409:200);
+          return json(data,data.error?409:200,!data.error&&data.url);
         }
         if(post)return json({error:'Откройте новую форму заказа.'},409);
         const match=route.match(/^\/create\/([1-9]\d{0,9})$/);
@@ -1143,7 +1163,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         return json({error:'Не удалось проверить заказ. Попробуйте ещё раз.'},503);
       }
     }
-    if(checkout&&path.startsWith(v2.base+'/')){
+    if(legacyCheckout&&checkout&&path.startsWith(v2.base+'/')){
       if(orders&&orderAccess)return send(404);
       const match=path.match(/^\/manager\/v2-orders\/create\/([1-9]\d{0,9})\?from=([1-9]\d{0,14})(?:&attempt=([0-9a-f-]{36}))?$/);
       if(!match){
@@ -1160,7 +1180,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; script-src 'self'; connect-src 'self'");
       let result;
       try{
-        result=await checkout.create({snapshot,buyer,orderAccess,token:t,sessionID:sid,body:b,attempt:match[3]});
+        result=await legacyCheckout.create({snapshot,buyer,orderAccess,token:t,sessionID:sid,body:b,attempt:match[3]});
       }catch{return send(503,'Оформление временно недоступно. Обновите страницу.','text/plain')}
       if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
       if(result.order){
@@ -1218,7 +1238,14 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     return redirect('/orders/'+id);
   }
   const server=http.createServer({requestTimeout:15000,headersTimeout:10000},(req,res)=>{
-    handle(req,res).catch(()=>{if(!res.headersSent)res.writeHead(500);res.end()});
+    if(store.available&&!store.available()){res.writeHead(503);return res.end()}
+    handle(req,res).catch(()=>{
+      if(!res.headersSent){
+        res.removeHeader('Set-Cookie');res.removeHeader('Location');
+        res.writeHead(500);
+      }
+      res.end();
+    });
   });
   // Prepared mode alone may exercise the existing private order check.
   // The acceptance case cannot reach the ledger or impersonate a real user.
@@ -1227,7 +1254,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(!snapshot?.readOnly||snapshot.stale||!desk.health?.().fresh||!changes.prepared(orders))return null;
     return require('./deskCheck').check({desk,store,snapshot,checkout,editOnly:true});
   };
-  server.on('close',()=>checkout?.close());
+  if(checkout?.preflight)server.preflight=snapshot=>checkout.preflight(snapshot);
+  server.on('close',()=>{checkout?.close();legacyCheckout?.close()});
   return server;
 }
 module.exports={web};

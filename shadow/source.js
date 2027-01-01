@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { Client } = require('pg');
+const { Client, Pool } = require('pg');
 
 // This process never imports the storefront pool, migrations, queue or jobs.
 // Parse into explicit pg fields: query-string keys must never become pg options.
@@ -245,12 +245,24 @@ function header(row) {
 
 class MirrorWriteError extends Error {}
 
+// Only the configured read source can use this bounded pool. A different URL
+// (including a one-off import) or certificate always gets its own connection.
+let reader;
+function enableReadPool(url,ca){
+  if(reader)throw Error('source_pool');
+  const pool=new Pool({...connection(url,ca),max:6,idleTimeoutMillis:30000,maxLifetimeSeconds:300});
+  pool.on('error',()=>console.warn('V2 idle reader disconnected'));
+  reader={url,ca,pool};
+  return async()=>{if(reader?.pool===pool)reader=null;await pool.end()};
+}
 async function readOnly(url, ca, work) {
-  const db = new Client(connection(url, ca));
-  let disconnected = false;
-  db.on('error', () => { disconnected = true; });
+  const pool=reader&&reader.url===url&&reader.ca===ca&&reader.pool;
+  let db,disconnected=false,rolledBack=false;
+  const disconnect=()=>{disconnected=true};
   try {
-    await db.connect();
+    db=pool?await pool.connect():new Client(connection(url, ca));
+    db.on('error',disconnect);
+    if(!pool)await db.connect();
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const { rows: [mode] } = await db.query(`SELECT current_setting('transaction_read_only') AS ro,
       current_setting('transaction_isolation') AS isolation`);
@@ -258,6 +270,7 @@ async function readOnly(url, ca, work) {
     const result = await work(db);
     await db.query('ROLLBACK');
     if (disconnected) throw Error('source_closed');
+    rolledBack=true;
     return result;
   } catch (error) {
     if (error instanceof MirrorWriteError) throw error.cause;
@@ -265,7 +278,10 @@ async function readOnly(url, ca, work) {
     throw Error(['source_schema','source_mode'].includes(error.message) ? error.message : 'source_read');
   } finally {
     // A failed read or interrupted mirror write also discards its transaction.
-    await db.end().catch(() => {});
+    if(pool&&db){
+      db.removeListener('error',disconnect);
+      db.release(!rolledBack||disconnected);
+    }else if(db)await db.end().catch(()=>{});
   }
 }
 
@@ -434,4 +450,4 @@ async function readCatalog(url,{ca,search=false}={}){
     return {rows,excluded,...totals,readOnly:true,source:sourceId(url),...(search&&{search:options})};
   });
 }
-module.exports = { scan, sourceId, readOwner, scanArchive, readCatalog, readOnly, connection };
+module.exports = { enableReadPool, scan, sourceId, readOwner, scanArchive, readCatalog, readOnly, connection };

@@ -631,3 +631,110 @@ test('Подтверждение актуальной цены не позвол
     assert.equal(session.shop.lines.get(11).unit,p[session.role]);
   }
 });
+
+// Each tab gets a separate form token but shares one encrypted cart. The
+// ledger accepts a given checkout key only once, even after a lost response.
+function durableCart(){
+  const {create}=require('../savedCart');
+  const f=fixture(),{ctx,session,snapshot}=f;
+  const profiles=new Map(),orders=new Map(),attempts=[];
+  const identity={customerId:20,version:'v1'},key='cart/account';
+  let attach=create(profiles);
+  const restart=()=>{attach=create(profiles)};
+  const fault={fail:false};
+  const set=profiles.set.bind(profiles);
+  profiles.set=(k,v)=>{
+    if(fault.fail)throw Error('profile unavailable');
+    return set(k,v);
+  };
+  ctx.orderAccess={identity};
+  ctx.orders={async submit({key,record,current}){
+    assert.ok(current());
+    attempts.push(key);
+    if(orders.has(key))assert.deepEqual(record,orders.get(key));
+    else orders.set(key,record);
+    return {path:'/v2/orders/'+key};
+  }};
+  function tab(shopper){
+    const {ctx:c,session:profile}=shopper;
+    Object.assign(c,{snapshot,checkout:ctx.checkout,orderAccess:ctx.orderAccess,orders:ctx.orders});
+    Object.defineProperty(c,'storage',{enumerable:true,get:()=>attach({identity,profile,role:session.role},'account')});
+    return shopper;
+  }
+  return {...tab(f),tab:()=>tab(fixture()),profiles,key,orders,attempts,restart,fault};
+}
+
+test('Сбой очистки после записи не превращается в ошибку оформления. Вторая вкладка видит пустую корзину',async()=>{
+  const f=durableCart(),other=f.tab();
+  await f.add();
+  const first=await f.review(),second=await other.review();
+  assert.notEqual(first.key,second.key);
+  const revision=f.profiles.get(f.key).revision;
+  f.fault.fail=true;
+  const result=await f.go('/checkout',first);
+  assert.equal(result.status,303);
+  assert.equal(result.location,'/v2/orders/'+revision);
+  assert.equal(size(f.session),0);
+  assert.equal((await other.go('/checkout',second)).status,409);
+  assert.equal(size(other.session),0);
+  f.fault.fail=false;
+  await f.go('/cart');
+  assert.equal(f.profiles.get(f.key).lines.length,0);
+  assert.deepEqual(f.attempts,[revision]);
+  // A new add is an intentional new order, even for the same pack and qty.
+  await f.add();
+  const next=await f.go('/checkout',await f.review());
+  assert.equal(next.status,303);
+  assert.notEqual(next.location,result.location);
+  assert.equal(f.orders.size,2);
+});
+
+test('После сбоя профиля и перезапуска повтор той же корзины возвращает прежний заказ',async()=>{
+  const f=durableCart();
+  await f.add();
+  const first=await f.review();
+  f.fault.fail=true;
+  const accepted=await f.go('/checkout',first);
+  f.restart();
+  f.fault.fail=false;
+  const restored=f.tab();
+  const again=await restored.review();
+  assert.notEqual(again.key,first.key);
+  assert.equal((await restored.go('/checkout',first)).status,409);
+  const retry=await restored.go('/checkout',again);
+  assert.equal(accepted.status,303);
+  assert.deepEqual(retry,accepted);
+  assert.equal(f.orders.size,1);
+  assert.equal(f.attempts.length,2);
+  assert.equal(f.attempts[0],f.attempts[1]);
+  assert.equal(f.profiles.get(f.key).lines.length,0);
+});
+
+test('Поздний ответ оформления не стирает более новую ревизию корзины',async()=>{
+  const f=durableCart();
+  await f.add();
+  const submit=f.ctx.orders.submit;
+  f.ctx.orders.submit=async input=>{
+    const result=await submit(input),cart=f.profiles.get(f.key);
+    f.profiles.set(f.key,{...cart,revision:randomUUID(),lines:cart.lines.map(row=>({...row,qty:3}))});
+    return result;
+  };
+  assert.equal((await f.go('/checkout',await f.review())).status,303);
+  await f.go('/cart');
+  assert.equal(size(f.session),3);
+  assert.equal(f.orders.size,1);
+});
+
+test('Стабильный ключ корзины не заменяет актуальную форму и проверку версии адреса',async()=>{
+  const f=durableCart(),book=require('../shopAddresses');
+  const personal=f.session.personal={};
+  book.seed(personal,[{city:'Москва',street:'Тестовая, 1'}]);
+  await f.add();
+  const address=personal.addresses[0];
+  const old={...await f.review(),method:'delivery',addressVersion:personal.addressVersion,addr:address.id};
+  book.update(personal,{action:'address-delete',id:address.id,addressVersion:old.addressVersion});
+  assert.equal((await f.go('/checkout',old)).status,409);
+  assert.equal((await f.go('/checkout',{...old,key:f.profiles.get(f.key).revision})).status,409);
+  assert.equal(f.orders.size,0);
+  assert.equal(size(f.session),1);
+});

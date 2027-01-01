@@ -425,13 +425,15 @@ function products(ctx,preferSaved=false){
 function promotions(p){
   return p.discount&&(p.discount.rates||[p.discount]).map(promotion);
 }
+function badgeData(profile,snapshot){
+  const counts=shop.counts(profile,snapshot);
+  return html` data-cart-count="${counts.cart}" data-cart-total="${counts.total}" data-favorites-count="${counts.favorites}"`;
+}
 function action({snapshot,profile,role,token,id,detail=false}){
   if(!shopper(role)||profile?.role!==role||!token)return html``;
   const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail,priceOf:priceFor(role,snapshot)};
   const p=snapshot?.products.find(item=>String(item.id)===id);
-  const counts=shop.counts(profile,snapshot);
-  return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"
-    data-cart-count="${counts.cart}" data-cart-total="${counts.total}" data-favorites-count="${counts.favorites}">
+  return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"${badgeData(profile,snapshot)}>
     ${p&&productActions(ctx)(p)}
     ${p&&detail&&promotions(p)}
   </div>`;
@@ -515,20 +517,25 @@ function pageTitle({snapshot,query,favoritesPage}){
   const p=id&&snapshot?.products.find(p=>String(p.id)===id);
   return p?title(p):'Каталог';
 }
-function listView(ctx,preview=false){
+function gridPage(ctx,{list,total,f,restricted},page){
+  const first=(page-1)*pageSize;
+  const next=new URLSearchParams(ctx.query);next.set('page',page+1);
+  const preferSaved=ctx.buyer&&ctx.profile&&!restricted&&!f.qs&&!f.q&&f.sort!=='cheap'&&f.sort!=='expensive';
+  return html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx,preferSaved))}</div>
+    ${first+pageSize<total&&html`<a class="dc-more" rel="next" href="${url(next)}">Показать ещё</a>`}`;
+}
+function listView(ctx,mode='list'){
   const {kind,query,snapshot,stocks,buyer}=ctx;
   if(!buyer&&!stocks&&(stores.includes(query.get('stock'))||query.get('stock')==='unknown'))query.delete('stock');
-  const result=require('./catalogSearch').search(snapshot,kind,query,stocks,ctx.warehouseId);
-  const {list,total,f}=result;
+  const result=require('./catalogSearch').search(snapshot,kind,query,stocks,ctx.warehouseId,{withFacets:mode!=='more'});
+  const {total,f}=result;
+  const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
+  if(mode==='more')return gridPage(ctx,result,page);
   const {params,chips,without}=stateOf(kind,query,result);
-  const panel=filters(result,params,kind,stocks,buyer,preview?query:null);
-  if(preview)return panel;
+  const panel=filters(result,params,kind,stocks,buyer,mode==='filters'?query:null);
+  if(mode==='filters')return panel;
   const count=chips.filter(c=>c.key!=='q').length;
   const q=f.qs||f.q||'';
-  const preferSaved=buyer&&ctx.profile&&!chips.length&&!q&&f.sort!=='cheap'&&f.sort!=='expensive';
-  const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
-  const first=(page-1)*pageSize;
-  const next=new URLSearchParams(query);next.set('page',page+1);
   const prev=new URLSearchParams(query);prev.set('page',page-1);
   const note=f.qs&&f.qs!==f.q;
   const missing=!buyer&&q?snapshot.excluded?.filter(p=>p.sku&&p.sku.toLowerCase()===q.trim().toLowerCase()):null;
@@ -556,8 +563,7 @@ function listView(ctx,preview=false){
             ${[p.active===false&&'Товар снят с продажи',p.priced===false&&'Цена не указана',p.linked===false&&'Нет связи с 1С'].filter(Boolean).join('. ')}</p>`)}
         </aside>`}
         ${page>1&&html`<a class="dc-back" data-dc-link href="${url(prev)}" rel="prev">← Предыдущие товары</a>`}
-        ${total?html`<div class="dc-grid" data-page="${page}">${list.slice(first,first+pageSize).map(products(ctx,preferSaved))}</div>
-          ${first+pageSize<total&&html`<a class="dc-more" rel="next" href="${url(next)}">Показать ещё</a>`}`:
+        ${total?gridPage(ctx,result,page):
           !missing?.length&&html`<div class="dc-panel dc-empty"><h2>Ничего не нашлось</h2>
             <p>Попробуйте другой запрос или уберите часть фильтров.</p>
             <a data-dc-link href="${url(paramsOf(kind))}">Показать все товары</a></div>`}
@@ -585,7 +591,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   const ctx={role,kind,token,query,snapshot,profile,priceOf,buyer,favoritesPage,city,warehouse,warehouseId,readOnly:readOnly||profile?.readOnly,
     stocks:availability?.stocks instanceof Map?availability.stocks:null,detail:!favoritesPage&&!!query.get('id')};
   if(mode==='suggest')return suggestions(ctx);
-  if(mode==='filters')return listView(ctx,true);
+  if(mode==='filters'||mode==='more')return listView(ctx,mode);
   const other=new URLSearchParams(query);
   other.set('kind',owner?'breeder':'owner');
   return html`${!role&&html`<a href="${url(other)}">${owner?'Заводчик':'Владелец'}</a>`}
@@ -599,9 +605,10 @@ function handle(options){
   const {snapshot,query,profile,token,role,send,mode}=options;
   if(options.favoritesPage&&(!shopper(role)||mode!=='list'))return send(403);
   if(!profile||profile.role!==role||!token||(!shopper(role)&&!staff(role)))return send(403);
-  if(!['list','suggest','filters'].includes(mode))return send(400);
+  if(!['list','suggest','filters','more'].includes(mode)||mode==='more'&&query.has('id'))return send(400);
   if(!snapshot)return send(503);
   if(shopper(role)&&query.get('kind')&&query.get('kind')!==role)return send(403);
-  return send(200,html`<div data-dc-fragment="${mode}" data-warehouse="${shopper(role)&&profile.orderWarehouse}">${render(options)}</div>`.content,'text/html');
+  const badges=mode==='more'&&shopper(role)&&badgeData(profile,snapshot);
+  return send(200,html`<div data-dc-fragment="${mode}" data-warehouse="${shopper(role)&&profile.orderWarehouse}"${badges}>${render(options)}</div>`.content,'text/html');
 }
 module.exports={render,handle,stock,action,hasShopHeader,searchTools,pageTitle};

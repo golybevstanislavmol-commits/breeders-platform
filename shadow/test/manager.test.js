@@ -19,7 +19,8 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
   const report={source:'test',readOnly:true,expected:1,rows:[pack(1,'34200059',635400)],
     excluded:[pack(2,'34100028',0),pack(3,'DEL-401',0),{...pack(4,'REJECTED',0),linked:false}]};
   let snapshot=build(report,'test',Date.now());
-  const server=web({store,training:false,catalog:()=>snapshot,status:()=>({...state,training:false}),
+  const legacyCheckout=require('./legacyCheckout').checkout();
+  const server=web({store,legacyCheckout,training:false,catalog:()=>snapshot,status:()=>({...state,training:false}),
     access:{login:async(_p,pwd)=>pwd==='fixture'?{id:12}:null,current:async()=>true}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.close();server.closeAllConnections();store.close()});

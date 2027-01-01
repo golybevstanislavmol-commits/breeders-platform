@@ -622,6 +622,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     };
     const notes={...(orderNote&&{orderNote}),
       ...(prepared.destination?.address.note&&{addr_note:prepared.destination.address.note})};
+    let destination='/purchases';
     if(working){
       // Rebind the price simulation to the authenticated customer. Never
       // persist its placeholder phone, warehouse or synthetic shipping point.
@@ -636,23 +637,23 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       }
       const record={items:order.items,total:total/100,details};
       if(cart.pending)Object.assign(details,{gross:cart.total,paymentLabel});
-      const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot,current:()=>active()&&reviewed(quote)});
-      remember();
-      state.lines.clear();
-      delete state.undo;
-      delete state.quote;
-      storage?.save();
-      return active()?redirect(created.path):send(403);
+      const created=await orders.submit({channel:'shop',session:orderAccess,key:storage?.orderKey??b.key,
+        buyer:{id,kind},record,snapshot,current:()=>active()&&reviewed(quote)});
+      destination=created.path;
+    }else{
+      state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,recipientOther,...notes,
+        ...(cart.pending&&{pendingPrice:true}),
+        items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
     }
-    state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,recipientOther,...notes,
-      ...(cart.pending&&{pendingPrice:true}),
-      items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
+    // Order submission has committed. Profile cleanup cannot turn success
+    // into an instruction to submit the purchase again.
     remember();
     state.lines.clear();
     delete state.undo;
     delete state.quote;
-    storage?.save();
-    return redirect('/purchases');
+    try{storage?.save({purchased:true})}
+    catch{console.warn('shop_cart_cleanup_failed')}
+    return active()?redirect(destination):send(403);
   }catch(e){
     if(e.public)return showCheckout(quote,e.message,409);
     return showCart('Оформление временно недоступно. Корзина сохранена.',503);

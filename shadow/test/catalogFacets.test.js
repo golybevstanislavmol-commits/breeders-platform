@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {build}=require('../catalog');
+const {build,orderable,withPrices}=require('../catalog');
 const {settings,configure,featureKey,search,productNavigation}=require('../catalogSearch');
 const {products}=require('../deskLookup');
 
@@ -274,4 +274,66 @@ test('Без XML переход использует явную категори
   assert.deepEqual(productNavigation(s,{...p,category:null,brand:null}),{categories:[],brand:null});
   configure(s,[{key:'category',enabled:false}]);
   assert.equal(productNavigation(s,p).categories.length,0);
+});
+
+test('XML · ручная цена учитывается в фильтрах и карточках, архив и недействительные фасовки исключены',()=>{
+  const pack=(id,vendor,path,features)=>item(id,[],{brand:'БД',xmlCatalog:{vendor,path,features}});
+  const rows=[pack(1,'Альфа',['Корма'],[['Тара','Пакет']])];
+  const manual={...pack(2,'Бета',['Корма','Влажные','Желе'],[['Тара','Банка'],['Масса порции','35 г']]),
+    cents:0,active:false,unpriced:true,sku:'34100028'};
+  const invalid={...manual,sku:'HIDDEN',xmlCatalog:{vendor:'Скрыто',path:['Удалено'],features:[['Внутреннее поле','Нет доступа']]}};
+  const excluded=[manual,{...invalid,id:3,name:'Архивный товар'},{...invalid,id:4,sku:'DEL-4'},
+    {...invalid,id:5,onec_units:1000001},{...invalid,id:6,linked:false},{...invalid,id:7,onec_pack:null}];
+  const base=build({rows,excluded,source:'test',readOnly:true,expected:rows.length},'test',1);
+  const s=orderable(base),cart=withPrices(s,s.products.map(p=>({...p})));
+  const fields=settings(base);
+  const tare=featureKey('Тара'),mass=featureKey('Масса порции'),brand=fields.find(g=>g.label==='Бренд').key;
+  assert.equal(fields.find(g=>g.key===mass).count,1);
+  assert.equal(fields.find(g=>g.key===tare).valuesCount,2);
+  assert.doesNotMatch(JSON.stringify(fields),/Скрыто|Нет доступа|Внутреннее поле|Удалено/);
+  assert.deepEqual(s.products.map(p=>p.id),[1,2]);
+  assert.equal(s.products[1].manualPrice,true);
+  const staff=require('../storefront').render({role:'manager',profile:{role:'manager'},snapshot:s,
+    query:new URLSearchParams({q:manual.sku})}).content;
+  assert.match(staff,/Цену назначит менеджер/);
+  assert.doesNotMatch(staff,/dc-excluded|Товар снят с продажи/);
+  assert.ok(base.excluded.some(p=>p.sku===manual.sku));
+  const {detailRows}=require('../catalogPreferences');
+  for(const role of ['owner','breeder'])for(const snapshot of [s,cart]){
+    const all=search(snapshot,role,{});
+    const run=query=>search(snapshot,role,query).list.map(p=>p.id);
+    for(const [key,name] of [[brand,'Бета'],[tare,'Банка'],[mass,'35 г']]){
+      const choice=group(all,key).values.find(v=>v.label===name);
+      assert.equal(choice.count,1);
+      assert.deepEqual(run({[key]:choice.value}),[2]);
+    }
+    const nav=productNavigation(snapshot,snapshot.products[1]);
+    assert.deepEqual(nav.categories.map(c=>c.label),manual.xmlCatalog.path);
+    assert.deepEqual(run(nav.categories.at(-1).params),[2]);
+    assert.deepEqual(run(nav.brand.params),[2]);
+    assert.deepEqual(run({brand:'Бета'}),[2]);
+    assert.deepEqual(detailRows(snapshot,snapshot.products[1]).map(r=>[r.label,r.value]),manual.xmlCatalog.features);
+  }
+  configure(base,[{key:mass,enabled:false,detail:false},{key:brand,enabled:false}]);
+  assert.equal(group(search(cart,'owner',{}),mass),undefined);
+  assert.deepEqual(detailRows(cart,cart.products[1]).map(r=>r.label),['Тара']);
+  assert.deepEqual(search(cart,'breeder',productNavigation(cart,cart.products[1]).brand.params).list.map(p=>p.id),[2]);
+});
+
+test('Проверка снимка сравнивает одинаковые карточки без изменения настроек и вывода содержимого',async()=>{
+  const {check}=require('../catalogCheck');
+  const pack=(id,label)=>item(id,[],{xmlCatalog:{path:['Корма'],vendor:'Секрет',features:[['Тара',label]]}});
+  const rows=Array.from({length:75},(_,i)=>pack(i+1,'Пакет'));
+  const excluded=[{...pack(76,'Банка'),unpriced:true,active:false,cents:0}];
+  const source=build({rows,excluded,source:'test',readOnly:true,expected:75},'test',1);
+  const before=settings(source);
+  const {fullBytes,moreBytes,...report}=await check(source);
+  assert.deepEqual(report,{ok:true,xml:true,cards:76,manual:1,manualWithMetadata:1,manualFilter:true,continuation:true});
+  assert.ok(Number.isInteger(moreBytes)&&Number.isInteger(fullBytes)&&moreBytes>0&&moreBytes<fullBytes);
+  assert.deepEqual(settings(source),before);
+  assert.equal(source.products.length,75);
+  const s=orderable(source);
+  assert.equal(orderable(s),s);
+  assert.equal((await check(s)).cards,76);
+  assert.deepEqual(await check({...source,stale:true}),{ok:false,stage:'snapshot'});
 });

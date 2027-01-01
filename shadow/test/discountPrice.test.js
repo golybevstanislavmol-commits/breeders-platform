@@ -58,3 +58,25 @@ test('Сотрудники видят условия по роли и канал
   assert.equal(snapshot.products[0].owner,10705);
   assert.equal(snapshot.products[0].discount,undefined);
 });
+
+test('Формула для браузера работает без типов, импортов и внешних переменных',()=>{
+  const browser=require('node:vm').runInNewContext('('+prices.reduce.toString()+')');
+  for(const cents of [0,1,2,105,10705,12345678]){
+    for(const percent of [0,1,10,50,99,100]){
+      assert.equal(browser(cents,percent),prices.reduce(cents,percent));
+    }
+  }
+  assert.equal(browser(10705,10),9635);
+  assert.equal(browser(1,99),1);
+  assert.equal(browser(105,50),53);
+});
+
+test('У фасовки без цены скидка не создаёт цену в магазине и в подборе',()=>{
+  const rate=[{...campaign,roles:['owner','breeder'],channels:['shop','desk']}];
+  const pack={...product,cents:null};
+  for(const kind of ['owner','breeder']){
+    for(const channel of ['shop','desk']){
+      assert.deepEqual(prices.quote(rate,pack,kind,channel),{cents:null,percent:0});
+    }
+  }
+});

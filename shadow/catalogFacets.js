@@ -31,7 +31,7 @@ function stats(label,meta){
 // Only the old database stores lists inside a single comma-separated field.
 const split=value=>value.split(/;|(?<!\d),|,(?!\d)/u).map(v=>v.trim()).filter(Boolean);
 
-function create(docs,visible,config){
+function create(docs,pricedCount,config){
   const xml=docs.some(p=>Object.hasOwn(p,'xmlCatalog'));
   const details=new Map(),standard=new Map(),labels=new Map(),dynamic=new Map();
   const info=new Map(xml?[]:C.FILTER_KEYS.map(key=>[key,stats(C.FILTERS[key].label)]));
@@ -43,7 +43,7 @@ function create(docs,visible,config){
   if(xml){
     // The depth comes entirely from the supplier's category tree.
     let depth=0;
-    for(let i=0;i<visible;i++)depth=Math.max(depth,docs[i].xmlCatalog?.path?.length||0);
+    for(const p of docs)depth=Math.max(depth,p.xmlCatalog?.path?.length||0);
     for(let level=0;level<depth;level++){
       const label=level===0?'Категория':level===1?'Подкатегория':'Подкатегория · '+(level+1);
       const key=featureKey(label);
@@ -65,7 +65,10 @@ function create(docs,visible,config){
     if(xml&&old!==key&&!aliases.has(old)&&!info.has(old))aliases.set(old,key);
     return key;
   }
-  function collect(p,published){
+  function collect(p,priced){
+    // All XML rows have passed the pack allow-list. Legacy database-only
+    // attributes of a manual pack still belong to the picker, not the feed.
+    const published=xml||priced;
     const id=p.variant_group>0?'g'+p.variant_group:'p'+p.id;
     const base=C.facetsOf(p);
     standard.set(p.id,base);
@@ -86,7 +89,7 @@ function create(docs,visible,config){
           facet.names.set(code,value);
         }
         const single=facet.tokens.get(identity),[code]=single;
-        if(published)field.values.set(code,facet.names.get(code));
+        if(priced)field.values.set(code,facet.names.get(code));
         if(!options)options=single;
         else if(!options.includes(code))options=options.concat(code);
       }
@@ -118,9 +121,7 @@ function create(docs,visible,config){
     }
     for(const [name,value] of p.features)add(named(name,published),value,true);
   }
-  // An unpriced package may match an enabled field in the manager's picker,
-  // but cannot add customer options or new settings.
-  docs.forEach((p,i)=>collect(p,i<visible));
+  docs.forEach((p,i)=>collect(p,i<pricedCount));
 
   const defaults=(xml?[]:config).concat([...dynamic.keys()].map(key=>({
     key,enabled:xml,view:xml?'chips':'list',order:'alpha',limit:xml&&levels.includes(key)?0:6,hideEmpty:true
@@ -129,14 +130,15 @@ function create(docs,visible,config){
   for(const cfg of defaults){
     const {key}=cfg;
     const {label,kind,level,canDetail,products,values}=info.get(key);
-    const canFilter=!dynamic.has(key)||values.size>0;
-    const example=Array.from(values.values()).slice(0,3).join(', ').slice(0,100);
+    const choices=xml?dynamic.get(key).names:values;
+    const canFilter=!dynamic.has(key)||choices.size>0;
+    const example=Array.from((values.size?values:choices).values()).slice(0,3).join(', ').slice(0,100);
     base.set(key,{...cfg,label,canDetail,detail:canDetail,highlight:false,
-      canFilter,count:products.size,valuesCount:values.size,example,...(xml&&{kind,level})});
+      canFilter,count:products.size,valuesCount:choices.size,example,...(xml&&{kind,level})});
     if(dynamic.has(key)&&canFilter){
       const {byId,names}=dynamic.get(key);
       traits.set(key,{label,of:(_,p)=>byId.get(p.id)||[],name:code=>names.get(code),
-        allowed:(code,desk)=>desk?names.has(code):values.has(code)});
+        allowed:(code,includeManual)=>includeManual?names.has(code):values.has(code)});
     }
   }
   let ordered,defs;
@@ -210,19 +212,19 @@ function create(docs,visible,config){
   // The smart parser returns names, whereas an XML checkbox posts a
   // literal feed code. Canonicalise once, before counting and rendering,
   // so removing the checked option cannot leave a hidden brand constraint.
-  function storefrontFilters(f){
+  function storefrontFilters(f,includeManual){
     if(!brandField||!defs[brandKey]||!f.brand?.length)return f;
     const {tokens}=dynamic.get(brandKey);
     const codes=f.brand.map(label=>tokens.get(label)?.[0]);
-    if(!codes.every(code=>brandField.allowed(code,false)))return f;
+    if(!codes.every(code=>brandField.allowed(code,includeManual)))return f;
     return {...f,brand:[],[brandKey]:[...new Set([...(f[brandKey]||[]),...codes])]};
   }
-  function searchDefs(f){
+  function searchDefs(f,includeManual){
     // A hidden brand filter still allows a direct brand link via the old
     // brand query key. Match the XML label, never the possibly stale DB one.
     if(!brandField||f.qs||!f.brand?.length)return defs;
     const {tokens}=dynamic.get(brandKey);
-    if(!f.brand.every(v=>brandField.allowed(tokens.get(v)?.[0],false)))return defs;
+    if(!f.brand.every(v=>brandField.allowed(tokens.get(v)?.[0],includeManual)))return defs;
     return {...defs,brand:{...C.FILTERS.brand,of:(_,p)=>brandField.of(_,p).map(brandField.name)}};
   }
   configure([]);
@@ -230,16 +232,16 @@ function create(docs,visible,config){
     return ordered.map(({key,label,enabled,highlight,detail,canDetail,canFilter,count,valuesCount,example,kind,level})=>
       ({key,label,enabled,highlight,detail,canDetail,canFilter,count,valuesCount,example,...(xml&&{kind,level})}));
   }
-  function parse(params,f,desk){
+  function parse(params,f,desk,includeManual){
     // Also preserve product links shared before the filter was hidden.
     if(!desk&&brandField&&!defs[brandKey]){
-      const saved=params.getAll(brandKey).filter(code=>brandField.allowed(code,false));
+      const saved=params.getAll(brandKey).filter(code=>brandField.allowed(code,includeManual));
       if(saved.length)f.brand=[...new Set(saved)].slice(0,30).map(brandField.name);
     }
     for(const [key,def] of Object.entries(defs)){
       if(!def.allowed)continue;
       const max=!desk&&levels.includes(key)?1:30;
-      f[key]=[...new Set(params.getAll(key).filter(v=>def.allowed(v,desk)))].slice(0,max);
+      f[key]=[...new Set(params.getAll(key).filter(v=>def.allowed(v,desk||includeManual)))].slice(0,max);
     }
     if(!desk)for(const [level,key] of levels.entries()){
       if(f[key]&&levels.slice(0,level).some(k=>defs[k]&&!f[k]?.length))f[key]=[];

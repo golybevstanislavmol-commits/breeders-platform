@@ -147,13 +147,21 @@ async function price(db,ctx,b,order,preview){
   if(requested!=='max'&&!/^\d{1,9}$/.test(requested))stop(422,'Укажите количество баллов.');
   const points={...args,goods:q.total,requested:requested==='max'?'max':+requested};
   const loyalty=order?await level.reprice(db,{...points,orderId:order.id}):await level.quote(db,points);
+  const packKeys=await inventory.packaging(db,q.lines);
+  return finishQuote({ctx,b,order,inv,loyalty,d,q,state,declined,requested,unpriced,packKeys});
+}
+
+// Finalize an already resolved basket. No database access or side effects.
+// Both the transactional ORD flow and V2's independently verified snapshot
+// calculate delivery, per-line amounts and quote validity here.
+function finishQuote({ctx,b,order,inv,loyalty,d,q,state,declined,requested,unpriced,packKeys}){
+  const fixed=ctx.manager&&order?.details;
   calc.points(q,loyalty.redeem,loyalty.earned);
-  const quote=await ship.quote(d,{goodsCents:q.total,rows:q.lines});
+  const quote=ship.quote(d,{goodsCents:q.total,rows:q.lines});
   const fee=quote.feeCents;
   if(fee!==null&&(!Number.isSafeInteger(fee)||fee<0))stop(422,'Проверьте стоимость доставки.');
   const total=q.total-loyalty.redeem*100+(fee||0);
   if(!Number.isSafeInteger(total)||total<0||total>=1e14)stop(422,'Проверьте итоговую сумму.');
-  const packKeys=await inventory.packaging(db,q.lines);
   const items=q.lines.map(l=>({id:l.id,packKey:packKeys.get(l.id)||null,sku:l.sku,name:l.name,pack:l.pack,qty:l.qty,price:l.unit/100,
     unit:l.unit,...(l.manualPrice&&{manualPrice:true,manual:true,base_price:l.base_price}),
     gross:l.gross,discount:l.discount,gift:l.gift,...(l.autoGift&&{autoGift:l.autoGift}),cash:l.cash,redeemed:l.redeemed,
@@ -562,4 +570,4 @@ async function decide(db,req){
   if(req.body.action!=='approve')stop(422,'Проверьте действие.');
   return confirm(db,ctx,order,req.body);
 }
-module.exports={customer,buyer,review,submit,draft,cancel,contact,approve,get,checkout,withdraw,cancelByManager,show,list,decide,agreement,values};
+module.exports={selected,finishQuote,customer,buyer,review,submit,draft,cancel,contact,approve,get,checkout,withdraw,cancelByManager,show,list,decide,agreement,values};

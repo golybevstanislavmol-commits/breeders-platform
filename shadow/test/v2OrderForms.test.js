@@ -12,8 +12,8 @@ const receipts=require('../v2Receipts');
 const shop=require('../shop');
 const editor=require('../desk');
 
-// Both PostgreSQL clusters are in memory. The normal checkout worker denies
-// all network access. The connection string only exercises the login policy:
+// The test ledger is in memory. The quote requires no database or network.
+// The connection string only exercises the login policy:
 // every authentication, buyer lookup and tariff read uses the injected DB.
 test('Формы магазина и отдела → штатный расчёт V2 → собственная очередь → карточка заказа',async t=>{
   const db=await openMemory();

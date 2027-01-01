@@ -3,10 +3,10 @@
 // No application bootstrap, scheduled tasks, SMS, payment or 1C clients.
 const {parentPort}=require('node:worker_threads');
 if(!parentPort||process.env.DATABASE_URL||process.env.SHADOW_SOURCE_URL)throw Error('isolation');
-require('../src/services/v2/iso').restrictNetwork({dbHost:'',dbPort:-1});
-const {openMemory}=require('./v2Memory');
-const ord=require('../src/services/v2/ord');
-const views=require('../src/v2OrdViews');
+require('../../src/services/v2/iso').restrictNetwork({dbHost:'',dbPort:-1});
+const {openMemory}=require('../v2Memory');
+const ord=require('../../src/services/v2/ord');
+const views=require('../../src/v2OrdViews');
 const {randomUUID}=require('node:crypto');
 const one=async(db,sql,args)=>(await db.query(sql,args)).rows[0];
 
@@ -62,8 +62,8 @@ async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
   // V2 must see an invalid field, never a guessed or truncated phone number.
   const other=!desk&&!shopper&&body?.recipient?.trim()==='other';
   if(other){
-    const tel=require('./deskPhone').normalize(body.recipientPhone,true);
-    const safe=tel&&require('../src/services/v2/ship').phone(tel)===tel;
+    const tel=require('../deskPhone').normalize(body.recipientPhone,true);
+    const safe=tel&&require('../../src/services/v2/ship').phone(tel)===tel;
     req.body={...body,recipientPhone:safe?tel:''};
   }
   const model=await ord.checkout(db,req,{staff:!shopper});
@@ -81,42 +81,6 @@ async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
   return {status:model.status,form:String(views.checkout(model)),model};
 }
 
-// Explicit, rollback-only release check. No access to the mirror store. Its
-// test price is never read during interactive checkout or catalog import.
-async function check(){
-  const buyer={id:2147483647,phone:'+70000000001',name:'Проверка',city:'Москва',kind:'breeder'};
-  await customer(buyer);
-  const args={buyer,sessionID:randomUUID(),token:randomUUID()};
-  const first=await run(args);
-  const hits=first.model.catalog.filter(x=>x.sku==='34100028');
-  const pack=hits.find(x=>x.manualPrice&&!x.price);
-  const result={matched:hits.length,manual:!!pack,form:['data-ord-picker','34100028','id="df-picker-open"',
-    'id="df-full-address"','/v2Address.js','/v2DeskPicker.js'].every(s=>first.form.includes(s))};
-  if(!pack||hits.length!==1)return result;
-  const rate={['qty_'+pack.id]:'1',['manual_'+pack.id]:'8017'};
-  const address=require('../public/deskAddress').parse('Москва, ул. Тестовая, д. 7, кв. 2, подъезд 3, этаж 4, домофон 009');
-  const hints=await require('./addressHints').suggest({city:address.city,street:address.street+', кв. 2, домофон 009'});
-  const delivery=await run({...args,body:{...rate,...address,method:'delivery',payment:'qr_cash',redeem:'0',
-    action:'recalc',attempt:first.model.token}});
-  result.address=hints.complete&&hints.choices[0]?.street===address.street&&address.flat==='2'&&
-    Object.entries(address).every(([key,v])=>delivery.model.details[key]===v);
-  const fields={method:'pickup',point:'TEST-MSK',payment:'qr_cash',redeem:'0'};
-  const recalc=await run({...args,body:{...fields,action:'recalc',attempt:first.model.token,
-    ...rate}});
-  result.recalculated=recalc.model?.total===801700&&recalc.model.items.length===1;
-  const send={...args,body:{...fields,action:'submit',attempt:recalc.model.token,
-    ['qty_'+pack.id]:'1',['manual_'+pack.id]:'8017,00'}};
-  const {order,status}=await run(send);
-  if(!order)return {...result,saved:false,status};
-  const l=order.items[0];
-  result.saved=order.items.length===1&&order.total===8017&&l.id===pack.id&&l.qty===1&&
-    l.unit===801700&&l.cash===801700&&l.manual===true&&l.base_price===0;
-  result.idempotent=(await run(send)).order.id===order.id;
-  const checked=await place({...args,desk:{fields:{...fields,...rate},expectedCents:801700}});
-  result.desk=checked.order?.total===8017&&checked.order.items[0]?.manual===true;
-  result.catalogUnchanged=(await one(db,'SELECT price=0 AS ok FROM products WHERE id=$1',[pack.id])).ok;
-  return result;
-}
 // The unified desk already shows the price. Reproduce the normal V2
 // review inside the isolated transaction and reject any revised total.
 async function place(job){
@@ -176,19 +140,13 @@ async function handle(job){
       await db.query('ROLLBACK');
       return result;
     }
-    if(job.check){
-      const results=await check();
-      await db.query('ROLLBACK');
-      results.rolledBack=!(await one(db,'SELECT FROM orders WHERE user_id=2147483647'));
-      return {results};
-    }
     await db.query("DELETE FROM ord_attempts WHERE created_at<now()-interval '2 hours'");
     // A fresh guest and a verified archive contact have no login. This ID
     // exists only inside the rollback-only checkout calculation.
     if(job.desk&&job.buyer.id===null){
       const fresh=job.buyer.fresh===true;
       const id=fresh?2147483643:2147483644;
-      const invalid=fresh?job.buyer.contactId!=null||!require('./roles').shopper(job.buyer.kind):
+      const invalid=fresh?job.buyer.contactId!=null||!require('../roles').shopper(job.buyer.kind):
         !Number.isSafeInteger(job.buyer.contactId)||job.buyer.contactId<1;
       if(invalid||await one(db,'SELECT 1 FROM users WHERE id=$1',[id]))throw Error('desk_contact');
       job.buyer={...job.buyer,id};

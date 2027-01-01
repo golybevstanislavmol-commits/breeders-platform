@@ -15,7 +15,7 @@ function mode(env){
   if((!task||task==='off')&&input===output)return 'v2';
   throw Error('V2_CONFIG');
 }
-async function connect(env,work){
+async function openClient(env){
   if(!['copy','v2'].includes(mode(env)))throw Error('V2_TARGET');
   const db=new Client({...source.connection(env.SHADOW_LIVE_URL,env.SHADOW_LIVE_PG_CA),
     options:'-c search_path=pg_catalog -c timezone=UTC', application_name:'ligalap_v2',
@@ -25,8 +25,15 @@ async function connect(env,work){
     await db.connect();
     const {rows:[row]}=await db.query('SELECT current_database() AS name');
     if(row.name!==DATABASE)throw Error('V2_TARGET');
-    return await work(db);
-  }finally{await db.end().catch(()=>{})}
+    return db;
+  }catch(error){
+    await db.end().catch(()=>{});
+    throw error;
+  }
+}
+async function connect(env,work){
+  const db=await openClient(env);
+  try{return await work(db)}finally{await db.end().catch(()=>{})}
 }
 async function manifest(db){
   const {rows:[row]}=await db.query(`SELECT origin,destination,counts,imported_at FROM v2.snapshot WHERE singleton AND version=1`);
@@ -43,4 +50,4 @@ async function prepare(env){
     return row;
   });
 }
-module.exports={mode,connect,manifest,prepare};
+module.exports={mode,openClient,connect,manifest,prepare};

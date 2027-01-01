@@ -1,0 +1,48 @@
+name: LigaLap Shadow
+on:
+  push:
+    branches: [integration/ll-v2]
+    paths:
+      - shadow/**
+      - src/**
+      - public/**
+      - .github/workflows/shadow.yml
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_PASSWORD: shadow_integration_local
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: shadow
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Install locked Shadow dependencies
+        run: |
+          npm ci --include=dev --ignore-scripts --no-fund --no-audit
+          # Shared src modules use the same dependencies as in the Shadow image.
+          ln -s shadow/node_modules ../node_modules
+          npx --no-install playwright install --with-deps chromium
+      - name: Verify types, PostgreSQL, application and browser tests
+        env:
+          TEST_DATABASE_URL: postgres://postgres:shadow_integration_local@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: npm run verify

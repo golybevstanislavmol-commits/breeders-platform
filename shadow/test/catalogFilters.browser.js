@@ -7,7 +7,7 @@ const assert=require('node:assert/strict');
 const {readFileSync,existsSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {catalog}=require('../view');
-const {build}=require('../catalog');
+const {build,orderable}=require('../catalog');
 const {handle}=require('../storefront');
 const {configure,featureKey,settings}=require('../catalogSearch');
 const {stores}=require('../../src/cities');
@@ -55,6 +55,44 @@ async function fixture(t){
     return page;
   };
 }
+
+test('Догрузка продолжает выбранную выдачу без шапки и повторной панели. Фильтр по ручной цене остаётся рабочим',async t=>{
+  const open=await fixture(t);
+  const product=(id,vendor)=>({id,sku:'TEST-'+id,name:'Товар '+id,brand:vendor,cents:12345,pack:'30 г',
+    linked:true,onec_ref:'ref',onec_pack:'pack',onec_units:1,
+    xmlCatalog:{path:['Корма'],vendor,features:[['Тара',vendor==='Бета'?'Банка':'Пакет']]}});
+  const rows=Array.from({length:72},(_,i)=>product(i+1,'Альфа'));
+  const excluded=[{...product(73,'Бета'),cents:0,active:false,unpriced:true}];
+  const s=orderable(build({rows,excluded,source:'test',readOnly:true,expected:72},'test',1));
+  for(const [role,width] of [['owner',390],['breeder',1440],['manager',1440]]){
+    const page=await open(s,role,width);
+    const cards=page.locator('.dc-grid .dc-card');
+    assert.equal(await cards.count(),36);
+    for(const [number,total] of [[2,72],[3,73]]){
+      const response=page.waitForResponse(r=>r.request().headers()['x-ll-catalog']==='more');
+      await page.locator('.dc-more').scrollIntoViewIfNeeded();
+      const body=await (await response).text();
+      assert.match(body,/data-dc-fragment="more"/);
+      assert.doesNotMatch(body,/dc-filter-body|dc-toolbar|dc-search|dc-sheet|<header/);
+      if(role!=='manager')assert.match(body,/data-cart-count="0"/);
+      await page.locator('.dc-grid[data-page="'+number+'"]').waitFor();
+      assert.equal(await cards.count(),total);
+    }
+    assert.equal(await page.locator('.dc-more').count(),0);
+    assert.equal(await page.locator('.dc-filter-toggle').count(),1);
+    assert.equal(new Set(await cards.evaluateAll(els=>els.map(e=>e.dataset.product))).size,73);
+    await page.locator('.dc-filter-toggle').click();
+    await page.locator('[data-brand] label.dc-check').filter({hasText:'Бета'}).click();
+    await page.locator(ready(1)).click();
+    await page.locator('.dc-grid[data-page="1"] [data-product="73"]').waitFor();
+    assert.equal(await cards.count(),1);
+    assert.match(await page.locator('.dc-chips a').textContent(),/Бета/);
+    await cards.locator('h2 a').click();
+    await page.locator('.dc-detail h1').waitFor();
+    assert.match(await page.locator('.dc-detail').textContent(),/Банка/);
+    await page.close();
+  }
+});
 
 test('Фильтры поверх каталога. Отмена, пересчёт по характеристикам, возврат, сортировка и простой GET без JS',async t=>{
   const open=await fixture(t);

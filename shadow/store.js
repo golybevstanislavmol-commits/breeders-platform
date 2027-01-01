@@ -33,7 +33,7 @@ function mismatch(row,ut){
 }
 function cleanText(x){return String(x??'').trim().toLocaleLowerCase('ru-RU').replaceAll('ё','е')}
 
-function openStore(file,secret){
+function openStore(file,secret,{onProjection}={}){
   const {seal,open,hash}=cipher(secret);
   const db=new DatabaseSync(file,{enableDoubleQuotedStringLiterals:false});
   const sql=s=>db.prepare(s);
@@ -309,6 +309,7 @@ function openStore(file,secret){
     }
   };
   const sessions=require('./sessions').vault(db,{seal,open,hash});
+  onProjection?.(db);
   return {sessions,profiles,changes,saveTrial,reviseTrial,trials,staffTrials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),
     history:id=>sql('SELECT * FROM versions WHERE id=? ORDER BY version DESC LIMIT 50').all(id).map(decode),

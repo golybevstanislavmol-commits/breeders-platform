@@ -160,7 +160,7 @@
         await settled();
         if(ctrl.signal.aborted)return;
         start=revision;
-        doc=await read(u.href,'list',ctrl.signal);
+        doc=await read(u.href,append?'more':'list',ctrl.signal);
       }while(start!==revision);
       if(ctrl.signal.aborted)return;
       if(append){

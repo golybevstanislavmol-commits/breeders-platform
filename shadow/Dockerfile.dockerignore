@@ -1,0 +1,7 @@
+shadow/v2Memory.js
+shadow/test
+shadow/node_modules
+node_modules
+data/
+.git/
+**/.env*

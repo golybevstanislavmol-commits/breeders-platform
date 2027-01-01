@@ -8,7 +8,7 @@ const assets=new Map(['deskLots.css','style.css','club.css','deskForm.css','deli
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:'text/css'}]));
 
-const ui = require('./uiAssets');
+const ui = require('./uiAssets.mts');
 assets.set('/uiRuntime.js', {type:'text/javascript', body:ui.read('runtime')});
 assets.set('/deskForm.js', {type:'text/javascript', body:ui.read('desk')});
 assets.set('/deskDraft.js', {type:'text/javascript', body:ui.read('deskDraft')});
@@ -75,7 +75,7 @@ function receipt(order,role,token,edit,index,snapshot){
 function draftReceipt(order,role,token,edit,index,snapshot){
   const {frame}=require('./view').helpers,card=require('./orderCard');
   const entry=require('./staffHistory').draftEntry(index,order),d=entry.row.order.details;
-  const p=require('./staffOrder').project(entry,index),hidden=!!entry.row.related.buyer.unavailable;
+  const p=require('./staffOrder.mts').project(entry,index),hidden=!!entry.row.related.buyer.unavailable;
   const canRepeat=edit?.canRepeat??require('./orderActions.mts').canRepeat(order.items);
   const available=!hidden&&!!order.buyerSubject;
   const actions=screen({screen:'actions',base,edit:available&&!edit?base+'/new?edit='+order.id:undefined,
@@ -96,7 +96,7 @@ function draftReceipt(order,role,token,edit,index,snapshot){
   return frame('Карточка заказа',body,token,false,role,0,'orders');
 }
 function checkout(){
-  const {place,preflight}=require('./checkoutQuote');
+  const {place,preflight}=require('./checkoutQuote.mts');
   return {place,preflight,verify:preflight,close(){}};
 }
 module.exports={layout,frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

@@ -107,7 +107,7 @@ test('Общая лента и личные кабинеты. Админ под�
   assert.match(lookup,/href="\/history\/u15"[\s\S]*Заказов · 3/);
   for(const session of [customer,second])await visit('/history/a1',403,session);
   const personal=(await visit('/purchases',200,customer)).body;
-  const cssURL=personal.match(/<link rel="stylesheet" href="(\/purchases\.css\?v=\d+)">/)?.[1];
+  const cssURL=personal.match(/<link rel="stylesheet" href="(\/purchases\.css\?v=\d+)"\/?>/)?.[1];
   assert.ok(cssURL&&!personal.includes('<style>'));
   const style=await fetch(origin+cssURL);
   assert.equal(style.status,200);
@@ -527,7 +527,7 @@ test('Одна карточка и одна сумма для покупател
   assert.equal(both.mismatch+both.diagnostics+both.errors,0);
   assert.equal(index.users.get(u.id).role,'breeder');
   for(const e of index.visible){
-    const info=require('../staffOrder').project(e,index);
+    const info=require('../staffOrder.mts').project(e,index);
     const staff=(await visit(info.path,200,admin)).body;
     const own=(await visit('/purchases?order='+e.ref,200,buyer)).body;
     for(const content of [staff,own]){

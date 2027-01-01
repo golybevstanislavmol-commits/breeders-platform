@@ -1,6 +1,6 @@
 'use strict';
 const {html,frame,rub,time,staffHeaders,staffOrderRow,staffList}=require('./view').helpers;
-const {number,path}=require('./staffOrder');
+const {number,path}=require('./staffOrder.mts');
 const {productUrl,thumbProps}=require('./catalogView.mts');
 const {parse}=require('./phoneRules.mts');
 const {createHash}=require('node:crypto');
@@ -54,7 +54,7 @@ function chips({state:{f},choices}){
    [{key,index:0,label:({from:'С ',to:'По ',due:'Получение '})[key]+day(v)}]);
 }
 const listKey=token=>createHash('sha256').update(token||'').digest('hex').slice(0,20);
-const listScript=nonce=>nonce&&require('./uiAssets').scripts('/staffClient.js',nonce);
+const listScript=nonce=>nonce&&require('./uiAssets.mts').scripts('/staffClient.js',nonce);
 function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const {state,config,kind,clients,counts,rows,applications,pages,size,total,choices,today,tomorrow}=m;
  const {role,token}=session,admin=role==='admin',title=clients?'Клиенты':'Заказы';

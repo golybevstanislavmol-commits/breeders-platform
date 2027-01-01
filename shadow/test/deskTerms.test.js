@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {config,create,terms}=require('../deskTerms');
+const {config,create,terms}=require('../deskTerms.mts');
 const {moscowDay}=require('../../src/delivery/runs');
 
 const courier={method:'courier',city:'Казань',street:'Мира, 1',payment:'qr_cash',expected_delivery:'0'};

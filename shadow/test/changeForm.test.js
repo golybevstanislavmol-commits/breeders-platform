@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {editRecord}=require('../deskRepeat');
 const {page,submit,editDraft}=require('../desk');
 const {checkout}=require('../v2Checkout');
-const {terms}=require('../deskTerms');
+const {terms}=require('../deskTerms.mts');
 
 const {fixture,reopened,subject,manager,key}=require('./changeFixture');
 

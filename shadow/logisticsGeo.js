@@ -3,7 +3,7 @@ const {createHash}=require('node:crypto');
 const geo=require('../src/delivery/geo');
 const {compare}=require('../src/delivery/compare');
 const {quote,needsFias}=require('../src/delivery/engine');
-const {address}=require('./addressHints');
+const {address}=require('./addressHints.mts');
 
 const providers=new WeakMap();
 function assess(zones,a,goods){

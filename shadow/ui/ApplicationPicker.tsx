@@ -10,6 +10,9 @@ export function pickerId(name: FieldName) {
 function combine(chosen: string[], value: string) {
   return breeds([...chosen, value.trim()].filter(Boolean).join(', '));
 }
+// A few viewports of variable-height rows are enough to open and type
+// immediately. Search and keyboard navigation always use the full directory.
+const batch = 16;
 const invalidBreeds = 'Укажите породы через запятую. От 2 до 80 символов в названии, до ' + limit + ' во всём списке.';
 
 export function ApplicationPicker({ name, initial, entries, required = true, disabled = false }: Field) {
@@ -24,6 +27,7 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
   const [value, setValue] = useState(initial);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [shown, setShown] = useState(batch);
   const [pet, setPet] = useState('');
   const query = value.trim();
   const combined = multiple ? combine(chosen, query) : '';
@@ -32,11 +36,13 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
     // The directory and chosen names are already valid. Only check the
     // remaining space instead of re-parsing the whole list per option.
     const remaining = limit - (chosen.length ? chosen.join(', ').length + 2 : 0);
-    const rows: Choice[] = suggest(entries, query, pet, chosen)
+    const rows = suggest(entries, query, pet, chosen)
       .filter(item => !multiple || item.name.length <= remaining);
-    if (multiple && query && breeds(query) && combined &&
-        ![...chosen, ...rows.map(row => row.name)].some(text => key(text) === key(query)))
-      rows.push({ name: query, custom: true });
+    if (multiple && query && breeds(query) && combined) {
+      const search = key(query);
+      if (!chosen.some(text => key(text) === search) && !rows.some(row => row.keys[0] === search))
+        return [...rows, { name: query, custom: true }];
+    }
     return rows;
   }, [entries, query, pet, chosen, multiple, combined, ready]);
   const visible = ready && open && options.length > 0;
@@ -86,7 +92,7 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
     else list.current.children[active]?.scrollIntoView({ block: 'nearest' });
   }, [active, visible, options]);
 
-  function close() { setOpen(false); setActive(-1); }
+  function close() { setOpen(false); setActive(-1); setShown(batch); }
   function select(text: string) {
     if (multiple) {
       const names = combine(chosen, text);
@@ -107,6 +113,7 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
       return;
     }
     setValue(text);
+    setShown(batch);
     setActive(-1);
     setOpen(!composing);
   }
@@ -125,7 +132,9 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
     event.preventDefault();
     if (!options.length) return;
     setOpen(true);
-    setActive(event.key === 'ArrowDown' ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1);
+    const next = event.key === 'ArrowDown' ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1;
+    if (next >= shown) setShown(Math.min(options.length, next + batch));
+    setActive(next);
   }
 
   return <>
@@ -147,9 +156,13 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
       onCompositionEnd={event => change(event.currentTarget.value, false)}
       onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={close} onKeyDown={navigate} />
     {ready && <ul ref={list} id={listId} className="cab-options ll-enter" role="listbox" aria-labelledby={name + '-label'}
-      hidden={!visible} onMouseDown={event => event.preventDefault()}>
-      {visible && options.map((item, i) => <li key={item.name} id={listId + '-' + i}
-        role="option" aria-selected={active === i} className={item.custom ? 'cab-custom' : undefined}
+      hidden={!visible} onMouseDown={event => event.preventDefault()}
+      onScroll={({currentTarget: box}) => {
+        if (visible && shown < options.length && box.scrollHeight - box.scrollTop <= 3 * box.clientHeight)
+          setShown(shown + batch);
+      }}>
+      {visible && options.slice(0, shown).map((item, i) => <li key={item.name} id={listId + '-' + i}
+        role="option" aria-setsize={options.length} aria-posinset={i + 1} aria-selected={active === i} className={item.custom ? 'cab-custom' : undefined}
         onClick={() => select(item.name)}>
         {item.custom ? 'Добавить «' + item.name + '»' : item.name}
         {item.type && (!pet || pet === 'both') && <small>{item.type === 'cat' ? 'Кошки' : 'Собаки'}</small>}

@@ -3,7 +3,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {build}=require('../catalog');
-const {action,render}=require('../storefront');
+const {action,render}=require('../storefront.mts');
 const {show}=require('../dashboard');
 const shop=require('../shop');
 

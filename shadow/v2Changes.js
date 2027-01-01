@@ -107,7 +107,7 @@ async function read(db,who,key,write,{includeNumber=false,editable=true}={}){
   let options=[];
   if(!issue&&o.fee_cents!=null){
     if(write)await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
-    const {settings}=await require('./deskTerms').read(db);
+    const {settings}=await require('./deskTerms.mts').read(db);
     // The independent 1C worker accepts custom methods only for desk orders.
     options=alternatives(settings,o.details.payment,key=>o.channel==='desk'||['qr_cash','online'].includes(key));
   }

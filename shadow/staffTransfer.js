@@ -15,7 +15,7 @@ const owned=`WITH latest AS (
     SELECT subject FROM latest l FULL JOIN initial d USING(subject)
       FULL JOIN v2.client_assignments a USING(subject)
     WHERE l.result IS DISTINCT FROM 'stop'
-      AND ${require('./staffAssignment').permanentManager}=$1
+      AND ${require('./staffAssignment.mts').permanentManager}=$1
   )`;
 const covers=`ended_at IS NULL AND until_at>now() AND $1 IN (manager,substitute)`;
 async function summary(db,id){

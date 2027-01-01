@@ -1,14 +1,16 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {prepare,change,matchesPickup,picker}=require('../shopCity');
+const {prepare,change,matchesPickup}=require('../shopCity.mts');
+const {navigation}=require('../shop');
 const warehouses=[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}];
 
 test('Выбор склада учитывает только доступные города и не изменяет адрес',()=>{
   const profile={role:'owner',personal:{city:'Тверь',street:'Улица, 1'}};
   prepare(profile,warehouses,{city:'г. Санкт Петербург'});
   assert.equal(profile.orderWarehouse,'СПБ');
-  const form=picker(profile,'/account').content;
+  const header=()=>navigation(profile,null,'/account').tools.content;
+  const form=header().match(/<form class="shop-city"[^>]*>[\s\S]*?<\/form>/)[0];
   assert.doesNotMatch(form,/Краснодар|<button|Применить/);
   assert.match(form,/<select name="orderWarehouse" aria-label="Город заказа" required="">/);
   assert.equal(form.match(/<option\b/g)?.length,warehouses.length);
@@ -21,7 +23,7 @@ test('Выбор склада учитывает только доступные
   assert.equal(profile.orderWarehouse,'СПБ');
   assert.equal(profile.personal.city,'Тверь');
   prepare(profile,[]);
-  assert.equal(picker(profile,'/account'),'');
+  assert.doesNotMatch(header(),/class="shop-city"/);
   assert.equal(profile.orderWarehouse,undefined);
   assert.equal(matchesPickup('Варшавка',{point:'Варшавка',city:'г.Москва'}),true);
   assert.equal(matchesPickup('СПБ',{point:'Варшавка',city:'Санкт-Петербург'}),false);
@@ -55,6 +57,8 @@ test('Город меняется на странице избранного, с
     assert.deepEqual(profile.personal,{favorites:[3,8],orderWarehouse:'СПБ'});
     assert.equal(post('/favorites?kind=other'),422);
     assert.equal(post('//favorites'),422);
+    assert.equal(post(['/catalog']),422);
+    assert.equal(post(undefined),422);
     const pricing='/purchases?order=q00000000-0000-4000-8000-000000000001';
     assert.equal(post(pricing),pricing);
     assert.equal(post(pricing+'&other=1'),422);

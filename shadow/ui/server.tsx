@@ -9,6 +9,8 @@ export { discountAdmin } from './DiscountAdmin';
 export { staffTasks } from './StaffTasks';
 export { catalogAction, catalogDetail } from './CatalogCards';
 export { catalogFavorites, catalogGrid, catalogResults, catalogNotices } from './CatalogListing';
+import type { CatalogPage } from '../catalogFilterTypes.mts';
+import { CityPicker } from './ShopScreen';
 export * from './CabinetScreens';
 
 // Only the V2 server supplies these fragments. They come from the existing
@@ -19,33 +21,8 @@ export function filterAdmin({ paths, ...props }: Omit<FilterAdminProps, 'icon'> 
   return renderToString(<FilterAdmin {...props} icon={(name, size) => <Icon paths={paths} name={name} size={size} />} />);
 }
 
-type NavProps = {
-  tabs: string[]; links: Record<string, Link>; active: string; paths: Icons;
-  counts: { cart?: number; favorites?: number; total?: string };
-};
-function Navigation({ tabs, links, active, paths, counts }: NavProps) {
-  return <nav className="ll-nav" aria-label="Разделы"><div>{tabs.map(section => {
-    const [path, shape, label] = links[section]!;
-    const cart = section === 'cart';
-    return <a key={section} href={path} aria-current={section === active ? 'page' : 'false'}
-      data-section={section} aria-labelledby={cart ? 'll-cart-label ll-cart-qty ll-cart-sum' : undefined}>
-      <span><Icon paths={paths} name={shape} size={21} />
-        {cart && <sup id="ll-cart-qty" className="ll-cart-count">{counts.cart || ''}</sup>}
-        {section === 'favorites' && <sup className="ll-favorites-count">{counts.favorites || ''}</sup>}
-      </span>{cart ? <><b id="ll-cart-label">{label}</b>
-        <small id="ll-cart-sum" className="ll-cart-total">{counts.total || ''}</small></> : label}
-    </a>;
-  })}</div></nav>;
-}
-export function navigation(props: NavProps) {
-  return renderToStaticMarkup(<Navigation {...props} />);
-}
-
-export function reviewNavigation() {
-  return renderToStaticMarkup(<nav className="wrap actions">
-    <a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a>
-  </nav>);
-}
+import { CatalogStatus } from './Navigation';
+export { activeTab, currentSection, header, navigation, reviewNavigation } from './Navigation';
 
 type Notice = { message: string } & (
   { screen: 'tasks' } | { screen: 'order'; href: string } | { screen: 'loading'; title: string }
@@ -61,32 +38,21 @@ export function staffNotice(props: Notice) {
   }
 }
 
-function CatalogStatus({ outside = false }: { outside?: boolean }) {
-  return <div id="dc-status" className={outside ? 'shop-city-status wrap' : 'dc-status'} role="status" />;
+// Initial navigation and subsequent list/action responses contain the same
+// escaped screen. Fragments carry the warehouse so stale responses are rejected.
+export function catalogPage({ content, mode, warehouse, counts }: CatalogPage<Fragment>) {
+  const root = <div id={mode ? undefined : 'll-catalog'} data-dc-fragment={mode}
+    data-warehouse={mode ? warehouse ?? '' : undefined} data-cart-count={counts?.cart}
+    data-cart-total={counts?.total} data-favorites-count={counts?.favorites}
+    dangerouslySetInnerHTML={{ __html: content.content }} />;
+  return renderToStaticMarkup(mode ? root : <><CatalogStatus />{root}</>);
 }
 
-export function catalogPage({ content }: { content: Fragment }) {
-  return renderToStaticMarkup(<>
-    <CatalogStatus />
-    <div id="ll-catalog" dangerouslySetInnerHTML={{ __html: content.content }} />
-  </>);
-}
-
-export function header({ href, tools, nav, outside }: {
-  href?: string; tools: Fragment; nav: Fragment; outside: boolean;
+export function catalogSearch({ kind, q, paths, city, warehouseId }: {
+  kind: string; q: string; paths: Icons; warehouseId?: string;
+  city?: Omit<React.ComponentProps<typeof CityPicker>, 'paths'> | null;
 }) {
-  const logo = <img src="/brand/ligalap.svg?v=2" width={626} height={117} alt="ЛигаЛап"
-    decoding="async" fetchPriority="low" />;
-  const brand = renderToStaticMarkup(href ?
-    <a className="ll-brand" href={href} aria-label="ЛигаЛап">{logo}</a> :
-    <span className="ll-brand">{logo}</span>);
-  const bar = <header className="ll-head"><div className="ll-bar"
-    dangerouslySetInnerHTML={{ __html: brand + tools.content + nav.content }} /></header>;
-  return renderToStaticMarkup(outside ? <div className="ll-shop-head">{bar}<CatalogStatus outside /></div> : bar);
-}
-
-export function catalogSearch({ kind, q, paths }: { kind: string; q: string; paths: Icons }) {
-  return renderToStaticMarkup(<div className="dc-top">
+  const search = <div className="dc-top">
     <form className="dc-search" role="search" action="/catalog" method="get" autoComplete="off">
       <input name="kind" type="hidden" value={kind} />
       <div>
@@ -97,6 +63,9 @@ export function catalogSearch({ kind, q, paths }: { kind: string; q: string; pat
         <div id="dc-suggestions" role="listbox" aria-label="Подсказки" hidden />
       </div>
     </form>
+  </div>;
+  return renderToStaticMarkup(city === undefined ? search : <div className="dc-buyer-row" data-warehouse={warehouseId ?? ''}>
+    {city && <CityPicker {...city} paths={paths} />}{search}
   </div>);
 }
 
@@ -175,25 +144,7 @@ export function account(props: HomeProps) {
   return renderToStaticMarkup(<Account {...props} />);
 }
 
-type Layout = {
-  title: string; active: string; head: Fragment; header: Fragment; content: Fragment; footer: Fragment;
-  pageClass?: string; mainClass?: string;
-};
-export function layout({ title, active, head, header, content, footer, pageClass, mainClass }: Layout) {
-  const main = renderToStaticMarkup(<main id="content" className={mainClass ?? 'wrap'}
-    dangerouslySetInnerHTML={{ __html: content.content }} />);
-  const skip = renderToStaticMarkup(<a className="skip" href="#content">К содержанию</a>);
-  const meta = renderToStaticMarkup(<>
-    <meta charSet="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="robots" content="noindex,nofollow" /><meta name="referrer" content="same-origin" />
-    <title>{title + ' · ЛигаЛап'}</title>
-  </>);
-  return '<!doctype html>\n' + renderToStaticMarkup(<html lang="ru">
-    <head dangerouslySetInnerHTML={{ __html: meta + head.content }} />
-    <body className={pageClass ?? 'll-page'} data-view={active}
-      dangerouslySetInnerHTML={{ __html: skip + header.content + main + footer.content }} />
-  </html>);
-}
+export { layout, clientScripts, favicon, pageStyles, catalogHead, discountHead } from './Document';
 
 export function access({ paths, ...screen }: AccessProps & { paths: Icons }) {
   return renderToStaticMarkup(<Access screen={screen} icon={<Icon paths={paths} name="user-round" size={26} />} />);
@@ -210,7 +161,7 @@ export { shopScreen } from './ShopScreen';
 export { deskDefaults } from './OrdersSettings';
 export { paymentPage, paymentPanel } from './Payment';
 export { historyProfile, historyReport } from './History';
-export { historyActions, historyCompare, historyExtra, historyKennelReview, historyMessage, historyReview } from './HistoryReview';
+export { historyActions, historyCompare, historyExtra, historyKennelReview, historyPage, historyMessage, historyReview } from './HistoryReview';
 
 export { orderRegister, registerRow, auditBadge } from './OrderRegister';
 

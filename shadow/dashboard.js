@@ -27,7 +27,7 @@ function settings(section,profile,data,snapshot,cityNonce,error,addressState,con
     entries:data.entries.map(({id,title,day,done})=>({id,title,done,day:owner?day.split('-').reverse().join('.'):undefined}))
   };
   const body=reactScreen('profileSettings',{...page,section,token:profile.token,acting:!!profile.actingCustomer});
-  const assets=require('./uiAssets'),book=page.addresses;
+  const assets=require('./uiAssets.mts'),book=page.addresses;
   const script=cityNonce&&(book&&!book.remove&&(book.form||book.canAdd)?assets.addressScripts(cityNonce):
     section==='details'&&!owner&&assets.entry('/invitationClient.js',cityNonce));
   return frame(page.title,html`${body}${script}`,profile.token,false,profile.role,

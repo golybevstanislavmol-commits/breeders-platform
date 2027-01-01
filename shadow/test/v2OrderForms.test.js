@@ -58,7 +58,7 @@ test('Формы магазина и отдела → штатный расчё�
   const desk={
     stocks:async()=>new Map(),
     buyers:require('../deskBuyers').create(read,null,true),
-    terms:require('../deskTerms').create(read,env),
+    terms:require('../deskTerms.mts').create(read,env),
     options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],managers:[manager],pickup:[point]}),
     // Only the live 1C stock register is represented by synthetic values.
     async validate({orderWarehouse,order_manager,items}){
@@ -80,7 +80,7 @@ test('Формы магазина и отдела → штатный расчё�
       {currentOrders:()=>[],profiles:new Map()});
     const role=session.role,sid=randomUUID();
     session.personal={orderWarehouse:role==='owner'?'СПБ':'Варшавка'};
-    require('../shopCity').prepare(session,(await desk.options()).warehouses);
+    require('../shopCity.mts').prepare(session,(await desk.options()).warehouses);
     const go=async(path,form)=>{
       if(path==='/purchases'||form?.action==='repeatPurchase'){
         const merged=await orders.buyerHistory(orderAccess,index);
@@ -126,7 +126,7 @@ test('Формы магазина и отдела → штатный расчё�
       const previousJobs=await jobs();
       const {session,orderAccess,card}=await identity(id),role=session.role,sid=randomUUID();
       session.personal={orderWarehouse:'Варшавка'};
-      require('../shopCity').prepare(session,(await desk.options()).warehouses);
+      require('../shopCity.mts').prepare(session,(await desk.options()).warehouses);
       const go=(path,b,purchaseRef)=>shop.handle({session,role,kind:role,orderAccess,orders:pendingOrders,
         snapshot:view,desk,checkout:engine,sid,current:()=>true,path,post:!!b,purchaseRef,
         b:b&&{...b,kind:role,token:session.token},send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});

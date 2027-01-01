@@ -7,7 +7,7 @@ const {buyerOf,base}=require('./v2Checkout');
 const {ref,variant}=require('../src/onec/identity');
 const {visible,staff}=require('./roles.mts');
 const actions=require('./orderActions.mts');
-const orderLabel=e=>'№ '+require('./staffOrder').number(e);
+const orderLabel=e=>'№ '+require('./staffOrder.mts').number(e);
 const repeatDay=v=>require('./staffList').dateKey(v).split('-').reverse().join('.');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const site=/^[1-9]\d{0,14}$/;
@@ -311,7 +311,7 @@ async function load({store,desk,snapshot,session,id,key,archiveService,orderAcce
       }else{
         // Only the matching staff contact on the receipt can prefill the
         // form. A URL parameter alone is never proof of that match.
-        contact=require('./staffOrder').contactFor(index,e);
+        contact=require('./staffOrder.mts').contactFor(index,e);
         if(contact){
           if(key!==contact.subject||!require('./clients').available(contact,card))return null;
         }else if(!key.startsWith('u'))return null;

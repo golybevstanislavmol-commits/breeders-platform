@@ -61,7 +61,7 @@ async function isolatedAccess(options,snapshot){
     }});
     // Use the current read-only directory with disposable identities. Check
     // both freshly opened order forms and the profile after signing in again.
-    const defaults=require('./deskDefaults');
+    const defaults=require('./deskDefaults.mts');
     const orderDefaults={};
     for(const role of ['manager','lead']){
       const first=options.managers[0],warehouse=options.warehouses[0];
@@ -117,7 +117,7 @@ async function cartCheck(snapshot,identity,attach){
     const result=dashboard.show({path:'/profile',profile,snapshot,post:true,b:{action:'favorite',favoriteState,id,token},
       send:()=>false,redirect:to=>to});
     if(result!=='/favorites')return false;
-    const body=require('./storefront').action({snapshot,role,profile,token,id}).content;
+    const body=require('./storefront.mts').action({snapshot,role,profile,token,id}).content;
     if(!['data-dc-fragment="action"','data-actions="'+id+'"','data-cart-count="2"','name="qty" value="2"',
       'class="dc-cost"><strong>'+rub(pack[role])+'</strong>','data-cart-total="'+rub(2*pack[role])+'"',
       'data-favorites-count="'+favoriteState+'"','name="favoriteState" value="'+(favoriteState==='1'?'0':'1')+'"'
@@ -136,7 +136,7 @@ function accountPage(role,store,snapshot,token,index){
       // Model an assigned employee, without logging in or issuing any credentials.
       // An unassigned employee must see an empty personal list even in a busy team.
       const row=rows.find(r=>/^u\d+$/.test(r.owner)&&index?.managers?.get(Number(r.owner.slice(1))));
-      if(row)orderViewer=require('./staffAssignment').orderViewer(index,
+      if(row)orderViewer=require('./staffAssignment.mts').orderViewer(index,
         {role,identity:{live:true,role,id:row.owner.slice(1)}});
       if(row&&!orderViewer)return false;
     }
@@ -249,7 +249,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
   if(!pack)throw Error('sample');
   for(const kind of ['owner','breeder']){
     const session={role:kind,token,personal:{entries:[],favorites:[]},favorites:[]};
-    require('./shopCity').prepare(session,desk.warehouses);
+    require('./shopCity.mts').prepare(session,desk.warehouses);
     const profile=b=>dashboard.show({path:'/profile',profile:session,post:!!b,b,snapshot,
       send:(code,body)=>code===200&&body,redirect:path=>path});
     out[kind+'Profile']=profile({action:'favorite',id:String(pack.id)})==='/favorites'&&
@@ -295,7 +295,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
 // Follow a single pack through every configured warehouse, comparing
 // the displayed quantities with the unmodified feed. No order is submitted.
 async function cityCheck({snapshot,availability,role,token,pack,options,cities}){
-  const city=require('./shopCity'),{handle}=require('./shop');
+  const city=require('./shopCity.mts'),{handle}=require('./shop');
   if(JSON.stringify(cities)!==JSON.stringify(options.warehouses))return false;
   const id=String(pack.id);
   const profile={role,token,personal:{favorites:[pack.id],entries:[]},favorites:[pack.id]};
@@ -383,7 +383,7 @@ function filterChecks(snapshot){
 }
 function desktop({snapshot,desk}){
   const availability=desk.availability?.(snapshot);
-  const {handle}=require('./storefront');
+  const {handle}=require('./storefront.mts');
   const {products}=require('./deskLookup');
   const {search}=require('./catalogSearch');
   const token=randomUUID();

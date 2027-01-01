@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {compile}=require('../history');
-const {project,number,path,byNumber,matches}=require('../staffOrder');
+const {project,number,path,byNumber,matches}=require('../staffOrder.mts');
 
 const buyer={id:8,phone:'+79000000008',name:'Ольга Ясная',kennel:'Жёлтые звёзды',role:'breeder',
   verified:['+79000000009'],city:'Химки'};

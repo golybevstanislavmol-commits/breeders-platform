@@ -83,7 +83,7 @@ async function fixture(t){
   // prices, phone conflict checks and shipping use the normal form handlers.
   const desk={
     buyers:require('../deskBuyers').create(read,history,true),
-    terms:require('../deskTerms').create(read,env),
+    terms:require('../deskTerms.mts').create(read,env),
     warehouses:[{id:warehouse,name:'Москва'}],
     async options(){return {warehouses:this.warehouses,managers:[manager],pickup:[point]}},
     stocks:async()=>stock,
@@ -469,7 +469,7 @@ test('Покупатели V2 в браузере',async t=>{
     function checkProfile(){
       const index=history.current(),user=index.users.get(record.user_id);
       assert.equal(user?.role,kind);
-      assert.equal(require('../staffAssignment').client(index,user)?.key,'u'+assigned);
+      assert.equal(require('../staffAssignment.mts').client(index,user)?.key,'u'+assigned);
     }
     checkProfile();
     // The pending session gains the right to buy on its next request.

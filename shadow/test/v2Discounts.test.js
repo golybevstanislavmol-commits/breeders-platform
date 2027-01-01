@@ -48,8 +48,8 @@ test('Скидка покупателя проходит через расчёт
   assert.equal(role,'owner');
   const session={token:randomUUID(),role,identity,personal:{orderWarehouse:point.point}};
   const orderAccess=access.orderScope(session,{id:5,epoch:0,phone,name:'Участник',role});
-  require('../shopCity').prepare(session,warehouses);
-  const desk={terms:require('../deskTerms').create(read,env),options:async()=>({warehouses,pickup:[point]})};
+  require('../shopCity.mts').prepare(session,warehouses);
+  const desk={terms:require('../deskTerms.mts').create(read,env),options:async()=>({warehouses,pickup:[point]})};
   const attempts=[];
   const orders={async submit(ctx){
     const packages=forCheckout(ctx.snapshot);

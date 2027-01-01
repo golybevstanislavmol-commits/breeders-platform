@@ -39,7 +39,7 @@ test('Логистика на ПК и телефоне работает с ло�
     suggest:async()=>({choices:[{city:'Рязань',street:'Ленина, 5',hasHouse:true}]}),
     send:(status,body)=>({status,body})});
   const page=await invoke('/admin/delivery');
-  const body=require('../uiAssets').workspace(page.body,nonce);
+  const body=require('../uiAssets.mts').workspace(page.body,nonce);
   assert.doesNotMatch(body,/delivery(?:Admin|Coverage|SplitEditor|Atlas)\.js/);
   for (const suffix of ['Admin','Coverage','SplitEditor','Atlas'])
     assert.equal(assets.has('/delivery'+suffix+'.js'),false);
@@ -70,7 +70,7 @@ test('Логистика на ПК и телефоне работает с ло�
     }
     if(path==='/admin/delivery')return r.fulfill({body,headers,contentType:'text/html; charset=utf-8'});
     if(path==='/uiRuntime.js'||path==='/workspace.js')
-      return r.fulfill({body:require('../uiAssets').read(path==='/uiRuntime.js'?'runtime':'workspace'),contentType:'text/javascript'});
+      return r.fulfill({body:require('../uiAssets.mts').read(path==='/uiRuntime.js'?'runtime':'workspace'),contentType:'text/javascript'});
     if(path==='/style.css')return r.fulfill({body:css,contentType:'text/css'});
     const assetPath=(path+url.search).replace(/\?v=\d+$/,'');
     if(assets.has(assetPath)){

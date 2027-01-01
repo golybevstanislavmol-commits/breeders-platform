@@ -1,7 +1,7 @@
 'use strict';
 
 const {createHash,randomUUID}=require('node:crypto');
-const {html,frame,discountAdmin}=require('./view').helpers;
+const {reactScreen,frame,discountAdmin}=require('./view').helpers;
 const {productCount}=require('./catalogView.mts');
 const {SORTS}=require('../src/catalog');
 const {flagLabels,flagOf,isFlag}=require('./discountRules.mts');
@@ -10,7 +10,7 @@ const {ready}=require('./catalog');
 const path='/admin/discounts';
 // Browsers cache this script for a day. Invalidate it when the picker
 // or the embedded server price formula changes, including on redeploy.
-const client=Buffer.from(require('./uiAssets').read('discounts'));
+const client=Buffer.from(require('./uiAssets.mts').read('discounts'));
 const clientVersion=createHash('sha256').update(client).digest().readUIntBE(0,6);
 const key='catalog/discounts/v1';
 const roles={owner:'Владелец',breeder:'Заводчик'};
@@ -122,9 +122,7 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
     const token=session.token;
     const content=discountAdmin({title,path,token,revision,available,error,saved,
       ...(edit?editor(edit,items):{groups:groups(campaigns,now)})});
-    return send(status,frame(title,content,token,false,session.role,0,'account',edit&&html`<link rel="stylesheet" href="/deskForm.css?v=25">
-      ${require('./uiAssets').scripts('/deskFilters.js',nonce)}
-      ${require('./uiAssets').entry('/discountAdminClient.js?v='+clientVersion,nonce)}`));
+    return send(status,frame(title,content,token,false,session.role,0,'account',edit&&reactScreen('discountHead',{nonce,version:clientVersion})));
   }
   if(!post)return page(200);
   const fields=['token','action','revision','id'];

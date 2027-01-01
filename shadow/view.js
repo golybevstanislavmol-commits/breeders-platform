@@ -1,17 +1,6 @@
 'use strict';
 
-// Only markup constructed here may bypass escaping, never fields from the mirror.
-class Markup { constructor(content) { this.content = content; } }
-const escaped = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'};
-function render(value) {
-  if (value == null || value === false) return '';
-  if (value instanceof Markup) return value.content;
-  if (Array.isArray(value)) return value.map(render).join('');
-  return String(value).replace(/[&<>"']/g, c => escaped[c]);
-}
-function html(parts, ...values) {
-  return new Markup(parts.reduce((s, text, i) => s + render(values[i-1]) + text, ''));
-}
+const {html, Markup, entry}=require('./uiAssets.mts');
 const statusNames = {new:'Новый', confirmed:'Подтверждён', warehouse:'Передан на склад',
   to_ship:'К отгрузке', prepared:'Подготовлен', partial:'Частично отгружен',
   shipped:'Отгружен', delivered:'Доставлен', cancelled:'Отменён'};
@@ -59,43 +48,18 @@ const historyControls=screen('historyControls');
 const catalogSearch=screen('catalogSearch');
 const catalogSuggestions=screen('catalogSuggestions');
 const accountScreen=screen('account');
+const {activeTab,currentSection}=screens;
 function header(role,active,counts,tools){
   const outside=!!counts?.tools&&!tools;
-  const href=!role?'/':roles.shopper(role)&&!counts?.home?'/catalog':undefined;
-  const bar=new Markup(screens.header({href,outside,tools:html`${tools||counts?.tools}`,nav:nav(role,active,counts)}));
+  const bar=reactScreen('header',{role,active,counts:counts||{},outside,tools:html`${tools||counts?.tools}`});
   return outside?html`${bar}${counts.scripts}`:bar;
 }
-const links={
-  account:['/account','circle-user-round','Кабинет'],catalog:['/catalog','layout-grid','Каталог'],
-  favorites:['/favorites','heart','Избранное'],cart:['/cart','shopping-basket','Корзина'],purchases:['/purchases','package','Заказы'],
-  create:['/manager/v2-orders','circle-plus','Создать'],orders:['/','package','Заказы'],
-  clients:['/clients','users','Клиенты'],tasks:['/tasks','clipboard-list','Задачи'],profile:['/profile','settings','Настройки'],team:['/team','users','Отдел'],
-  club:['/club','house','О клубе'],apply:['/application','file-text','Заявка']
-};
-function nav(role,active,counts={}){
-  if(!roles.valid(role))return html``;
-  const tabs=roles.shopper(role)?['catalog','favorites','account','purchases','cart','profile']:
-    roles.staff(role)?['catalog','create','orders','clients','account',
-      ...(active==='account'?[]:['tasks']),...(counts?.home?[]:[role==='admin'?'team':'profile'])]:
-      counts?.home||active==='club'?['club','account']:['club','apply','account'];
-  return new Markup(screens.navigation({tabs,links,active,counts:counts||{},paths}));
-}
-function activeTab(title){
-  if(title.startsWith('Каталог'))return 'catalog';
-  if(title.startsWith('Корзина')||title.startsWith('Оформление'))return 'cart';
-  return ({'Клиенты':'clients','Мои заказы':'purchases','Заказы':'orders','Заказы отдела':'orders','Карточка заказа':'orders',
-    'Вступление в клуб':'apply','Моя заявка':'apply','Клуб ЛигаЛап':'club','Создать заказ':'create'})[title]||'account';
-}
-// Versioned by the HTTP asset pipeline. Keep the optional font behaviour
-// and load the stylesheet before painting the history controls.
-const purchaseStyles=html`<link rel="preload" as="font" type="font/woff2" href="/brand/cyrillic.woff2" crossorigin>
-<link rel="preload" as="font" type="font/woff2" href="/brand/latin.woff2" crossorigin>
-<link rel="stylesheet" href="/purchases.css">`;
-const favicon=html`<link rel="icon" href="/favicon.ico?v=2" type="image/x-icon">`;
-const sharedStyles=html`<link rel="stylesheet" href="/style.css">`;
+const favicon=reactScreen('favicon',{});
+const purchaseStyles=reactScreen('pageStyles',{purchases:true});
+const sharedStyles=reactScreen('pageStyles',{purchases:false});
 function frame(title, content, token, canCreate=false, role, counts, active=activeTab(title), head, embeddedHeader=false) {
   return screens.layout({
-    title, active, content:html`${content}`,
+    title, active, embeddedHeader, content:html`${content}`,
     head:html`${favicon}${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}`,
     header:html`${!embeddedHeader&&header(role,currentSection(title,active,role),counts)}
       ${token&&!role&&reactScreen('reviewNavigation',{})}`,
@@ -103,7 +67,7 @@ function frame(title, content, token, canCreate=false, role, counts, active=acti
   });
 }
 
-const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
+const phoneMask = nonce => nonce && entry('/deskPhone.js',nonce);
 
 const accessScreen=screen('access');
 const applicationPicker=(name,value)=>new Markup(screens.applicationPicker(name,value||''));
@@ -274,7 +238,7 @@ function invoicePanel(row,history,diagnostic){
   };
 }
 function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry}) {
-  const info=staffEntry||require('./staffOrder').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
+  const info=staffEntry||require('./staffOrder.mts').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const admin=role==='admin'||!role,restricted=!admin;
   const o = row.order;
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
@@ -442,24 +406,14 @@ function cjm({report,status,token,role,stock,snapshot}){
   return frame(title,reactScreen('checks',{title,training:status.training===true,sources,report:report&&reportProps(report,status)}),
     token,status.training===false,role);
 }
-function currentSection(title,active,role){
-  if(title.startsWith('Задачи'))return 'tasks';
-  if(title.startsWith('Настройки')||title==='Мой питомец'||title==='Мой питомник')return roles.shopper(role)?'account':'profile';
-  if(title==='Заказы отдела'&&role==='admin')return 'team';
-  return active;
-}
-// Cross the template boundary only for the escaped, shared checkout partial.
-const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,frame,rub,time,orderStage,statusNames,header,nav,auditBadge,buyerOf};
+const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,frame,rub,time,orderStage,statusNames,header,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
-  const storefront=require('./storefront');
+  const storefront=require('./storefront.mts');
   const content=storefront.render(options);
   const embedded=storefront.hasShopHeader(options);
   return frame(storefront.pageTitle(options),reactScreen('catalogPage',{content}),token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
-    catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
-      setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
-      ${require('./uiAssets').entry('/uiRuntime.js',catalogNonce)}
-      <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`,embedded);
+    catalogNonce&&reactScreen('catalogHead',{nonce:catalogNonce}),embedded);
 }
 function logisticsFrame(title,body,token){
   return frame(title,new Markup(body),token,true,'admin',undefined,'account');

@@ -11,7 +11,7 @@ const {openStore}=require('../store');
 const {web}=require('../http');
 const {build}=require('../catalog');
 const {path,read}=require('../discountAdmin');
-const terms=require('../deskTerms');
+const terms=require('../deskTerms.mts');
 
 async function site(t){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));

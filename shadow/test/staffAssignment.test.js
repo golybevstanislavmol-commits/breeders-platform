@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {compile}=require('../history');
-const {client,order,current}=require('../staffAssignment');
+const {client,order,current}=require('../staffAssignment.mts');
 
 const ref=n=>'abbaabcd-aaaa-bbbb-cccc-'+String(n).padStart(12,'0');
 const managers=[{id:1,name:'Алексей',ref:ref(1)},{id:2,name:'Алексей',ref:ref(2)}];

@@ -216,7 +216,7 @@ test('Прямая ссылка на настройки возвращает м�
 });
 
 test('Рабочий менеджер без собственной привязки 1С не может подставить чужую из настроек или формы заказа',async t=>{
-  const defaults=require('../deskDefaults'),editor=require('../desk');
+  const defaults=require('../deskDefaults.mts'),editor=require('../desk');
   const {store,options,snapshot,desk}=await fixture(t);
   const session={role:'manager',token:randomUUID(),profile:{},identity:{id:'9',role:'manager',version:'v1/9',live:true}};
   defaults.write(store,session,moscow.orderWarehouse,moscow.order_manager);

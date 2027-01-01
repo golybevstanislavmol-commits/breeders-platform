@@ -290,7 +290,7 @@ function compile(data,store,profiles=store.profiles){
   return {byId,groups,contacts,contactAccount,users,cards,visible,duplicates,documentPairs,forUser,search,matchPeople,candidates,proof,decide,list,
     direct:data.direct,managers,byManagerRef,owners:data.owners,revision:state.revision};
 }
-function customerOrder(e,match,display=require('./staffOrder').project(e)){
+function customerOrder(e,match,display=require('./staffOrder.mts').project(e)){
   // Only copy public display fields. The full staff projection also holds
   // contacts, internal references, comments and reconciliation data.
   const {number,status,tone,active,due,requested,method,address,warehouse,payMethod,payLabel,pay,total,provisional}=display;

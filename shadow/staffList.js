@@ -1,7 +1,7 @@
 'use strict';
 // Only staff-visible entries can participate in counts, search or pagination.
-const orders=require('./staffOrder');
-const assignment=require('./staffAssignment');
+const orders=require('./staffOrder.mts');
+const assignment=require('./staffAssignment.mts');
 const roles=require('./roles.mts');
 const {draftEntry}=require('./staffHistory');
 const {stats}=require('./history');

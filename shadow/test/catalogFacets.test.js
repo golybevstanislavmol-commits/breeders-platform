@@ -293,7 +293,7 @@ test('XML · ручная цена учитывается в фильтрах и
   assert.doesNotMatch(JSON.stringify(fields),/Скрыто|Нет доступа|Внутреннее поле|Удалено/);
   assert.deepEqual(s.products.map(p=>p.id),[1,2]);
   assert.equal(s.products[1].manualPrice,true);
-  const staff=require('../storefront').render({role:'manager',profile:{role:'manager'},snapshot:s,
+  const staff=require('../storefront.mts').render({role:'manager',profile:{role:'manager'},snapshot:s,
     query:new URLSearchParams({q:manual.sku})}).content;
   assert.match(staff,/Цену назначит менеджер/);
   assert.doesNotMatch(staff,/dc-excluded|Товар снят с продажи/);

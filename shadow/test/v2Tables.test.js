@@ -130,7 +130,7 @@ test('Синтетическая копия V1 в отдельную памят�
   assert.equal(h.orders[0].lines[0].price,11.25);
   for(const n of [3,4,5,8])assert.ok(h.blockedRefs.has(uuid(n)));
   const desk=require('../deskBuyers').create(reader(dst));
-  assert.equal((await desk.clients({q:'100',query:require('../staffOrder').numberQuery('100'),ids:[]})).items[0].subject,'u1');
+  assert.equal((await desk.clients({q:'100',query:require('../staffOrder.mts').numberQuery('100'),ids:[]})).items[0].subject,'u1');
   assert.equal((await desk.addresses('u1')).items[0].city,'Москва');
   assert.equal((await desk.archive('a1','u1')).items[0].qty,2);
 

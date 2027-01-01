@@ -263,7 +263,7 @@ function create(source,archiveService,intake=false){
       // Use exactly the same eligible buyers as the staff history, including
       // explicit admin decisions, and re-check the current profile and phone.
       const index=await require('./orderChanges').staffHistory(base,ctx&&{...ctx,includePricing:!!query.pricing});
-      const {byNumber}=require('./staffOrder'),directory=require('./clients');
+      const {byNumber}=require('./staffOrder.mts'),directory=require('./clients');
       const hits=new Set(index.visible.filter(e=>byNumber(e,query)));
       if(hits.size){
         const eligible=directory.directory(index).filter(u=>u.orders.some(o=>hits.has(o))).slice(0,20);

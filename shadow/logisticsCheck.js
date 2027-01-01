@@ -97,7 +97,7 @@ async function inspect({desk,connect,settings,geo,page}){
     // unsaved tariffs on the same real polygon, without writing a setting.
     if(zone&&zone.id==='mk-mkad'&&address.exact){
       trace.stage='draft';
-      const {terms}=require('./deskTerms');
+      const {terms}=require('./deskTerms.mts');
       const clone=structuredClone(zones);
       const route=clone.zones.find(z=>z.id===zone.id);
       Object.assign(route,{min:1000,price:250.75,freeFrom:9000});

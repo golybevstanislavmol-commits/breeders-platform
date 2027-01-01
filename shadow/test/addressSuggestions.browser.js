@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
-const {read}=require('../uiAssets');
+const {read}=require('../uiAssets.mts');
 
 // Run the shared V2 popover with the original inputs. The adapter is local
 // and intentionally completes one lookup after the user switched fields.
@@ -89,7 +89,7 @@ test('Подсказки адреса в заказе не подменяют п
 
 test('Присоединение React сохраняет начатый ввод адреса, выделение и статус подсказок',async t=>{
   const {shopScreen}=require('../dist/server.cjs');
-  const {config}=require('../deskTerms');
+  const {config}=require('../deskTerms.mts');
   const settings={...config({days:2}),addresses:[],addressVersion:'test'};
   const html=shopScreen({screen:'checkout',kind:'owner',orderKey:'key',token:'token',items:[],
     email:{text:'',limit:160},sections:{settings,points:[],rules:require('../checkoutTerms.mts'),values:{method:'delivery',addr:'new'}}});

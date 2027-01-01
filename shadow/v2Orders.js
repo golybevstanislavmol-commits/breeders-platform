@@ -6,7 +6,7 @@ const roles=require('./roles.mts');
 const {ref,variant}=require('../src/onec/identity');
 const {validChoice}=require('../src/deskSeries');
 const {validDay}=require('../src/delivery/runs');
-const {allowedDate}=require('./deskTerms');
+const {allowedDate}=require('./deskTerms.mts');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {stores}=require('../src/cities');
 const {warehouseFor}=require('../src/onec/orderRouting');
@@ -191,7 +191,7 @@ async function managerFor(db,d,actor){
 }
 async function receiving(db,{details:d,goods,fee},actor,env,channel){
   await db.query('SELECT pg_advisory_xact_lock_shared(915345, 1)');
-  const {settings,zones,checkout}=await require('./deskTerms').read(db);
+  const {settings,zones,checkout}=await require('./deskTerms.mts').read(db);
   check(settings.payments.includes(d.payment),wrongTerms);
   d.onecPaymentForm=settings.onecPaymentForms?.[d.payment];
   d.paymentLabel=require('../src/paymentMethods').paymentOption(settings,d.payment)[0];
@@ -208,7 +208,7 @@ async function receiving(db,{details:d,goods,fee},actor,env,channel){
     check(point.length===1&&['city','address','hours'].every(k=>text(point[0][k],500)===d.pickup_location[k]),
       'Пункт самовывоза изменился. Выберите его заново.');
     d.pickup_location=point[0];
-    if(channel==='shop')check(require('./shopCity').matchesPickup(d.orderWarehouse,point[0]),
+    if(channel==='shop')check(require('./shopCity.mts').matchesPickup(d.orderWarehouse,point[0]),
       'Выберите пункт самовывоза в городе заказа.');
     if(!d.orderWarehouse&&stores.includes(d.point))d.orderWarehouse=d.point;
   }else{

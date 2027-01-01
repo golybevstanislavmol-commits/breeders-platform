@@ -14,7 +14,7 @@ const {visible}=require('./roles.mts');
 
 const text=v=>typeof v==='string'?v.trim():'';
 const key=v=>norm(v).trim().replace(/\s+/g,' ');
-const {numberQuery,byNumber}=require('./staffOrder');
+const {numberQuery,byNumber}=require('./staffOrder.mts');
 const indexes=new WeakMap();
 
 // Keep only a small directory for type-ahead, never the order bodies or any

@@ -44,7 +44,7 @@
   display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer;
   min-height:44px; padding:9px 11px; border-radius:8px; font-weight:570;
 }
-.cab-options small {margin:0}
+.cab-options small {margin:0;flex:none;white-space:nowrap}
 .cab-options .cab-custom {color:var(--accent); font-weight:680}
 .cab-options li[aria-selected=true] {background:var(--soft); color:var(--accent)}
 @media (hover:hover) {.cab-options li:hover {background:var(--soft)}}

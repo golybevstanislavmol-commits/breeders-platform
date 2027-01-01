@@ -81,14 +81,14 @@ test('Сотрудники на телефоне и ПК — от создани
     await page.selectOption('[name=warehouse]','Варшавка');
     const submit=action=>'form:has([name=action][value='+action+']) button';
     await click(submit('warehouse'));
-    assert.equal(require('../deskDefaults').read(store,{role:identity.role,identity}).warehouse,'Варшавка');
+    assert.equal(require('../deskDefaults.mts').read(store,{role:identity.role,identity}).warehouse,'Варшавка');
     await shot('staff');
     await page.selectOption('[name=role]','lead_manager');
     await click(submit('update'));
     assert.equal(await liveAccess.current(identity),false);
     const lead=await liveAccess.login(login,secret);
     assert.equal(lead.role,'lead');
-    assert.equal(require('../deskDefaults').read(store,{role:lead.role,identity:lead}).warehouse,'Варшавка');
+    assert.equal(require('../deskDefaults.mts').read(store,{role:lead.role,identity:lead}).warehouse,'Варшавка');
     await page.locator('summary').filter({hasText:'Сменить пароль'}).click();
     await page.fill('[name=password]',password);
     await page.fill('[name=repeat]',password);

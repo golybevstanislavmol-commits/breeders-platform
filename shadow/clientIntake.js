@@ -266,7 +266,7 @@ function create({connect,env,archiveService,sms}){
     if(!index)return;
     const found=require('./clients').directory(index).filter(c=>c.phone===row.phone||c.verified?.includes(row.phone));
     if(!found.length)return;
-    const c=found[0],owner=require('./staffAssignment').client(index,c);
+    const c=found[0],owner=require('./staffAssignment.mts').client(index,c);
     const manager=managers.find(m=>'u'+m.id===owner?.key);
     return {subject:c.subject,name:c.name,orders:c.orders.length,manager:manager?.name,managerId:manager?.id,
       ambiguous:found.length!==1||c.phone!==row.phone||!!c.id&&c.id!==row.user_id};

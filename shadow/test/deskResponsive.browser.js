@@ -8,7 +8,7 @@ const {existsSync,readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {page:deskPage}=require('../desk');
 const {base,assets}=require('../v2Checkout');
-const defaults=require('../deskDefaults');
+const defaults=require('../deskDefaults.mts');
 const acting=require('../acting');
 
 for(const alias of [null,'manager','lead'])test(

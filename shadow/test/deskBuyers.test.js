@@ -187,8 +187,8 @@ test('Поиск, проверка профиля, книга адресов и 
     {product_id:1,sku:'34100009',qty:3},{product_id:3,sku:'34100013',qty:6}]}};
   const source={...copy,currentOrders:()=>[sample],get:id=>id==='100'?sample:null};
   const verified=await require('../deskCheck').check({snapshot:snap,store:source,checkout,desk:{...desk,
-    options:async()=>({pickup:[point],warehouses:[{id:'Варшавка',name:'Москва'}],managers:[{name:'Тест',value:'1:0'}]}),
-    terms:{settings:async()=>require('../deskTerms').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash',payment:'qr_cash'})},
+    options:async()=>({pickup:[point],warehouses:[{id:'Варшавка',name:'Москва'}],managers:[{id:1,revision:0,name:'Тест',value:'1:0'}]}),
+    terms:{settings:async()=>require('../deskTerms.mts').config(),quote:async()=>({quote:{price:0}}),validate:async()=>({fee:0,workerPayment:'qr_cash',payment:'qr_cash'})},
     inventory:async()=>({items:[{id:2,tracked:true,series:[{key:'d'.repeat(32),label:'Серия',packs:2}]}]}),
     validate:async({items})=>({orderWarehouse:'Варшавка',items:items.map(i=>i.id===3?{...i,shortage:6}:i)})}});
   for(const flag of ['guest','linked','validPhone','eligible','archive','site','ut','name','number','phone','identity','history',

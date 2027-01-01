@@ -267,7 +267,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     token,row:submitted&&profileData(submitted,!!submit),sessionOnly:!!sessionOnly,live:!!submit,correcting,needsSms,editor
   });
   return send(error?422:200,frame('Вступление в клуб',html`${screen}${anonymous&&phoneMask(phoneNonce)}
-    ${editor&&phoneNonce&&require('./uiAssets').entry('/applicationChoices.js',phoneNonce)}`,
+    ${editor&&phoneNonce&&require('./uiAssets.mts').entry('/applicationChoices.js',phoneNonce)}`,
     anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 

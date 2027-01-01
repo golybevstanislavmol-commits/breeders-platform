@@ -104,14 +104,14 @@ test('Зоны и самовывоз в изолированной V2. Пров�
   assert.equal((await visit('/admin/checkout',{...values,payments:'foo'},true)).status,422);
   assert.equal((await visit('/admin/checkout',values,true)).status,303);
   assert.equal((await visit('/admin/checkout',values,true)).status,409);
-  const current=await require('../deskTerms').read(db);
+  const current=await require('../deskTerms.mts').read(db);
   assert.equal(current.checkout.pickup_locations[0].address,'Тестовая, 10');
   assert.ok(current.zones.enabled);
   assert.equal(current.zones.zones[0].price,250.75);
   await db.query('CREATE SCHEMA v2');
   await require('../v2Ledger').install(db);
   const result=await logistics.probe({
-    terms:require('../deskTerms').create(fn=>fn(db),{}),
+    terms:require('../deskTerms.mts').create(fn=>fn(db),{}),
     options:async()=>({pickup:[{point:'Варшавка'}]})
   });
   assert.equal(result.stage,'complete',JSON.stringify(result));
@@ -124,7 +124,7 @@ test('Зоны и самовывоз в изолированной V2. Пров�
     request:async()=>Response.json({suggestions:[mockAddress]})
   });
   const checks=await create({},{connect:fn=>fn(db),geo:provider}).probe({
-    terms:require('../deskTerms').create(fn=>fn(db),{}),options:async()=>({pickup:[{point:'Варшавка'}]})
+    terms:require('../deskTerms.mts').create(fn=>fn(db),{}),options:async()=>({pickup:[{point:'Варшавка'}]})
   });
   assert.equal(checks.stage,'complete');
   assert.equal(checks.runs.filters,true);

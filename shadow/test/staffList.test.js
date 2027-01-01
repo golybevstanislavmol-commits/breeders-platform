@@ -205,7 +205,7 @@ test('Менеджер и главный начинают со своих зак
  assert.match(await page('admin'),/Найдено · 32</);
 });
 test('Для проверки роли используется только сохранённая действующая привязка менеджера',()=>{
- const {index}=fixture(),{orderViewer}=require('../staffAssignment');
+ const {index}=fixture(),{orderViewer}=require('../staffAssignment.mts');
  const who={role:'lead',identity:{id:'shadow.lead',role:'lead',version:'v'}};
  const store={profiles:new Map([['order-defaults/lead/shadow.lead',{version:'v',manager:'10:2'}]])};
  Object.assign(index.managers.get(10),{revision:2,ref:'aaaaaaaa-bbbb-cccc-dddd-000000000010'});

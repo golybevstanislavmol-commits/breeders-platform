@@ -32,10 +32,10 @@ test('Настройка фильтров на телефоне и ПК сохр
       return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
     }
     const path=new URL(req.url()).pathname;
-    if(path==='/uiRuntime.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('runtime')});
+    if(path==='/uiRuntime.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets.mts').read('runtime')});
     if(path==='/filterAdminClient.js'){
       await client.promise;
-      return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('filters')});
+      return route.fulfill({contentType:'text/javascript',body:require('../uiAssets.mts').read('filters')});
     }
     if(path==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(path))

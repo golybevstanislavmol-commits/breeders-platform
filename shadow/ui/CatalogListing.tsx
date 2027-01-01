@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Card, type Product } from './CatalogCards';
+import type { CatalogPanel } from '../catalogFilterTypes.mts';
+import { CatalogFacets } from './CatalogFacets';
 import { Icon, type Icons } from './Icon';
 
 type GridProps = { products: Product[]; page: number; next?: string };
@@ -28,8 +30,17 @@ export function catalogGrid(props: GridProps & { paths: Icons }) {
   return renderToStaticMarkup(<Grid {...props} />);
 }
 
-export function catalogResults({ grid, paths, note, fix, reset, previous, count, sorts, sort, chips, missing }: Results) {
-  return renderToStaticMarkup(<section className="dc-main" aria-label="Результаты поиска">
+export function catalogResults({ panel, ...results }: Results & {
+  panel: CatalogPanel;
+}) {
+  return renderToStaticMarkup(<div className="dc-layout">
+    <CatalogFacets {...panel} paths={results.paths} />
+    <SearchResults {...results} />
+  </div>);
+}
+
+function SearchResults({ grid, paths, note, fix, reset, previous, count, sorts, sort, chips, missing }: Results) {
+  return <section className="dc-main" aria-label="Результаты поиска">
     {note && <p className="dc-note">{fix && 'Исправили опечатку. '}Подобрали фильтры по запросу.{' '}
       <a data-dc-link="" href={note}>Искать только по словам</a></p>}
     <div className="dc-toolbar">
@@ -51,7 +62,7 @@ export function catalogResults({ grid, paths, note, fix, reset, previous, count,
     {grid ? <Grid paths={paths} {...grid} /> : missing.length === 0 && <div className="dc-panel dc-empty">
       <h2>Ничего не нашлось</h2><p>Попробуйте другой запрос или уберите часть фильтров.</p>
       <a data-dc-link="" href={reset}>Показать все товары</a></div>}
-  </section>);
+  </section>;
 }
 
 export function catalogFavorites({ products, unavailable, token, paths }: {
@@ -79,9 +90,10 @@ export function catalogFavorites({ products, unavailable, token, paths }: {
   </section>);
 }
 
-export function catalogNotices({ loading, switchPrice, stale, state }: {
-  loading?: string; switchPrice?: { href: string; label: string }; stale?: boolean; state?: string;
+export function catalogNotices({ loading, empty, switchPrice, stale, state }: {
+  loading?: string; empty?: boolean; switchPrice?: { href: string; label: string }; stale?: boolean; state?: string;
 }) {
+  if (empty) return renderToStaticMarkup(<p>Активных товаров пока нет.</p>);
   if (loading) return renderToStaticMarkup(<section className="panel"><h2>Загружаем каталог</h2>
     <p>После получения данных <a href={loading}>обновите страницу</a>.</p></section>);
   return renderToStaticMarkup(<>

@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {existsSync,readFileSync}=require('node:fs');
-const {read}=require('../uiAssets');
+const {read}=require('../uiAssets.mts');
 const {kennelViews,kennelContent,kennelStyles,layout}=require('../dist/server.cjs');
 
 test('Питомник · общая форма, подтверждение, анкета и отдельные галереи',async t=>{

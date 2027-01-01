@@ -12,6 +12,6 @@ function item({key,label,count,valuesCount,example,canFilter,canDetail,enabled,d
 function page({token,nonce,rows,revision,saved,error}){
   const title='Фильтры и характеристики';
   const content=filterAdmin({title,token,revision,saved,error,rows:rows.map(item),xml:rows.some(row=>row.kind==='dept')});
-  return frame(title,content,token,false,'admin',0,'account',rows.length?require('./uiAssets').scripts('/filterAdminClient.js',nonce):null);
+  return frame(title,content,token,false,'admin',0,'account',rows.length?require('./uiAssets.mts').scripts('/filterAdminClient.js',nonce):null);
 }
 module.exports={page};

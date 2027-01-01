@@ -15,7 +15,7 @@ const repeats=require('./deskRepeat');
 const changes=require('./orderChanges');
 const v2=require('./v2Checkout');
 const {css,purchases}=require('./styles');
-const ui = require('./uiAssets');
+const ui = require('./uiAssets.mts');
 const brandAssets=new Map([
   ['/workspace.js',{type:'text/javascript',body:ui.read('workspace')}],
   ['/catalogClient.js',{type:'text/javascript',body:ui.read('catalog')}],
@@ -683,7 +683,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(shipping){
         const nonce=scriptNonce();
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
-        return logistics.handle({post,path,b,session,nonce,send,redirect,suggest:suggest||require('./addressHints').suggest,
+        return logistics.handle({post,path,b,session,nonce,send,redirect,suggest:suggest||require('./addressHints.mts').suggest,
           secure,current:()=>session===sessions.get(sid)&&session.expires>clock()});
       }
       if(logistics&&post&&(path===v2.base+'/quote'||path==='/checkout/quote')&&!logistics.allowed(session))
@@ -691,7 +691,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(checkout&&post&&[v2.base+'/addresses/suggest','/checkout/addresses/suggest'].includes(path)){
         if(Object.keys(b).some(k=>!['city','street','token'].includes(k))||
            b.city?.length>120||b.street?.length>300)return send(422);
-        const result=await (suggest||require('./addressHints').suggest)(b,{interactive:!!desk&&secure,session});
+        const result=await (suggest||require('./addressHints.mts').suggest)(b,{interactive:!!desk&&secure,session});
         if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
         return send(200,JSON.stringify(result),'application/json');
       }
@@ -883,7 +883,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       };
       let storage;
       if(roles.shopper(role)&&(!site||editor)){
-        const cities=require('./shopCity');
+        const cities=require('./shopCity.mts');
         cities.prepare(profile,desk?.warehouses,registered);
         if(!['suggest','filters'].includes(catalogMode)||!query)storage=attachCart(session,personalKey,personalVersion);
         if(path==='/shop-city'){
@@ -905,7 +905,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           snapshot:editor?requestCatalog??pricedCatalog():undefined});
       }
       const detailAction=catalogAction&&req.headers['x-ll-detail']==='1';
-      const changed=(to,snapshot,availability)=>catalogAction?send(200,require('./storefront').action({
+      const changed=(to,snapshot,availability)=>catalogAction?send(200,require('./storefront.mts').action({
         snapshot,profile,role,token:t,id:b.id,detail:detailAction,
         availability:detailAction&&path==='/profile'?desk?.availability?.(snapshot):availability
       }).content):redirect(to);
@@ -933,7 +933,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         try{options=await desk.options()}
         catch{return send(503,'Не удалось загрузить склады и менеджеров. Попробуйте ещё раз.','text/plain')}
         if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
-        return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
+        return require('./deskDefaults.mts').handle({session,options,store,post,b,send,redirect});
       }
       let cityNonce;
       if(roles.shopper(role)&&(path==='/account'||section||roles.shopPaths.has(path))){
@@ -992,7 +992,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         const display=saveTitles?{...profile,personal:{...profile.personal}}:customerProfile();
         const response=require('./dashboard').show({path,profile:Object.keys(extras).length?{...display,...extras}:display,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:staffIndex,partial,trials:staffAccount&&staffTrials(),phoneNonce:staffAccount&&scriptNonce(),
-          orderViewer:staffAccount&&require('./staffAssignment').orderViewer(staffIndex,session,store),
+          orderViewer:staffAccount&&require('./staffAssignment.mts').orderViewer(staffIndex,session,store),
           redirect:async to=>{
             if(saveTitles){
               const {name,breed,kennelBreeds,legacyBreedNote}=display.personal;
@@ -1103,7 +1103,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         options.prepared=changes.access({session,orders,orderAccess});
         options.working=!!(orders&&orderAccess&&!options.prepared);
         if(!current())return send(403);
-        options.defaults=require('./deskDefaults').resolve(store,session,options);
+        options.defaults=require('./deskDefaults.mts').resolve(store,session,options);
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+
           "; script-src 'self'; connect-src 'self'");
         productPhotos=true;
@@ -1151,7 +1151,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         discountPrice.project(assortment(),discounts(),role):requestCatalog??pricedCatalog();
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)
-        return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});
+        return require('./storefront.mts').handle({...options,snapshot,availability,send,mode:catalogMode});
       if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
       return send(200,views.catalog({...options,snapshot,availability,catalogNonce:!training&&scriptNonce()}));
     }
@@ -1180,7 +1180,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const row=changes.display(original,edit);
     row.training=training;
     const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
-    const staffEntry=entry&&require('./staffOrder').project(changes.projectEntry(entry,edit),currentIndex);
+    const staffEntry=entry&&require('./staffOrder.mts').project(changes.projectEntry(entry,edit),currentIndex);
     const card=error=>views.detail({row,original,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;

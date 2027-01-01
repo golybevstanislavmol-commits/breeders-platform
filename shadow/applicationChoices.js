@@ -8,6 +8,6 @@ function asset(entry='application'){
   // as the picker. No application answers are included in this asset.
   const entries=JSON.stringify({cities:entry==='application'?cities:undefined,pets:breeds});
   return Buffer.from(credits+'(() => { const applicationDirectory = '+entries+';\n'+
-    require('./uiAssets').read(entry)+'\n})();');
+    require('./uiAssets.mts').read(entry)+'\n})();');
 }
 module.exports={...require('./applicationRules.mts'),asset};

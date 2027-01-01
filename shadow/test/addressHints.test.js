@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createHints}=require('../addressHints');
+const {createHints}=require('../addressHints.mts');
 
 const configured={SHADOW_YANDEX_SUGGEST_KEY:'unit-test-key',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-test.up.railway.app',
   SHADOW_MODE:'mirror',DADATA_TOKEN:'ignored',YANDEX_GEOCODER_KEY:'ignored',YANDEX_GEOCODER_ENABLED:'1'};

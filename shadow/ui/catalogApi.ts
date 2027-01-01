@@ -1,6 +1,5 @@
 import { formBody } from './formBody';
-
-type Fragment = 'list' | 'more' | 'suggest' | 'filters' | 'action';
+import type { CatalogFragment as Fragment } from '../catalogFilterTypes.mts';
 
 export function formPath(form: HTMLFormElement) {
   const params = new URLSearchParams();

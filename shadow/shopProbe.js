@@ -91,7 +91,7 @@ async function check({desk,status,catalog}){
         }
         const html=Buffer.concat(chunks).toString();
         if(path==='/purchases'||path.startsWith('/purchases?order=')){
-          ensure(!html.includes('<style>')&&/<link rel="stylesheet" href="\/purchases\.css\?v=\d+">/.test(html));
+          ensure(!html.includes('<style>')&&/<link rel="stylesheet" href="\/purchases\.css\?v=\d+"\/?>/.test(html));
           ensure(res.headers['content-security-policy']?.includes("style-src 'self';"));
         }
         return html;

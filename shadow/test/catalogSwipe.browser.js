@@ -7,7 +7,7 @@ const {readFileSync,existsSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {catalog}=require('../view');
 const {build}=require('../catalog');
-const {handle}=require('../storefront');
+const {handle}=require('../storefront.mts');
 
 async function galleryPage(t,deviceScaleFactor=1,role='manager',mobile=true){
   const browser=await chromium.launch({
@@ -42,7 +42,7 @@ async function galleryPage(t,deviceScaleFactor=1,role='manager',mobile=true){
       return route.fulfill({contentType:'text/html; charset=utf-8',body});
     }
     if(['/uiRuntime.js','/catalogClient.js'].includes(url.pathname))
-      return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read(url.pathname==='/uiRuntime.js'?'runtime':'catalog')});
+      return route.fulfill({contentType:'text/javascript',body:require('../uiAssets.mts').read(url.pathname==='/uiRuntime.js'?'runtime':'catalog')});
     if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     return route.fulfill({status:204});
   });

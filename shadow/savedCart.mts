@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import identityRules from '../src/onec/identity.js';
 import type { ShopperRole } from './roles.mts';
 
-type Line = {
+export type Line = {
   id: number; qty: number;
   sku?: string | null; name?: string; brand?: string; pack?: string | null;
-  identity?: string; unit?: number | null; manualPrice?: boolean; cover?: string | null;
+  identity?: string; unit?: number | null; manualPrice?: boolean; cover?: string | null | undefined; needsReview?: boolean;
 };
 type Cart = {
   version: string | undefined;

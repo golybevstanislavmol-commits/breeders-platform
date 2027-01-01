@@ -33,7 +33,7 @@ async function managers(db){
 const pickupKeys=['point','city','address','hours','note'];
 const containsGuid=/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i;
 async function pickupRows(db){
-  try{return pickupOf(await require('./deskTerms').readCheckout(db))}
+  try{return pickupOf(await require('./deskTerms.mts').readCheckout(db))}
   catch(error){if(error instanceof SyntaxError)return [];throw error}
 }
 function pickupOf(saved){
@@ -300,7 +300,7 @@ async function storedInventory(db,warehouses){
 
 function createDesk(env,archiveService,intake=false,cache){
   const source=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work);
-  const terms=require('./deskTerms').create(source,env);
+  const terms=require('./deskTerms.mts').create(source,env);
   const buyers=require('./deskBuyers').create(source,archiveService,intake);
   const settings={ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES};
   const map=new Map(stores.map(id=>[id,ref(warehouseFor(id,settings))]).filter(([,value])=>value));

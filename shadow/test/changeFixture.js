@@ -4,7 +4,7 @@ const {randomUUID}=require('node:crypto');
 const {build}=require('../catalog');
 const {editRecord}=require('../deskRepeat');
 const {page}=require('../desk');
-const {config,terms}=require('../deskTerms');
+const {config,terms}=require('../deskTerms.mts');
 
 const buyer={id:27,name:'Тестовый клиент',kind:'breeder',phone:'+79000000001',city:'Москва'};
 const subject='u'+buyer.id,warehouse='Варшавка';

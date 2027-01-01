@@ -1,8 +1,8 @@
 'use strict';
-const {html,frame,reactScreen,time,rub,historyControls}=require('./view').helpers;
+const {html,frame,phoneMask,reactScreen,time,rub,historyControls}=require('./view').helpers;
 const {stats,project,phoneSet}=require('./history');
 const roles=require('./roles.mts');
-const {path,number}=require('./staffOrder');
+const {path,number}=require('./staffOrder.mts');
 const label=e=>e.automatic?'Связан по телефону':e.uid?'Связан с профилем':e.decided?'Отдельно':
   e.choice?'Данные изменились':e.needsReview?'Ждёт проверки':'Без профиля';
 const total=e=>e.total==null&&e.order?.currency?e.order.total+' '+e.order.currency:rub(e.total);
@@ -82,7 +82,7 @@ function compare(e,index,token,q,snapshot){
 }
 function archive(e,index,session,q,snapshot){
   const card=require('./orderCard'),o=e.order,group=index.groups.get(e.group);
-  const receipt=require('./staffOrder').project(e,index),policy=require('./orderActions.mts').archive(e);
+  const receipt=require('./staffOrder.mts').project(e,index),policy=require('./orderActions.mts').archive(e);
   const {subject}=receipt;
   const admin=session.role==='admin';
   const actions=reactScreen('historyActions',{
@@ -193,7 +193,7 @@ function customer(u,index,session,members,buyer,trials,snapshot,partial){
   const hints=u.id&&session.role==='admin'?[...index.groups.values()].map(rows=>
     rows.find(e=>!e.duplicate&&e.needsReview&&index.candidates(e).includes(u))).filter(Boolean):[];
   return reactScreen('historyProfile',{
-    partial:!!partial,person:identity(u),manager:require('./staffAssignment').client(index,u)?.name||'Не назначен',
+    partial:!!partial,person:identity(u),manager:require('./staffAssignment.mts').client(index,u)?.name||'Не назначен',
     create:buyer&&{href:'/manager/v2-orders/new?subject='+(u.id?'u'+u.id:u.subject),pending:!!buyer.pending},
     conflict:u.roleConflict&&session.role==='admin'&&roles.title(u.role),
     admin:!!u.id&&session.role==='admin'&&{token:session.token,subject:'u'+u.id,
@@ -209,8 +209,10 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
   if(reportRoute&&!roles.allowed(session.role,'/history/report',post))return send(403);
   const admin=!session.admin&&session.role==='admin'&&session.identity.role==='admin';
   const base=history.current(),index=staffIndex||base,token=session.token;
-  const page=(title,body,code=200,tab='orders')=>send(code,frame(title,html`<div class="ll-history">${body}
-    ${phoneNonce&&html`<script nonce="${phoneNonce}" src="/deskPhone.js" defer></script>`}</div>`,token,false,session.role,0,tab));
+  const page=(title,body,code=200,tab='orders')=>{
+    const content=html`${body}${phoneMask(phoneNonce)}`;
+    return send(code,frame(title,reactScreen('historyPage',{body:content}),token,false,session.role,0,tab));
+  };
   if(!index)return page('История заказов',message('Обновляем историю. Попробуйте снова через минуту.','/','К заказам'),503);
   const q=b?.q?.trim()||'';
   if(q.length>120)return send(400);

@@ -1,7 +1,7 @@
 'use strict';
 const bcrypt=require('bcryptjs');
 const access=require('./liveAccess');
-const defaults=require('./deskDefaults');
+const defaults=require('./deskDefaults.mts');
 const {transaction}=require('./v2Ledger');
 const {ref}=require('../src/onec/identity');
 const {normalize}=require('./phoneRules.mts');

@@ -1,28 +1,21 @@
 'use strict';
-const {randomUUID,createHash}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const {html,frame,rub,reactScreen}=require('./view').helpers;
-const {ADDR_FIELDS}=require('../src/checkoutFields');
+const {text,addressKeys,customerSettings,pointsOf,prepare}=require('./shopCheckout.mts');
 const mail=require('./notificationEmail.mts');
-const {normalize}=require('./phoneRules.mts');
-const {moscowDay,validDay}=require('../src/delivery/runs');
-const {isCustomPayment,paymentOption}=require('../src/paymentMethods');
-const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
-const {picker,matchesPickup}=require('./shopCity');
-const {balanceFor,productUrl,thumbProps,countText,catalogReturn}=require('./catalogView.mts');
-const {forCheckout}=require('./catalog');
+const {pickerProps}=require('./shopCity.mts');
+const {productUrl,thumbProps,countText,catalogReturn}=require('./catalogView.mts');
+const {limit,ready,productIndex,rowOf,samePack,awaitingPrice,priceCart,stockRows,reviewOf,pruneUndo,
+  removeLine,repeatPlan}=require('./shopCart.mts');
 const history=require('./customerHistory');
 
 const kinds={owner:'Владелец',breeder:'Заводчик'};
-const payments={qr_cash:'QR или наличные при получении',online:'Онлайн'};
 const screen=props=>reactScreen('shopScreen',props);
 const {validQty}=require('./purchaseRules.mts');
-const {canBuy,orderable,manual:manualPrice}=require('./catalogPrice.mts');
-const ready=s=>s?.readOnly===true&&!s.stale&&Array.isArray(s.products);
-const text=s=>typeof s==='string'?s.trim():'';
+const {canBuy,orderable}=require('./catalogPrice.mts');
 const idOf=s=>typeof s==='string'&&/^[1-9]\d{0,9}$/.test(s)&&Number(s)<=2147483647?Number(s):0;
-const limit=100;
 function size(session,kind=session?.role){
   if(!Object.hasOwn(kinds,kind)||kind!==session?.role||kind!==session.shop?.kind)return 0;
   const rows=session.shop.lines;
@@ -37,86 +30,6 @@ function last(session){
     ...(purchase.mirrored&&{mirrored:true,origin:purchase.origin,ref:purchase.ref,statusLabel:purchase.statusLabel,
       canRepeat:history.repeatable(session,purchase)}),
     items:items.map(({id,qty,unit,sku,name,brand,pack})=>({id,qty,unit,sku,name,brand,pack}))};
-}
-// Bind each line to the package actually sold. A recycled SKU, identical
-// label or changed pack factor must never silently select a replacement.
-function productIndex(snapshot,lines,addId,repeat){
-  const index=new Map();
-  if(!ready(snapshot))return index;
-  const ids=new Set(lines.keys());
-  if(addId)ids.add(addId);
-  if(repeat?.mirrored){
-    for(const row of repeat.reorder)if(history.eligible(row))ids.add(row.p.id);
-  }else if(repeat)for(const row of repeat.items)ids.add(row.id);
-  if(!ids.size)return index;
-  const rows=new Map(snapshot.products.filter(p=>ids.has(p.id)).map(p=>[p.id,p]));
-  // A linked pack excluded from the retail feed can be repeated for a
-  // quote only when the same pack is also valid in the manager picker.
-  if(rows.size<ids.size){
-    for(const p of require('./deskLookup').catalog(snapshot))
-      if(ids.has(p.id)&&!rows.has(p.id)&&p.manualPrice)rows.set(p.id,{...p,cover:p.image,repeatOnly:true});
-  }
-  for(const r of forCheckout(snapshot)){
-    const p=rows.get(r.id);
-    if(p)index.set(r.id,{...p,identity:[r.item,r.variant,r.unit,r.factor].join('/')});
-  }
-  return index;
-}
-function rowOf(p,kind,qty){
-  return {id:p.id,sku:p.sku,name:p.name,brand:p.brand,pack:p.pack,identity:p.identity,
-    ...(p.manualPrice?{unit:null,manualPrice:true}:{unit:p[kind]}),qty,cover:p.cover};
-}
-function samePack(p,row){
-  return p&&['id','sku','pack','name','brand','identity'].every(k=>p[k]===row[k]);
-}
-function awaitingPrice(snapshot,kind,p,row){
-  return row?.manualPrice===true&&row.unit===null&&manualPrice(snapshot,p,kind,true)&&samePack(p,row);
-}
-function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
-  const rows=[];
-  let total=0,missing=false,changed=false,pending=0;
-  for(const row of lines.values()){
-    const p=products.get(row.id),ok=samePack(p,row)&&canBuy(snapshot,p,kind);
-    const unit=ok?p[kind]:null;
-    const unpriced=awaitingPrice(snapshot,kind,p,row);
-    if(unpriced)pending++;
-    missing||=!ok&&!unpriced;
-    changed||=ok&&(unit!==row.unit||row.needsReview===true);
-    const stock=ok||unpriced?balanceFor(stocks,p,orderWarehouse):null;
-    rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced,
-      ...(ok&&p.discount&&{beforeDiscount:p.discount.before,discountPercent:p.discount.percent})});
-    if(ok)total+=row.qty*unit;
-  }
-  const error=!rows.length?'Корзина пуста.':!ready(snapshot)?'Не удалось обновить каталог. Попробуйте позже.':
-    missing?'Некоторые фасовки недоступны. Удалите их из корзины.':
-    !Number.isSafeInteger(total)||total>=1e14?'Слишком большая сумма. Уменьшите количество упаковок.':
-    changed?'Цена изменилась. Проверьте сумму перед оформлением.':'';
-  return {rows,total,error,missing,changed,pending};
-}
-// Keep the stock snapshot with the reviewed city, including on trial
-// receipts. Neither a courier address nor a pickup point sets this city.
-function stockRows({stock,qty,orderWarehouse},point,details=false){
-  if(!stock)return [];
-  const {counts,state}=stock;
-  const at=(store,n)=>{
-    const label=warehouseLabel(store);
-    if(n==null)return [{text:label+' · Наличие уточняется'}];
-    if(n<qty)return [{shortage:true,text:label+' · '+n+' шт. · Под обеспечение · '+(qty-n)+' из '+qty+' шт.'}];
-    return details||orderWarehouse?[{text:label+' · '+n+' шт.'}]:[];
-  };
-  if(orderWarehouse)return at(orderWarehouse,stock.count);
-  // Unconfigured sessions have no selected city. Never sum their balances.
-  const missing=n=>[{shortage:true,text:'Под обеспечение · '+n+' из '+qty+' шт.'}];
-  const unknown=[{text:'Наличие уточняется'}];
-  const i=stores.indexOf(point);
-  if(i>=0&&counts)return counts[i]==null?unknown:counts[i]<qty?missing(qty-counts[i]):[];
-  if(state==='no'){
-    const empty=details&&counts?[{text:stores.map(s=>warehouseLabel(s)+' · 0 шт.').join(' / ')}]:[];
-    return [...empty,...missing(qty)];
-  }
-  if(!counts)return state==='unknown'?unknown:[];
-  if(counts.every(n=>n==null))return unknown;
-  return stores.flatMap((store,j)=>at(store,counts[j]));
 }
 function stockText(row,point,details=false){
   const rows=stockRows(row,point,details);
@@ -142,29 +55,7 @@ function summary({rows,pending,total},kind,details){
   }));
   return {kind,items,count:countText(qty),pending,stockNote,total:total?rub(total):details?'Без цены':'Цена уточняется'};
 }
-// An explicit acceptance is for the exact quote shown, even if the feed
-// refreshes a second time before the buyer clicks.
-const reviewOf=cart=>createHash('sha256').update(JSON.stringify(cart.rows.map(
-  p=>[p.id,p.identity,p.qty,p.unit,p.current,p.needsReview===true]))).digest('base64url');
-// Undo belongs to this session and expires per line. A new deletion
-// must never revive a previously expired item or change the remaining order.
-const undoLifetime=15*60*1000;
 const undoClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
-function pruneUndo(state){
-  const undo=state.undo;
-  if(!undo)return;
-  const now=Date.now();
-  for(const [id,item] of undo.removed)if(!(item.until>now))undo.removed.delete(id);
-  if(!undo.removed.size)delete state.undo;
-  else undo.order=undo.order.filter(id=>state.lines.has(id)||undo.removed.has(id));
-}
-function removeLine(state,line,remember){
-  if(remember){
-    const undo=state.undo??={order:[...state.lines.keys()],removed:new Map()};
-    undo.removed.set(line.id,{line,key:randomUUID(),until:Date.now()+undoLifetime});
-  }else delete state.undo;
-  state.lines.delete(line.id);
-}
 function cartView({cart,kind,token,undo,nav,warehouse,notice,error}){
   const view=summary(cart,kind,true);
   if(undo){
@@ -182,11 +73,6 @@ function cartView({cart,kind,token,undo,nav,warehouse,notice,error}){
     bar:showTotal?{label:cart.pending&&cart.total?'Сумма позиций с ценой':view.count,
       review:cart.changed?reviewOf(cart):undefined}:null});
 }
-const pickupFields=['point','address','city','hours','note'];
-function pointsOf(entries=[],orderWarehouse){
-  return entries.map(p=>Object.fromEntries(pickupFields.map(k=>[k,text(p[k])])))
-    .filter(p=>p.point&&p.city&&matchesPickup(orderWarehouse,p));
-}
 function checkoutView({cart,kind,token,quote,values={},addresses=[],addressCity,email,working=false,nonce}){
   const {settings,points,configured}=quote;
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
@@ -194,33 +80,11 @@ function checkoutView({cart,kind,token,quote,values={},addresses=[],addressCity,
     points,values,rules:require('./checkoutTerms.mts')};
   const view=screen({screen:'checkout',...summary(cart,kind,false),token,delivery,free:settings.free_from??'',
     sections,goods:cart.total/100,orderKey:quote.key,email:mail.fieldProps(email),comment:values.comment||'',working});
-  const assets=require('./uiAssets');
+  const assets=require('./uiAssets.mts');
   return html`${view}${nonce&&assets.entry('/deskPhone.js?v=2',nonce)}${nonce&&assets.addressScripts(nonce)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
-}
-function repeatPlan(state,order,snapshot,products,kind){
-  const lines=new Map(state.lines),skipped=[];
-  let changed=false;
-  const rows=order.mirrored?order.reorder:order.items;
-  for(const row of rows){
-    const target=order.mirrored?row.p:row;
-    const p=products.get(target?.id),line=lines.get(target?.id);
-    // The server maps historical documents to today's packages. Recheck
-    // their public identity and obtain prices only from this shopper's feed.
-    const matched=order.mirrored?history.eligible(row)&&p&&target.sku===p.sku&&target.pack===p.pack:samePack(p,row);
-    const manual=manualPrice(snapshot,p,kind,true)&&(!order.mirrored||target?.manualPrice===true);
-    if(!validQty(row.qty)||!matched||!manual&&(target?.manualPrice||!canBuy(snapshot,p,kind))||
-        line&&!samePack(p,line)||!line&&lines.size>=limit){
-      skipped.push(row);
-      continue;
-    }
-    changed||=!order.mirrored&&!manual&&row.unit!==p[kind];
-    // Like V1, keep the larger quantity when this SKU is already in the cart.
-    lines.set(p.id,rowOf(p,kind,Math.max(line?.qty||0,row.qty)));
-  }
-  return {lines,rows,skipped,changed};
 }
 function previewRepeat(session,order,snapshot){
   if(!require('./catalog').ready(snapshot))return null;
@@ -244,68 +108,6 @@ function repeatPurchase(state,order,snapshot,products,kind){
     total:rows.length,mirrored:!!order.mirrored,changed,skipped:skipped.map(row=>row.sku||row.name||'Товар').join(', '),
     replacement:order.mirrored&&skipped.length?history.replacement(kind,new Set(snapshot.products.map(p=>p.brand)),skipped):null});
   return true;
-}
-const addressKeys=ADDR_FIELDS.map(([k])=>k);
-// Only project checkout fields that can be shown to a buyer. In particular
-// do not store 1C payment bindings, routing notices or disabled payment text.
-function customerSettings(raw){
-  if(!raw)return {courier:true,courier_price:null,free_from:null,courier_note:'',
-    slots:[],payments:Object.keys(payments),customPayments:[]};
-  const customPayments=(raw.customPayments||[]).filter(p=>raw.payments.includes(p.key)&&isCustomPayment(p.key))
-    .map(({key,label,hint})=>({key,label,hint}));
-  const enabled=raw.payments.filter(key=>Object.hasOwn(payments,key)||customPayments.some(p=>p.key===key));
-  if(!enabled.length)throw Error('payment_unavailable');
-  return {payments:enabled,customPayments,courier:raw.courier!==false,courier_price:raw.courier_price,
-    free_from:raw.free_from,courier_note:raw.courier_note,slots:raw.delivery?.enabled?[]:raw.slots||[],
-    ...(!raw.delivery?.enabled&&Number.isInteger(raw.days)&&{days:raw.days}),
-    ...(raw.delivery?.enabled&&{delivery:{enabled:true}})};
-}
-async function prepare(b,quote,cart,desk,personal){
-  const {settings}=quote;
-  if(!settings.payments.includes(b.payment))return {error:'Выберите способ оплаты.'};
-  if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
-  const fields={method:b.method,payment:b.payment,recipient:b.who||'me',contact:'call',redeem:'0'};
-  if(fields.recipient==='other'){
-    const recipientPhone=normalize(b.r_phone,true),recipientName=text(b.r_name);
-    if(!recipientName||recipientName.length>120||!recipientPhone)
-      return {error:'Проверьте имя и телефон получателя, включая код страны.'};
-    Object.assign(fields,{recipientName,recipientPhone});
-  }
-  for(const row of cart.rows)fields['qty_'+row.id]=String(row.qty);
-  const pickup=b.method==='pickup';
-  let point,destination,receiving;
-  if(pickup){
-    point=/^(0|[1-9]\d{0,3})$/.test(b.point)&&quote.points[Number(b.point)];
-    if(!point)return {error:'Выберите пункт самовывоза.'};
-    receiving=await desk?.options?.({form:true,customer:true});
-    const points=pointsOf(receiving?.pickup,quote.orderWarehouse);
-    if(!points.some(p=>pickupFields.every(k=>p[k]===point[k])))
-      return {error:'Пункт самовывоза изменился. Выберите его заново.',refresh:true};
-    fields.point='shadow-pickup';
-  }else{
-    if(b.method!=='delivery'||!settings.courier)return {error:'Выберите доступный способ получения.'};
-    destination=require('./shopAddresses.mts').checkout(personal,b,quote.addressVersion);
-    if(destination.error)return destination;
-    for(const name of addressKeys)fields[name]=destination.address[name]||'';
-  }
-  const date=pickup?'':b.date||'',slot=pickup?'':b.slot||'';
-  if(date&&(!validDay(date)||date<moscowDay())||slot&&!settings.slots.includes(slot))
-    return {error:'Проверьте дату и время доставки.'};
-  let feeCents=pickup?0:null;
-  if(quote.configured){
-    const checks=receiving?.validate?receiving:desk.terms;
-    const terms=await checks.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
-      city:fields.city,street:fields.street,orderWarehouse:quote.orderWarehouse,expected_delivery:b.expected_delivery},
-      cart.total/100,{customer:true,pending:!!cart.pending,pickup:quote.points,settings:{revision:quote.revision}});
-    if(terms.error)return {error:terms.error};
-    fields.payment=terms.workerPayment;
-    feeCents=terms.fee==null?null:Math.round(terms.fee*100);
-  }
-  const total=cart.total+(feeCents??0);
-  if(!Number.isSafeInteger(total)||total<cart.total||total>=1e14)return {error:'Проверьте стоимость доставки.'};
-  return {fields,date,slot,feeCents,total,paymentLabel:quote.configured?paymentOption(settings,b.payment)[0]:payments[b.payment],
-    ...(pickup?{point:point.point,receiving:'Самовывоз · '+warehouseLabel(point.point),
-      pickup:{city:point.city,address:point.address,hours:point.hours}}:{destination,receiving:'Курьером · '+fields.city})};
 }
 async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification,purchaseRef,partial}){
   const working=!!(orderAccess&&orders);
@@ -347,7 +149,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       notice:!post&&path==='/cart'&&state.lines.size>0&&state.notice,error});
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
     return page('Корзина',html`${view}
-      ${cityNonce&&require('./uiAssets').entry('/cartClient.js',cityNonce)}`,error?status:200);
+      ${cityNonce&&require('./uiAssets.mts').entry('/cartClient.js',cityNonce)}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();
@@ -505,7 +307,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     }
     if(prepared.error)return showCheckout(quote,prepared.error);
     const owner=kind==='owner';
-    const buyer={id:owner?2147483645:2147483646,kind,name:'Проверка',phone:owner?'+70000000002':'+70000000003',
+    const buyer={id:require('./checkoutQuote.mts').shopperId(kind),kind,name:'Проверка',phone:owner?'+70000000002':'+70000000003',
       city:warehouseLabel(quote.orderWarehouse)||'Москва'};
     // The payment worker accepts only fully priced orders. Keep missing
     // amounts null until the same desk editor has validated all prices.
@@ -603,9 +405,9 @@ function counts(session,snapshot,priced){
 function navigation(profile,snapshot,returnTo,nonce,priced){
   const badges=counts(profile,snapshot,priced);
   if(!Object.hasOwn(kinds,profile.role))return badges;
-  const tools=require('./storefront').searchTools({kind:profile.role,warehouseId:profile.orderWarehouse,
-    city:picker(profile,returnTo)});
-  const scripts=require('./shopCity').client(nonce);
+  const tools=require('./storefront.mts').searchTools({kind:profile.role,warehouseId:profile.orderWarehouse,
+    city:pickerProps(profile,returnTo)});
+  const scripts=require('./shopCity.mts').client(nonce);
   return {...badges,tools,scripts};
 }
 module.exports={handle,size,last,counts,navigation,stockText,previewRepeat};

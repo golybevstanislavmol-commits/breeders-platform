@@ -1,23 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Icon, type Icons } from './Icon';
+import type { CatalogPanel, Choice, Extra, Group, Weight } from '../catalogFilterTypes.mts';
 
-type WeightEdge = { label: string; index: number; value: number | '' };
-type Weight = { stops: number[]; min: string; max: string; from: WeightEdge; to: WeightEdge };
-type Choice = { value: string; label: string; checked: boolean; disabled: boolean; icon?: string };
-type Group = {
-  key: string; label: string; highlight: boolean; shown: boolean; type: string; list: boolean;
-  level?: number; picked: string; pickedIcon?: string; slider?: Weight; brand: boolean;
-  term: string; finder: boolean; empty: boolean; page?: number; pages: number; hidden: string[];
-  head: Choice[]; tail: Choice[];
-};
-type Extra = {
-  enabled: boolean; min: number | ''; max: number | '';
-  fields: { key: string; label: string; value: string; options: [string,string][] }[];
-};
-type Props = {
-  paths: Icons; reset: string; total: number; caption: string; department: string;
-  hidden: [string,string][]; sections: Group[]; labels: string[]; extras?: Extra;
-};
+type Props = CatalogPanel & { paths: Icons };
 
 function Hidden({ name, value }: { name: string; value: string | number }) {
   return <input type="hidden" name={name} value={value} />;
@@ -99,8 +84,8 @@ function EmptyFilters({ labels, total, paths }: Pick<Props, 'labels' | 'total' |
   </div>;
 }
 
-export function catalogFacets({ reset, total, caption, department, hidden, sections, paths, labels, extras }: Props) {
-  return renderToStaticMarkup(<dialog id="catalog-filters" className="dc-panel dc-filters" open aria-labelledby="dc-filter-title">
+export function CatalogFacets({ reset, total, caption, department, hidden, sections, paths, labels, extras }: Props) {
+  return <dialog id="catalog-filters" className="dc-panel dc-filters" open aria-labelledby="dc-filter-title">
     <div className="dc-between">
       <h2 id="dc-filter-title">Фильтры</h2>
       <button type="button" className="dc-close" aria-label="Закрыть фильтры">×</button>
@@ -124,5 +109,9 @@ export function catalogFacets({ reset, total, caption, department, hidden, secti
         </button>
       </div>
     </form>
-  </dialog>);
+  </dialog>;
+}
+
+export function catalogFacets(props: Props) {
+  return renderToStaticMarkup(<CatalogFacets {...props} />);
 }

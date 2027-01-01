@@ -8,8 +8,8 @@ import { addressLine, CustomerAddressFields, CustomerTerms, type CheckoutRules, 
 
 type Markup = { content: string };
 type City = {
-  screen: 'city'; paths: Icons; token: string; returnTo: string; current: string;
-  warehouses: { id: string; name: string }[];
+  paths: Icons; token: string; returnTo: string; current: string;
+  warehouses: readonly { id: string; name: string }[];
 };
 type Address = Record<string, string | undefined>;
 export type Book = {
@@ -22,7 +22,7 @@ function Hidden({ name, value }: { name: string; value: string | number }) {
   return <input type="hidden" name={name} value={value} />;
 }
 
-function CityPicker({ paths, token, returnTo, current, warehouses }: City) {
+export function CityPicker({ paths, token, returnTo, current, warehouses }: City) {
   return <form className="shop-city" method="post" action="/shop-city" aria-label="Город заказа">
     <Hidden name="token" value={token} /><Hidden name="returnTo" value={returnTo} />
     <label><Icon paths={paths} name="map-pin" size={18} /><span>Город</span>
@@ -255,10 +255,9 @@ function RepeatNotice({ number, count, total, mirrored, changed, skipped, replac
 }
 
 type Page = { screen: 'page'; title: string; error?: string; content: Markup };
-type Screen = City | Cart | Checkout | Page | Repeat | { screen: 'stock'; rows: Stock[] };
+type Screen = Cart | Checkout | Page | Repeat | { screen: 'stock'; rows: Stock[] };
 export function shopScreen(props: Screen) {
   switch (props.screen) {
-    case 'city': return renderToStaticMarkup(<CityPicker {...props} />);
     case 'stock': return renderToStaticMarkup(<StockLines rows={props.rows} />);
     case 'checkout': return renderToStaticMarkup(<CheckoutForm {...props} />);
     case 'repeat': return renderToStaticMarkup(<RepeatNotice {...props} />);

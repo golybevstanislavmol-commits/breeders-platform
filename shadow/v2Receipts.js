@@ -173,7 +173,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
   const entry=require('./staffHistory').entry(index||{cards:new Map()},{
     ...row,details:{...d,version:2,feeCents:o.fee_cents},lines:row.items
   },o);
-  const p=require('./staffOrder').project(entry,index);
+  const p=require('./staffOrder.mts').project(entry,index);
   const hidden=!!(index&&!entry.uid&&!entry.contact);
   const title='Заказ № '+p.number;
   const address=pickup?[point?.city,point?.address].filter(Boolean).join(', ')||d.point:

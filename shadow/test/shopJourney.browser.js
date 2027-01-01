@@ -25,7 +25,7 @@ async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
   rows.push(...extraRows);
   const snapshot=build({source:'test',readOnly:true,rows,excluded,expected:rows.length},'test',Date.now());
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
-  const terms=require('../deskTerms'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
+  const terms=require('../deskTerms.mts'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
   const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at,expiryDates}),
     terms:{settings:async()=>settings,validate:(body,goods,entry)=>terms.terms({settings,zones},body,goods,entry),
       quote:async body=>({quote:require('../../src/delivery/engine').quote(zones,body,Number(body.goods)),ticket:'preview'})},

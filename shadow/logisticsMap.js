@@ -10,7 +10,7 @@ const {regions} = require('../public/districts/index.json');
 // Public map files only. The helper scripts are dependencies of the React
 // editor and must run in order. No legacy page controller or remote map SDK.
 const assets = new Map();
-const ui = require('./uiAssets');
+const ui = require('./uiAssets.mts');
 const scripts = [
   'deliveryMap.js', 'deliveryNames.js', 'deliveryDistricts.js', 'deliveryOverlap.js',
   'vendor/polygon-clipping.umd.min.js', 'deliveryRings.js', 'deliveryParts.js', 'deliveryCoverageModel.js'

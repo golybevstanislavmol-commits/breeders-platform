@@ -7,7 +7,7 @@ const {moscowDay,validDay}=require('../src/delivery/runs');
 const {deskPrice:price}=require('./purchaseRules.mts');
 const {normalize}=require('./phoneRules.mts');
 const lookup=require('./deskLookup');
-const deskDefaults=require('./deskDefaults');
+const deskDefaults=require('./deskDefaults.mts');
 const {frame,base}=require('./v2Checkout');
 
 async function optionsFor(desk){
@@ -187,12 +187,12 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     const fromArchive=/^[ad]\d+$/.test(entry.repeat);
     if(selected?.pending||selected?.subject!==entry.subject||selected.buyer?.phone!==entry.contactPhone||
        'c'+selected.buyer.contactId!==entry.subject||
-       fromArchive&&require('./staffOrder').contactFor(index,index?.byId.get(entry.repeat))?.subject!==entry.subject)
+       fromArchive&&require('./staffOrder.mts').contactFor(index,index?.byId.get(entry.repeat))?.subject!==entry.subject)
       return {error:'Данные покупателя изменились. Откройте исходный заказ заново.'};
   }
   if(entry.pendingRepeatPhone){
     const index=archiveService?.current();
-    const contact=require('./staffOrder').contactFor(index,index?.byId.get(entry.repeat));
+    const contact=require('./staffOrder.mts').contactFor(index,index?.byId.get(entry.repeat));
     if(!selected?.pending||selected.subject!==entry.subject||selected.buyer?.id||
        selected.buyer?.phone!==entry.pendingRepeatPhone||contact?.subject!==entry.subject||contact.phone!==entry.pendingRepeatPhone)
       return {error:'Данные покупателя изменились. Откройте исходный заказ заново.'};
@@ -442,7 +442,7 @@ async function diagnostics(desk,snapshot){
   result.registers=desk.health();
   return result;
 }
-async function geoCheck(suggest=require('./addressHints').suggest){
+async function geoCheck(suggest=require('./addressHints.mts').suggest){
   const r=await suggest({city:'Москва',street:'ул. Тверская, д. 13'},
     {interactive:true,session:{},diagnostics:true});
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');

@@ -12,7 +12,7 @@ const {planRows}=require('../deskPlan.mts');
 test('Один контроллер на форме, расчёт совпадает с сервером для разных остатков и фасовок',()=>{
   const previous=require('../../public/deskLots').planRows;
   const body=require('../v2Checkout').assets.get('/deskLots.js').body;
-  assert.equal(body,require('../uiAssets').read('deskSeries'));
+  assert.equal(body,require('../uiAssets.mts').read('deskSeries'));
   assert.equal(body.match(/window\.deskLots\s*=/g)?.length,1);
   assert.doesNotMatch(body,/module\.exports/);
   const cart=new Map([[1,{p:{},qty:6,offerQty:7}],[2,{p:{},qty:1,seriesChoice:[{key:'a',packs:1}]}]]);

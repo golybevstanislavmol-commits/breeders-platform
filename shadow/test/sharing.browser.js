@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {existsSync}=require('node:fs');
-const {read}=require('../uiAssets');
+const {read}=require('../uiAssets.mts');
 
 test('React · приглашения, ссылка на оплату и питомник без внешних запросов',async t=>{
   const browser=await chromium.launch({

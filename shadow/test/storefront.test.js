@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {handle}=require('../storefront');
+const {handle}=require('../storefront.mts');
 const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {randomUUID}=require('node:crypto');
@@ -248,7 +248,7 @@ test('Панель возвращает только разрешённые фи
   assert.ok(!go(query,'filters').body.includes(key));
 });
 test('Изменение ширины окна не запускает загрузку или замену каталога',()=>{
-  const js=require('../uiAssets').read('catalog');
+  const js=require('../uiAssets.mts').read('catalog');
   assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);
 });
 

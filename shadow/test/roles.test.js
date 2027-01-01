@@ -45,7 +45,7 @@ test('Шесть изолированных логинов. Доступы вы�
   for(const destination of ['/','/login','/profile','/profile/addresses','/profile/notifications','/catalog','/manager/v2-orders','/manager/orders/new?team=1']){
     const {body}=await visit(destination,200);
     assert.match(body,/<input(?=[^>]*name="phone")[^>]*data-phone="login"/);
-    assert.match(body,/<script src="\/deskPhone\.js\?v=\d+" nonce="[\w-]+" defer><\/script>/);
+    assert.match(body,/<script src="\/deskPhone\.js\?v=\d+" nonce="[\w-]+" defer(?:="")?><\/script>/);
     assert.doesNotMatch(body,/Private buyer/);
   }
   assert.doesNotMatch(links,/Private buyer|\/roles\/both|Две роли|Заводчик и владелец/);
@@ -167,6 +167,11 @@ test('Шесть изолированных логинов. Доступы вы�
       const page=(await check('/catalog?q=ABC',200)).body;
       assert.match(page,/src="\/catalogClient.js\?v=\d+" nonce="/);
       assert.equal(page.split('class="dc-grid"').length,2);
+      if(roles.shopper(role)){
+        assert.ok(page.includes('class="skip" href="#catalog-content"'));
+        assert.equal(page.split('id="catalog-content"').length,2);
+        assert.ok(page.indexOf('id="catalog-content"')>page.indexOf('</header>'));
+      }else assert.ok(page.includes('class="skip" href="#content"'));
       assert.doesNotMatch(page,/catalog-loading|catalog-grid|catalog-card/);
       assert.equal(page.includes('action="/cart/add"'),roles.shopper(role));
       await fragment('/catalog?q=ABC','mobile',400);
@@ -234,9 +239,9 @@ test('Шесть изолированных логинов. Доступы вы�
     assert.match((await visit(into.to,200,null,into.cookie)).body,/class="dc-grid"/);
     assert.ok((await visit(into.to+'?basic=1',200,null,into.cookie)).body.includes('name="kind" value="'+kind+'"'));
     const saved=await visit('/profile',200,null,into.cookie);
-    assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=\d+" nonce="[\w-]+" defer>/);
+    assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=\d+" nonce="[\w-]+" defer(?:="")?>/);
     const client=(await visit('/shopCityClient.js?v=4',200,null,into.cookie)).body;
-    assert.equal(client,require('../uiAssets').read('shopHeader'));
+    assert.equal(client,require('../uiAssets.mts').read('shopHeader'));
     assert.equal(saved.body.split('src="/uiRuntime.js').length,2);
     assert.doesNotMatch(saved.body,/catalogClient\.js/);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
@@ -323,7 +328,7 @@ test('Проверка ролей учитывает XML, склад и дейс
   const {desk,snapshot,store}=ctx;
   const checkout=require('../v2Checkout').checkout();
   t.after(()=>checkout.close());
-  const terms=require('../deskTerms');
+  const terms=require('../deskTerms.mts');
   const settings=terms.config({paymentOptionsVersion:3,payments:['online'],courier_price:250,free_from:5000});
   assert.equal(require('../catalogSearch').search(snapshot,'owner',{}).xml,true);
   const options=await desk.options(),checked=[];

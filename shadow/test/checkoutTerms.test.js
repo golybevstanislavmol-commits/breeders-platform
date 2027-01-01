@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {shopScreen}=require('../dist/server.cjs');
-const {config}=require('../deskTerms');
+const {config}=require('../deskTerms.mts');
 const rules=require('../checkoutTerms.mts');
 
 const points=[

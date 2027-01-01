@@ -33,13 +33,25 @@ export function index(entries: Entry[], type?: Pet): Item[] {
   });
 }
 
-const alphabet = new Intl.Collator('ru');
+// A form shares one directory across all its kennels. Keep the original
+// ranking of city suggestions and alphabetise breeds only once per directory.
+const alphabetical = new WeakMap<Item[], Item[]>();
+function ordered(entries: Item[]) {
+  if (!entries[0]?.type) return entries;
+  let result = alphabetical.get(entries);
+  if (!result) {
+    const alphabet = new Intl.Collator('ru');
+    result = entries.slice().sort((a, b) => alphabet.compare(a.name, b.name));
+    alphabetical.set(entries, result);
+  }
+  return result;
+}
 
 export function suggest(entries: Item[], query: string, type?: string, chosen: string[] = []) {
   const q = key(query);
   const skip = new Set(chosen.map(key));
   const buckets: Item[][] = [[], [], [], []];
-  for (const item of entries) {
+  for (const item of ordered(entries)) {
     if (item.type && type && type !== 'both' && item.type !== type) continue;
     const { keys } = item;
     const primary = keys[0]!;
@@ -51,6 +63,5 @@ export function suggest(entries: Item[], query: string, type?: string, chosen: s
   // Cities keep their curated shortlist. The breed directory is browsable
   // even when the applicant hasn't typed a search term.
   if (!entries[0]?.type) return buckets.flat().slice(0, 8);
-  for (const bucket of buckets) bucket.sort((a, b) => alphabet.compare(a.name, b.name));
   return buckets.flat();
 }

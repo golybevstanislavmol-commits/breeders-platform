@@ -4,7 +4,7 @@
 const {setImmediate:yieldTurn}=require('node:timers/promises');
 const {orderable,ready}=require('./catalog');
 const search=require('./catalogSearch');
-const {handle}=require('./storefront');
+const {handle}=require('./storefront.mts');
 
 async function check(source){
   if(!ready(source))return {ok:false,stage:'snapshot'};

@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {checkout}=require('../v2Checkout');
 const {build}=require('../catalog');
-const {create}=require('../deskTerms');
+const {create}=require('../deskTerms.mts');
 const {handle,size}=require('../shop');
 const {moscowDay}=require('../../src/delivery/runs');
 

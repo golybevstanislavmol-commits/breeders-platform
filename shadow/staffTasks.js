@@ -216,7 +216,7 @@ function create({connect,env,store,clock=Date.now,archiveService}){
   const run=work=>connect(db=>transaction(db,()=>work(db)));
   async function contact(subject){
     if(!/^[uc][1-9]\d{0,9}$/.test(subject))return null;
-    return run(async db=>await one(db,`WITH assigned AS (${require('./staffAssignment').assignedSubjects})
+    return run(async db=>await one(db,`WITH assigned AS (${require('./staffAssignment.mts').assignedSubjects})
       SELECT u.name,n.phone FROM assigned a
         LEFT JOIN v2.staff_absences x ON x.manager=a.manager AND ${activeCoverage('x','$2::timestamptz')}
         JOIN public.users u ON u.id=coalesce(x.substitute,a.manager)

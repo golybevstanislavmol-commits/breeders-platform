@@ -103,7 +103,7 @@ async function previousOrders(live,directory,docs,snapshot){
       session:{role,identity:{role},token},send:(code,body)=>code===200&&body.includes('href="/history/'+e.ref+'"')&&
         body.includes('Заказы · '+u.orders.length+'<')});
     const session={role:kind,token,purchases:purchases(live,u.id,snapshot,!!u.guest)};
-    const {html}=require('./view').helpers,number=require('./staffOrder').number(e);
+    const {html}=require('./view').helpers,number=require('./staffOrder.mts').number(e);
     const args={session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true};
     out.shopper=await shop.handle({...args,
       send:(code,body)=>code===200&&body.includes(html`href="/purchases?order=${e.ref}">Заказ № ${number}</a>`.content)})&&
@@ -255,7 +255,7 @@ function staffLists(index){
 async function orderCards(base,{store,catalog,cache}){
   const changes=require('./orderChanges'),index=changes.project(base,store);
   const view=require('./view'),{html,rub}=view.helpers,customer=require('./customerHistory');
-  const {project}=require('./staffOrder'),{order}=require('./staffView');
+  const {project}=require('./staffOrder.mts'),{order}=require('./staffView');
   const session={role:'manager',token:randomUUID()},paths=new Set();
   const out={cards:0,unique:0,documentReview:index.documentPairs?.size||0,repeat:0,editable:0,paymentChanges:0,customers:0,
     buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};

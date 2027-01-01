@@ -114,7 +114,7 @@ test('Только у покупателя общий тариф огранич�
 });
 
 test('Общий период проверяется на сервере с учётом роли, режима и ревизии формы',()=>{
-  const {terms,config,allowedDate}=require('../deskTerms');
+  const {terms,config,allowedDate}=require('../deskTerms.mts');
   const settings=config(update({},{...base,...moscow}));
   const input={method:'courier',city:'Москва',street:'Лесная, 2',payment:'online',expected_delivery:'450'};
   const verify=(date,customer=true,actual=settings)=>terms({settings:actual},{...input,date},1000,{settings,customer});

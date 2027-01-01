@@ -269,3 +269,7 @@ export function historyKennelReview({ token, revision, report, rows }: KennelRev
     </form>}
   </div>);
 }
+
+export function historyPage({ body }: { body: { content: string } }) {
+  return renderToStaticMarkup(<div className="ll-history" dangerouslySetInnerHTML={{ __html: body.content }} />);
+}

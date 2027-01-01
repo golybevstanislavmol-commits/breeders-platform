@@ -78,7 +78,7 @@ test('Только проверенный администратор откры�
     assert.match(page.headers.get('cache-control'),/no-store/);
     const body=(await page.text()).replaceAll('\u00a0',' ');
     assert.equal(reads,before+1,'Сервер строит каталог за одно чтение');
-    const nonce=body.match(/<script defer src="\/catalogClient.js\?v=\d+" nonce="([^"]+)"/)?.[1];
+    const nonce=body.match(/<script src="\/catalogClient.js\?v=\d+" nonce="([^"]+)" defer(?:="")?>/)?.[1];
     assert.equal(body.split('src="/uiRuntime.js').length,2);
     assert.doesNotMatch(body,/catalogPage\.js|shopCityClient\.js/);
     assert.ok(nonce&&page.headers.get('content-security-policy').includes("script-src 'nonce-"+nonce+"'"));

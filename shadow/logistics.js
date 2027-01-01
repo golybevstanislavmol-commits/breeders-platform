@@ -3,7 +3,7 @@ const {createHash}=require('node:crypto');
 const {readFileSync}=require('node:fs');
 const {normalize}=require('../src/delivery/config');
 const {validDay}=require('../src/delivery/runs');
-const {read}=require('./deskTerms');
+const {read}=require('./deskTerms.mts');
 const database=require('./v2Database');
 const map=require('./logisticsMap');
 const pickup=require('./logisticsPickup');
@@ -11,7 +11,7 @@ const runs=require('./logisticsRuns');
 const main='/admin/delivery',checkoutPath='/admin/checkout',runPath=main+'/runs';
 const tabs=[[main,'Зоны и тарифы'],[runPath,'Рейсы'],[checkoutPath,'Курьер и самовывоз']];
 const assets=new Map([...map.assets,...pickup.assets,
-  ['/logisticsForms.js',{type:'text/javascript',body:require('./uiAssets').read('logisticsForms')}],
+  ['/logisticsForms.js',{type:'text/javascript',body:require('./uiAssets.mts').read('logisticsForms')}],
   ['/logistics.css',{type:'text/css',body:readFileSync(require.resolve('./logistics.css'))}]]);
 const conflict='Настройки уже изменились. Проверьте новую версию перед сохранением.';
 function matches(path,post=false){

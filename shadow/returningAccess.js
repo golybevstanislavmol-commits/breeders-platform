@@ -139,7 +139,7 @@ async function resolve(db,phone,archiveService){
     UNION ALL SELECT FROM v2.client_assignments WHERE subject=$2
     UNION ALL SELECT FROM public.analytics_actions WHERE subject=$2 LIMIT 1`,[uid,target]))return review;
   const subjects=cid?[target,'c'+cid]:[target];
-  const assignments=(await db.query(require('./staffAssignment').assignedSubjects,[subjects])).rows;
+  const assignments=(await db.query(require('./staffAssignment.mts').assignedSubjects,[subjects])).rows;
   const owners=new Set(assignments.map(a=>a.manager).filter(Boolean));
   if(assignments.some(a=>a.result==='stop')||owners.size>1||archiveService.current()!==index)return review;
   const manager=[...owners][0]??null;

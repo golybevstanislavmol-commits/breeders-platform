@@ -1,4 +1,6 @@
 import { enter } from './motion';
+import { observePhotos } from './catalogPreload';
+import { finishDrag, moveDrag, startDrag } from './photoDrag';
 import { useCallback, useLayoutEffect, useState } from 'react';
 
 function title(root: HTMLElement) {
@@ -70,9 +72,9 @@ function displayPack(root: HTMLElement, { card, id }: Pack, remember: boolean) {
 }
 
 // The SSR response contains one image per pane. Keep that image, its
-// responsive candidates and the links in sync without fetching other slides.
+// responsive candidates and the links in sync on every selection.
 function showImage(event: Event) {
-  if (event.target instanceof HTMLImageElement) enter(event.target);
+  if (event.target instanceof HTMLImageElement && !event.target.classList.contains('ll-glide')) enter(event.target);
 }
 
 type Slide = { gallery: HTMLElement; index: number; focus: boolean };
@@ -109,7 +111,7 @@ function fallback(img: HTMLImageElement) {
   img.src = original;
 }
 
-type Gesture = { start: PointerEvent; target: HTMLElement };
+type Gesture = { start: PointerEvent; target: HTMLElement; drag?: ReturnType<typeof startDrag> };
 
 export function useCatalogMedia(root: HTMLElement) {
   const [pack, setPack] = useState<Pack | null>(null);
@@ -173,6 +175,8 @@ export function useCatalogMedia(root: HTMLElement) {
     };
   }, [zoom, root]);
 
+  useLayoutEffect(() => observePhotos(root), [root]);
+
   // One delegated set of events also covers newly appended pages. The
   // browser owns vertical scrolling and pinch zoom via CSS touch-action.
   useLayoutEffect(() => {
@@ -199,8 +203,13 @@ export function useCatalogMedia(root: HTMLElement) {
       if (event.target instanceof HTMLImageElement) fallback(event.target);
     }, { capture: true, signal });
 
+    function cancel() {
+      finishDrag(gesture?.drag);
+      gesture = undefined;
+    }
     root.addEventListener('pointerdown', start => {
-      gesture = swiped = undefined;
+      cancel();
+      swiped = undefined;
       if (!(start.target instanceof Element) || !start.isPrimary || start.button !== 0) return;
       const target = start.target.closest<HTMLElement>('[data-image],.dc-photo,.dc-grid h2 a[data-dc-link]');
       if (!target) return;
@@ -210,10 +219,19 @@ export function useCatalogMedia(root: HTMLElement) {
       }
       gesture = { start, target };
     }, { signal });
-    root.addEventListener('pointercancel', () => { gesture = undefined; }, { signal });
+    root.addEventListener('pointermove', event => {
+      if (!gesture || gesture.start.pointerId !== event.pointerId || !gesture.target.matches('.dc-photo')) return;
+      const { start, target } = gesture;
+      const dx = event.clientX - start.clientX, dy = event.clientY - start.clientY;
+      if (!gesture.drag && Math.abs(dx) < Math.max(9, Math.abs(dy) * 1.5)) return;
+      gesture.drag ??= startDrag(target);
+      if (gesture.drag) moveDrag(gesture.drag, dx);
+    }, { passive: true, signal });
+    root.addEventListener('pointercancel', cancel, { signal });
+    root.addEventListener('lostpointercapture', cancel, { signal });
     root.addEventListener('pointerup', event => {
       if (!gesture || event.pointerId !== gesture.start.pointerId) return;
-      const { start, target } = gesture;
+      const { start, target, drag } = gesture;
       gesture = undefined;
       const dx = event.clientX - start.clientX, dy = event.clientY - start.clientY;
       const tap = Math.hypot(dx, dy) < 9;
@@ -223,17 +241,20 @@ export function useCatalogMedia(root: HTMLElement) {
       }
       // Chromium may suppress a tap after a swipe. Dispatch a single click
       // and consume any compatibility click on the same photo.
-      if (event.pointerType === 'touch' && target.matches('a[data-dc-link],button.dc-photo') &&
+      if (!drag && event.pointerType === 'touch' && target.matches('a[data-dc-link],button.dc-photo') &&
           !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
           event.timeStamp - start.timeStamp < 500 && tap) {
         swiped = target;
         target.click();
         return;
       }
-      const gallery = target.closest<HTMLElement>('.dc-gallery');
-      if (!gallery || Math.abs(dx) < Math.max(Math.min(40, target.clientWidth / 3), Math.abs(dy) * 1.5)) return;
-      swiped = target;
-      go(gallery, dx < 0 ? 1 : -1);
+      const gallery = drag?.gallery ?? target.closest<HTMLElement>('.dc-gallery');
+      if (!gallery) return;
+      const threshold = Math.max(Math.min(40, (drag?.width ?? target.clientWidth) / 3), Math.abs(dy) * 1.5);
+      const direction = Math.abs(dx) >= threshold ? (dx < 0 ? 1 : -1) : 0;
+      if (drag || direction) swiped = target;
+      finishDrag(drag, direction);
+      if (direction) go(gallery, direction);
     }, { signal });
     root.addEventListener('keydown', event => {
       if (!(event.target instanceof Element) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -265,7 +286,7 @@ export function useCatalogMedia(root: HTMLElement) {
       } else if (control instanceof HTMLButtonElement)
         setZoom(active => active === control ? null : control);
     }, { signal });
-    return () => events.abort();
+    return () => { cancel(); events.abort(); };
   }, [root]);
 
   return { setupMedia, restorePacks };

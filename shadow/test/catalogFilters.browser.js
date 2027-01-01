@@ -724,3 +724,44 @@ test('Изменение веса и цены. Фокус остаётся на 
     await page.close();
   }
 });
+
+test('В выдаче предзагружается только следующее фото видимого товара, в карточке оба соседних по кругу',async t=>{
+  const open=await fixture(t);
+  const rows=Array.from({length:24},(_,i)=>({
+    id:i+1,sku:'PHOTO-'+i,name:'Товар '+i,linked:true,cents:12345,
+    image:photoUrl(10*i+1),images:[2,3,4].map(n=>photoUrl(10*i+n))
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  for(const [role,width] of [['owner',390],['breeder',1440]]){
+    const page=await open(snapshot,role,width);
+    // Match the photo key, regardless of which responsive WebP size Chromium picks.
+    const requested=new Set();
+    const photo=req=>req.url().match(/\/catalog-photo\/([a-f0-9]+)\/\d+\.webp$/)?.[1];
+    const record=req=>{const key=photo(req);if(key)requested.add(key)};
+    page.on('request',record);
+    for(const req of await page.requests())record(req);
+    const expectPhoto=key=>requested.has(key)?undefined:page.waitForRequest(req=>photo(req)===key);
+    const cards=page.locator('.dc-grid .dc-card');
+    const keys=card=>card.locator('[data-image]').evaluateAll(dots=>dots.map(dot=>dot.dataset.image.split('/')[2]));
+    const first=await keys(cards.first()),last=await keys(cards.last());
+    assert.equal(first.length,4);
+    await expectPhoto(first[1]);
+    assert.ok(!requested.has(first[2])&&!requested.has(first[3]));
+    assert.ok(!requested.has(last[1]),'Следующее фото за пределами экрана не запрашиваем');
+
+    await page.locator('[data-view=list]').click();
+    await page.locator('.dc-grid.is-list').waitFor();
+    await cards.last().scrollIntoViewIfNeeded();
+    await expectPhoto(last[1]);
+    assert.ok(!requested.has(last[2])&&!requested.has(last[3]));
+
+    // Open a different, offscreen product so its second photo is not already cached.
+    const middle=cards.nth(11),detail=await keys(middle);
+    assert.ok(!requested.has(detail[1])&&!requested.has(detail[3]));
+    await page.goto(new URL(await middle.locator('h2 a').getAttribute('href'),origin).href);
+    await page.locator('.dc-detail h1').waitFor();
+    await Promise.all([expectPhoto(detail[1]),expectPhoto(detail[3])]);
+    assert.ok(!requested.has(detail[2]),'Всю галерею заранее не скачиваем');
+    await page.close();
+  }
+});

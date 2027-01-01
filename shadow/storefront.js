@@ -278,9 +278,9 @@ function pictures(p,href,detail,pic,priority){
   const n=detail&&photos[pic-1]?pic-1:0;
   const current=photos[n];
   const sizes=detail?'(max-width: 768px) 92vw, 530px':'(max-width: 600px) 46vw, 240px';
-  const image=current?html`<img src="${current.src}" srcset="${current.srcset}" sizes="${priority?'':'auto, '}${sizes}"
+  const image=current?html`<span class="dc-frame"><img src="${current.src}" srcset="${current.srcset}" sizes="${priority?'':'auto, '}${sizes}"
       data-original="${current.original}" alt="${title(p)} · ${label(p)}" draggable="false"
-      ${priority?html`loading="eager" fetchpriority="high"`:html`loading="lazy"`} decoding="async" referrerpolicy="no-referrer">`:
+      ${priority?html`loading="eager" fetchpriority="high"`:html`loading="lazy"`} decoding="async" referrerpolicy="no-referrer"></span>`:
     html`<span>${icon('shopping-bag',30)}Нет фото</span>`;
   return html`<div class="dc-gallery">
     ${detail&&current?html`<button type="button" class="dc-photo" aria-label="Увеличить фото" aria-haspopup="dialog">

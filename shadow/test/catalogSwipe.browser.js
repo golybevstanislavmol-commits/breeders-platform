@@ -49,20 +49,41 @@ test('Фото листаются в обе стороны в плитке, сп
   const card=page.locator('.dc-card:has([data-item="1"])');
   const photo=card.locator('.dc-pane:not([hidden]) .dc-photo');
   const dots=card.locator('.dc-pane:not([hidden]) [data-image]');
+  const img=photo.locator('img');
+  // Observe actual image coordinates before touchEnd. A gallery that only
+  // changes on release would still pass the active-dot and src checks.
   const swipe=async(dx,dy=0)=>{
     const {x,y,width,height}=await photo.boundingBox();
+    const start=dx?await img.evaluate(el=>({x:el.getBoundingClientRect().x,src:el.src})):null;
     const touch=(type,at)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:at===undefined?[]:
       [{x:x+width*(.5+dx*at),y:y+height*(.5+dy*at)}]});
     await touch('touchStart',-.3);
-    await touch('touchMove',0);
-    await touch('touchMove',.3);
-    await touch('touchEnd');
+    try{
+      for(const at of [0,.3]){
+        await touch('touchMove',at);
+        if(!start)continue;
+        const distance=width*dx*(at+.3);
+        if(Math.abs(distance)<16)continue; // Chromium's initial touch slop.
+        await img.evaluate(async()=>{
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+        });
+        const shift=(await img.boundingBox()).x-start.x;
+        assert.ok(Math.abs(shift-distance)<4,'Палец сместился на '+distance+' px, фото на '+shift+' px');
+        assert.equal(await img.evaluate(el=>el.src),start.src);
+      }
+    }finally{await touch('touchEnd')}
+    if(!start)return;
+    if(await page.evaluate(()=>matchMedia('(prefers-reduced-motion: reduce)').matches)){
+      assert.equal(await photo.evaluate(el=>el.getAnimations({subtree:true}).length),0);
+    }
+    await page.waitForFunction(({el,x})=>Math.abs(el.getBoundingClientRect().x-x)<1,
+      {el:await img.elementHandle(),x:start.x});
   };
   const check=async i=>{
     // TouchEnd can complete before Chromium delivers the compatibility click.
     await dots.nth(i).and(page.locator('[aria-pressed="true"]')).waitFor();
     assert.equal(await dots.nth(i).getAttribute('aria-pressed'),'true');
-    const img=photo.locator('img');
     assert.equal(await img.getAttribute('src'),await dots.nth(i).getAttribute('data-image'));
     assert.equal(await img.getAttribute('srcset'),await dots.nth(i).getAttribute('data-srcset'));
     const original=await dots.nth(i).getAttribute('data-original');
@@ -70,8 +91,18 @@ test('Фото листаются в обе стороны в плитке, сп
   };
   await card.locator('[data-pack="1"]').click();
   await photo.scrollIntoViewIfNeeded();
+  // A deliberate drag shorter than the swipe threshold snaps back in place,
+  // without opening the product or changing its selected image or pack.
+  const short=async sign=>swipe(sign*20/(.6*(await photo.boundingBox()).width));
+  await short(-1);await check(0);
+  assert.equal(page.url(),origin+'/catalog');
+  assert.equal(await card.getAttribute('data-product'),'1');
+  assert.deepEqual(opened,[]);
   await swipe(-1);await check(1);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await short(1);await check(1);
   await swipe(1);await check(0);
+  await page.emulateMedia({reducedMotion:'no-preference'});
   await dots.nth(2).tap();await check(2);
   const title=card.locator('.dc-pane:not([hidden]) h2 a');
   const list=page.locator('.dc-view-toggle[data-view="list"]');
@@ -112,6 +143,10 @@ test('Фото листаются в обе стороны в плитке, сп
   };
   await checkControls();
   await photo.scrollIntoViewIfNeeded();
+  const detailUrl=page.url();
+  await short(-1);await check(2);
+  assert.equal(page.url(),detailUrl);
+  assert.equal(await page.locator('.dc-lightbox[open]').count(),0);
   await swipe(-1);await check(0);
   await swipe(1);await check(2);
   assert.equal(await page.locator('.dc-lightbox[open]').count(),0);
@@ -163,7 +198,6 @@ test('Фото листаются в обе стороны в плитке, сп
   assert.equal(new URL(page.url()).searchParams.get('pic'),'2');
   assert.deepEqual(opened,['1','2','1']);
   // A missing resized photo falls back to its original only for this slide.
-  const img=photo.locator('img');
   await img.evaluate(el=>el.dispatchEvent(new Event('error')));
   assert.equal(await img.getAttribute('src'),await dots.nth(1).getAttribute('data-original'));
   assert.equal(await img.getAttribute('srcset'),null);

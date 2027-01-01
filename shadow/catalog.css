@@ -63,7 +63,9 @@
 #ll-catalog .dc-photo{display:flex;align-items:center;justify-content:center;color:#56768f;width:100%;overflow:hidden}
 #ll-catalog .dc-gallery .dc-photo,#ll-catalog .dc-gallery button.dc-photo:hover:enabled{background:white}
 .dc-photo>span{display:grid;justify-items:center;gap:8px}
-.dc-photo img{display:block;width:100%;height:100%;object-fit:contain}
+.dc-photo>.dc-frame{display:block;position:relative;overflow:hidden;width:100%;height:100%;min-height:0}
+.dc-frame :is(img,canvas){display:block;width:100%;height:100%;object-fit:contain}
+.dc-frame canvas{position:absolute;inset:0;pointer-events:none}
 .dc-gallery:has([data-image]) .dc-photo{touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none}
 .dc-dots{display:flex;align-items:center;justify-content:center;flex-wrap:wrap}
 .dc-dots:not(:has([data-image])){display:none}
@@ -163,8 +165,8 @@
 .dc-grid:not(.is-list) .dc-sku{align-self:end}
 .dc-grid:not(.is-list) .dc-stock{align-self:start}
 #ll-catalog .dc-grid .dc-photo{aspect-ratio:1.13;border-radius:20px;position:relative}
-.dc-grid .dc-photo img{position:absolute;inset:0}
-.dc-grid .dc-gallery:has([data-image]) img{padding-bottom:14px}
+.dc-grid .dc-photo .dc-frame{position:absolute;inset:0}
+.dc-grid .dc-gallery:has([data-image]) .dc-frame{height:calc(100% - 14px)}
 .dc-grid .dc-dots{position:absolute;inset:auto 0 1px;flex-wrap:nowrap}
 #ll-catalog .dc-grid .dc-dots [data-image]{min-width:0;grid-template-columns:minmax(0,1fr);overflow:hidden}
 @supports (grid-template-rows:subgrid){
@@ -331,7 +333,7 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   #ll-catalog .dc-detail .dc-pane>.dc-gallery button.dc-photo{
     height:auto;aspect-ratio:1;max-height:75svh;overflow:visible;border-radius:0;padding:0
   }
-  .dc-detail .dc-pane>.dc-gallery .dc-photo img{position:absolute;inset:0}
+  .dc-detail .dc-pane>.dc-gallery .dc-photo .dc-frame{position:absolute;inset:0}
   .dc-detail .dc-pane>.dc-gallery .dc-enlarge{top:-50px;left:auto;right:46px;width:40px;height:40px}
   #ll-catalog .dc-detail .dc-favorite{margin:0;transform:translateY(-50px)}
   #ll-catalog .dc-detail .dc-favorite button{width:40px;height:40px}

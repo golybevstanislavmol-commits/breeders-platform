@@ -214,11 +214,13 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 /* Keep the previous page visible until the browser or React installs the
    next one. Opacity never shifts anchors or blocks a pending form action. */
 @media screen and (prefers-reduced-motion: no-preference) {
+  .dc-frame .ll-glide { animation: ll-photo-glide 150ms ease-out; }
   main:not(:has(#ll-catalog)), #ll-catalog :is(.dc-main,.dc-detail),
   .ll-enter, dialog[open]:not(.dc-sheet) {
     animation: ll-arrive 160ms ease-out;
   }
 }
+@keyframes ll-photo-glide { from { transform: translate3d(var(--ll-from-x),0,0); } }
 @keyframes ll-arrive { from { opacity: .6; } to { opacity: 1; } }
 .skip {position:fixed; left:.4rem; top:-8rem; z-index:201; padding:.75rem; background:white}
 .skip:focus {top:.4rem}

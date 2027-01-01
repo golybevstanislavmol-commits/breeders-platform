@@ -132,7 +132,8 @@ export function importBook(profiles: Profiles, buyer: Buyer, personal: Personal,
   return true;
 }
 
-type Plan = { pending: Map<number, Pending>; saved: Map<string, Profile>; counts: Record<string, number> };
+type Existing = { version: string; book: Pending };
+type Plan = { pending: Map<number, Pending>; saved: Map<string, Existing>; counts: Record<string, number> };
 async function plan(db: Db, store: Store, index: Index, original: Index): Promise<Plan> {
   const { people, archive, direct } = scope(index);
   const edits: { id: number; details: unknown }[] = [];
@@ -175,7 +176,7 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
     group.push(address);
     groups.set(uid, group);
   }
-  const pending = new Map<number, Pending>(), saved = new Map<string, Profile>();
+  const pending = new Map<number, Pending>(), saved = new Map<string, Existing>();
   const { lookup } = require('./liveAccess');
   for (const [uid, group] of groups) {
     const buyer = index.cards.get(uid)!;
@@ -188,8 +189,7 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
       const current = await lookup(db, { id: uid });
       if (current?.identity.version === existing.version && current.identity.role === buyer.role &&
           current.identity.epoch === String(buyer.epoch) && current.user.phone === buyer.phone) {
-        fill(existing.data, { ...book, addresses: group });
-        saved.set(key, existing);
+        saved.set(key, { version: existing.version, book: { ...book, addresses: group } });
         continue;
       }
     }
@@ -214,8 +214,18 @@ export async function backfill(store: Store, history: History) {
     return result;
   }, result => {
     if (!result) return;
+    // Profile changes can occur while the database lookup is in flight.
+    // Read every current copy synchronously and finish validation and merging
+    // before the first write. A changed account invalidates the entire plan.
+    const updated = new Map<string, Profile>();
+    for (const [key, { version, book }] of result.saved) {
+      const latest = store.profiles.get(key) as Profile | null;
+      if (!latest?.data?.addresses || latest.version !== version) throw Error('profile');
+      fill(latest.data, book);
+      updated.set(key, latest);
+    }
     for (const [uid, book] of result.pending) store.profiles.set(pendingKey(uid), book);
-    for (const [key, profile] of result.saved) store.profiles.set(key, profile);
+    for (const [key, profile] of updated) store.profiles.set(key, profile);
     store.profiles.set(marker, result.counts);
   });
   if (result) console.log('V2 address import complete ' + JSON.stringify(result.counts));

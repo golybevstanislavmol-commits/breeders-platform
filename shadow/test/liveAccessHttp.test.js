@@ -232,3 +232,29 @@ test('Разовый перенос виден покупателю и в его
   assert.doesNotMatch(await page(await login(buyer.phone)),/Тульская/);
   assert.doesNotMatch(await page(await change(await login('administrator'),'breeder','u15')),/Тульская/);
 });
+
+test('При переносе сохраняются правки адреса и избранного, сделанные во время проверки профиля',async t=>{
+  const {store,history,buyer,identities}=await fixture(t);
+  const {backfill}=require('../addressImport.mts');
+  const identity=identities.get(buyer.phone);
+  const key='personal/live/15/breeder';
+  const old={id:'primary',label:'Дом',note:'',city:'Москва',street:'Почтовая, 5',flat:'20',floor:'',entrance:'',intercom:''};
+  store.profiles.set(key,{version:identity.version,data:{addresses:[old],favorites:[1]}});
+  t.mock.method(require('../liveAccess'),'lookup',async()=>{
+    const latest=store.profiles.get(key);
+    latest.data.favorites.push(2);
+    Object.assign(latest.data.addresses[0],{label:'Квартира',note:'Вход справа',intercom:'10К'});
+    store.profiles.set(key,latest);
+    return {identity,user:buyer};
+  });
+  store.withProfile=async(work,apply)=>{
+    const result=await work({query:async()=>({rows:[{...old,uid:buyer.id,source:'site',at:'2026-12-23',
+      floor:'3',intercom:'8К'}]})});
+    apply(result);
+    return result;
+  };
+  assert.equal((await backfill(store,history)).saved,1);
+  const {data}=store.profiles.get(key);
+  assert.deepEqual(data.addresses,[{...old,label:'Квартира',note:'Вход справа',intercom:'10К',floor:'3'}]);
+  assert.deepEqual(data.favorites,[1,2]);
+});

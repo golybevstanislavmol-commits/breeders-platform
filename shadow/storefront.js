@@ -5,7 +5,7 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,tokenField,icon}=require('./view').helpers;
+const {html,rub,tokenField,icon,catalogSearch,catalogSuggestions}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
@@ -215,18 +215,7 @@ function filters(result,params,kind,stocks,buyer,draft){
 // Catalogue fragments replace the same buyer header used by full pages.
 const hasShopHeader=({role,profile})=>shopper(role)&&profile?.role===role;
 function searchTools({kind,city,warehouseId},q=''){
-  const search=html`<div class="dc-top">
-    <form class="dc-search" role="search" action="/catalog" method="get" autocomplete="off">
-      ${input('kind',kind)}
-      <div>
-        <button type="submit" aria-label="Найти">${icon('search',21)}</button>
-        <input name="q" type="search" maxlength="100" value="${q}" placeholder="Название, вкус или артикул"
-          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dc-suggestions" aria-label="Поиск по каталогу">
-        <button type="button" class="dc-clear" aria-label="Очистить поиск" ${!q&&'hidden'}>×</button>
-        <div id="dc-suggestions" role="listbox" aria-label="Подсказки" hidden></div>
-      </div>
-    </form>
-  </div>`;
+  const search=catalogSearch({kind,q});
   if(city===undefined)return search;
   return html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}</div>`;
 }
@@ -241,31 +230,24 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
   const q=(query.get('q')||'').trim().slice(0,100);
   if(q.length<2)return html``;
   const {items,products}=require('./catalogSearch').suggest(snapshot,kind,q,stocks,warehouseId);
-  let idx=0;
-  const all=url(paramsOf(kind,{q}));
-  function option(href,label,cls){
-    return html`<a role="option" aria-selected="false" data-dc-link href="${href}" id="dc-opt-${idx++}" class="dc-option ${cls}">${label}</a>`;
-  }
-  if(!items.length&&!products.length)return html`<p>Ничего не нашлось. Попробуйте другое слово.</p>`;
-  return html`${items.map(item=>{
-    const smart=item.type==='smart',fix=item.type==='fix',target=paramsOf(kind);
-    if(item.filter&&C.FILTER_KEYS.includes(item.filter.key))target.set(item.filter.key,item.filter.value);
-    else target.set('q',smart?q:item.label);
-    return option(url(target),html`<span aria-hidden="true">${smart?'✦':fix?'✎':'↗'}</span>
-      <span>${fix&&'Возможно, вы искали '}${item.label} ${item.hint&&html`<small>${item.hint}</small>`}</span>`,smart?'dc-smart':'');
-  })}
-  ${products.length>0&&html`<b class="dc-results-label">Товары${warehouse&&' · '+warehouse.name}</b>`}
-  ${products.slice(0,6).map(p=>{
-    const src=cover(p),packs=variants(p),prices=packs.map(priceOf).filter(Boolean);
-    return option(url(paramsOf(kind,{q,id:p.id})),html`
-      ${src?html`<img src="${variant(src).thumb}" data-original="${src}" decoding="async" alt="" referrerpolicy="no-referrer">`:icon('shopping-bag',24)}
-      <span>${title(p)}${warehouse?packs.map(v=>{
-        const {count}=balanceFor(stocks,v,warehouse.id);
-        return html`<small>${label(v)} · ${count==null?'Наличие уточняется':count>0?units.format(count)+' шт.':'Под обеспечение'}</small>`;
-      }):html`<small>${packs.map(label).join(' / ')}</small>`}</span>
-      <b>${prices.length?(packs.length>1||p.discount?.conditional?'от ':'')+rub(Math.min(...prices)):'Уточнить цену'}</b>`,'dc-option-product');
-  })}
-  ${option(all,html`Все результаты →`,'dc-all')}`;
+  return catalogSuggestions({
+    all:url(paramsOf(kind,{q})),city:warehouse?.name,
+    items:items.map(item=>{
+      const smart=item.type==='smart',target=paramsOf(kind);
+      if(item.filter&&C.FILTER_KEYS.includes(item.filter.key))target.set(item.filter.key,item.filter.value);
+      else target.set('q',smart?q:item.label);
+      return {href:url(target),label:item.label,hint:item.hint,smart,fix:item.type==='fix'};
+    }),
+    products:products.slice(0,6).map(p=>{
+      const src=cover(p),packs=variants(p),prices=packs.map(priceOf).filter(Boolean);
+      return {href:url(paramsOf(kind,{q,id:p.id})),title:title(p),original:src,thumb:src&&variant(src).thumb,
+        packs:warehouse?packs.map(v=>{
+          const {count}=balanceFor(stocks,v,warehouse.id);
+          return label(v)+' · '+(count==null?'Наличие уточняется':count>0?units.format(count)+' шт.':'Под обеспечение');
+        }):[packs.map(label).join(' / ')],
+        price:prices.length?(packs.length>1||p.discount?.conditional?'от ':'')+rub(Math.min(...prices)):'Уточнить цену'};
+    })
+  });
 }
 function expiryInfo(id,expiry){
   const rows=expiry?.filter(({dates})=>dates.get(id)?.length);

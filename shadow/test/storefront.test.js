@@ -87,7 +87,9 @@ test('Подсказки с ценой от и интерпретацией не
   const {body}=go('q=клатц для кошек 10 кг','suggest');
   assert.match(body,/dc-smart/);assert.match(body,/KLATZ!/);
   assert.match(body,/400 г \/ 10 кг/);assert.match(body,/от 225 ₽/);
-  assert.match(body,/Все результаты →/);
+  assert.match(body,/Все результаты <svg /);
+  assert.match(body,/dc-smart"><svg [^>]*aria-hidden="true"/);
+  assert.doesNotMatch(body,/[✦✎↗]/);
   assert.match(body,/href="[^"]*[;?]id=[12]"[^>]*dc-option-product/);
   assert.match(body,/<img src="\/catalog-photo\/[a-f0-9]{32}\/160\.webp"/);
   assert.ok(body.includes('data-original="'+rows[1].image+'"'));

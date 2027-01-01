@@ -49,6 +49,55 @@ export function header({ href, tools, nav, outside }: {
   return renderToStaticMarkup(outside ? <div className="ll-shop-head">{bar}</div> : bar);
 }
 
+export function catalogSearch({ kind, q, paths }: { kind: string; q: string; paths: Icons }) {
+  return renderToStaticMarkup(<div className="dc-top">
+    <form className="dc-search" role="search" action="/catalog" method="get" autoComplete="off">
+      <input name="kind" type="hidden" value={kind} />
+      <div>
+        <button type="submit" aria-label="Найти"><Icon paths={paths} name="search" size={21} /></button>
+        <input name="q" type="search" maxLength={100} defaultValue={q} placeholder="Название, вкус или артикул"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="dc-suggestions" aria-label="Поиск по каталогу" />
+        <button type="button" className="dc-clear" aria-label="Очистить поиск" hidden={!q}>×</button>
+        <div id="dc-suggestions" role="listbox" aria-label="Подсказки" hidden />
+      </div>
+    </form>
+  </div>);
+}
+
+type Suggestions = {
+  paths: Icons; all: string; city?: string;
+  items: { href: string; label: string; hint?: string; smart: boolean; fix: boolean }[];
+  products: { href: string; title: string; thumb?: string; original?: string; packs: string[]; price: string }[];
+};
+function Option({ href, index, mode = '', children }: {
+  href: string; index: number; mode?: string; children: React.ReactNode;
+}) {
+  return <a role="option" aria-selected="false" data-dc-link="" href={href} id={'dc-opt-' + index}
+    className={'dc-option' + (mode ? ' ' + mode : '')}>{children}</a>;
+}
+export function catalogSuggestions({ paths, all, city, items, products }: Suggestions) {
+  if (!items.length && !products.length)
+    return renderToStaticMarkup(<p role="status">Ничего не нашлось. Попробуйте другое слово.</p>);
+  return renderToStaticMarkup(<>
+    {items.map(({ href, label, hint, smart, fix }, i) =>
+      <Option key={i} href={href} index={i} mode={smart ? 'dc-smart' : ''}>
+        <Icon paths={paths} name={smart ? 'sliders-horizontal' : fix ? 'search' : 'chevron-right'} size={18} />
+        <span>{fix && 'Возможно, вы искали '}{label}{hint && <> <small>{hint}</small></>}</span>
+      </Option>)}
+    {products.length > 0 && <b className="dc-results-label">Товары{city && ' · ' + city}</b>}
+    {products.map(({ href, thumb, original, title, packs, price }, i) =>
+      <Option key={href} href={href} index={items.length + i} mode="dc-option-product">
+        {thumb ? <img src={thumb} data-original={original} decoding="async" alt="" fetchPriority="low" referrerPolicy="no-referrer" />
+          : <Icon paths={paths} name="shopping-bag" size={24} />}
+        <span>{title}{packs.map((pack, n) => <small key={n}>{pack}</small>)}</span>
+        <b>{price}</b>
+      </Option>)}
+    <Option href={all} index={items.length + products.length} mode="dc-all">
+      Все результаты <Icon paths={paths} name="chevron-right" size={18} />
+    </Option>
+  </>);
+}
+
 type HomeProps = {
   role: string; primary: Link; shortcuts: Link[]; paths: Icons; token?: string;
   main: Fragment; passwordSaved: boolean; partial: boolean; defaultsSaved: boolean;

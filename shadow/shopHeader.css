@@ -40,6 +40,8 @@
 #dc-suggestions{position:absolute;inset:calc(100% + 1px) 0 auto;max-height:min(640px,calc(100vh - 175px));overflow-y:auto;overscroll-behavior:contain;z-index:11;
   border:1px solid var(--dc-line);background:white;border-radius:20px;padding:7px;box-shadow:0 8px 24px #0d334224}
 #dc-suggestions p{padding:12px}
+#dc-suggestions .dc-option:not(.dc-option-product)>svg{flex:none;color:var(--dc-accent)}
+#dc-suggestions .dc-option:not(.dc-option-product) small{display:block}
 :is(#ll-catalog,.ll-shop-head) .dc-option{display:flex;align-items:center;padding:12px 18px;gap:16px;border-radius:11px;color:var(--dc-ink);font-size:16px}
 :is(#ll-catalog,.ll-shop-head) .dc-option:hover,:is(#ll-catalog,.ll-shop-head) .dc-option[aria-selected=true]{text-decoration:none;background:#eaf6fe}
 :is(#ll-catalog,.ll-shop-head) .dc-option.dc-smart{color:#005e9b;background:#e8f6ff;font-size:18px;font-weight:730}

@@ -22,7 +22,7 @@ function displayList(root: HTMLElement, list: boolean) {
 // Retain the server's authorised HTML, including forms, prices and the single
 // adaptive grid. Replace it only after a successful read of the current city.
 function install(root: HTMLElement, doc: HTMLElement, { url, mode, origin }: Job, list: boolean,
-  setup: () => void, restorePacks: (grid: HTMLElement) => void) {
+  setup: () => void, restorePacks: (grid: HTMLElement) => void, editing?: HTMLInputElement) {
   if (mode === 'more') {
     const grid = root.querySelector<HTMLElement>('.dc-grid');
     const extra = doc.querySelector<HTMLElement>('.dc-grid');
@@ -45,9 +45,26 @@ function install(root: HTMLElement, doc: HTMLElement, { url, mode, origin }: Job
     history.replaceState({ ...history.state, dcScroll: scrollY, dcAnchor }, '', from);
     history.pushState({ dcFromCard: dcAnchor ? from.pathname : null }, '', url);
   }
+  const replacement = editing && editing === document.activeElement ?
+    doc.querySelector<HTMLFormElement>('form.dc-search') : null;
+  const kind = (form: HTMLFormElement) => form.querySelector<HTMLInputElement>('[name=kind]')?.value;
+  const draft = replacement && editing?.form && kind(replacement) === kind(editing.form) ? {
+    form: editing.form, input: editing, start: editing.selectionStart, end: editing.selectionEnd,
+    direction: editing.selectionDirection, menu: editing.form.querySelector<HTMLElement>('[role=listbox]')
+  } : null;
+  const top = draft?.menu?.scrollTop ?? 0;
   root.replaceChildren(...doc.children);
+  // Keep only the search form, including the live request and selected
+  // option. Other parts of the header still come from the fresh response.
+  if (draft && replacement) replacement.replaceWith(draft.form);
   setup();
   displayList(root, list);
+  if (draft) {
+    draft.input.focus({ preventScroll: true });
+    draft.input.setSelectionRange(draft.start, draft.end, draft.direction ?? 'none');
+    if (draft.menu) draft.menu.scrollTop = top;
+    return;
+  }
   if (mode === 'navigate') {
     window.scrollTo(0, 0);
     root.querySelector<HTMLElement>('.dc-detail .dc-pane:not([hidden]) h1')?.focus({ preventScroll: true });
@@ -144,6 +161,17 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
       return () => observer.disconnect();
     }
     if (job.mode !== 'more') { closeFilters(); closeSearch(); }
+    // A pending result must not erase a newer query. Typing after the
+    // navigation began is distinct from the previous submitted search.
+    let editing: HTMLInputElement | undefined;
+    const remember = (event: Event) => {
+      if (event.target instanceof HTMLInputElement && event.target.matches('.dc-search [name=q]'))
+        editing = event.target;
+    };
+    if (job.mode !== 'more') {
+      root.addEventListener('input', remember);
+      root.addEventListener('focusin', remember);
+    }
     root.setAttribute('aria-busy', 'true');
     const queryKey = ['catalog', job.serial];
     void query.fetchQuery({
@@ -159,7 +187,7 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
             const doc = await readCatalog(root, job.url.href, job.mode === 'more' ? 'more' : 'list', signal);
             if (signal.aborted || job.serial !== serial.current) break;
             if (before !== revision()) continue;
-            install(root, doc, job, root.querySelector('.dc-grid')?.classList.contains('is-list') ?? list, setup, restorePacks);
+            install(root, doc, job, root.querySelector('.dc-grid')?.classList.contains('is-list') ?? list, setup, restorePacks, editing);
             break;
           }
         } catch (error) {
@@ -174,7 +202,11 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
         return null;
       }
     }).catch(() => {}); // Cancellation on subsequent navigation.
-    return () => { void query.cancelQueries({ queryKey, exact: true }); };
+    return () => {
+      root.removeEventListener('input', remember);
+      root.removeEventListener('focusin', remember);
+      void query.cancelQueries({ queryKey, exact: true });
+    };
   }, [job, failed, load, root, closeFilters, closeSearch, setup, restorePacks, revision, settled, report]);
   return <>{message}</>;
 }

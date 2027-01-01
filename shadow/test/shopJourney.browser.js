@@ -14,13 +14,14 @@ const {web}=require('../http');
 const {create}=require('../accounts');
 const {title}=require('../roles');
 
-async function shop(t,zones,expiryDates,excluded=[]){
+async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const rows=[1,2,3,4].map(id=>({
     id,sku:'FOOD-'+id,brand:'Тест',name:id===4?'Шампунь':id===3?'Корм для кошек':'Корм для собак',
     pack:id===1?'1 кг':'10 кг',variant_group:id<=2?11:null,cents:10000*id,linked:true,
     onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
   }));
+  rows.push(...extraRows);
   const snapshot=build({source:'test',readOnly:true,rows,excluded,expected:rows.length},'test',Date.now());
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
   const terms=require('../deskTerms'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
@@ -1237,6 +1238,96 @@ test('Товар без цены в заказе с доставкой. Все �
       assert.match(await page.locator('.oc-total').innerText(),mixed?/Товары с ценой/:/Цена уточняется/);
       assert.deepEqual(errors,[]);
     });
+});
+
+test('Подсказки в каталоге и кабинете · товар по названию, бренду и артикулу можно выбрать',async t=>{
+  const item={id:5,sku:'231282',brand:'KLATZ!',name:'Корм для собак с говядиной',pack:'850 г',
+    cents:14700,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
+  const {login,origin}=await shop(t,undefined,undefined,[],[item]);
+  for(const mobile of [true,false])for(const path of ['/catalog','/account'])await t.test(
+    (mobile?'Телефон':'ПК')+' · '+path,async t=>{
+      const {page,press,errors}=await login(t,mobile?'owner':'breeder',mobile);
+      const input=page.locator('.dc-search [name=q]');
+      const menu=page.locator('#dc-suggestions');
+      const card=menu.locator('[role=option][href*="id=5"]');
+      for(const q of ['корм','KLATZ','231282']){
+        if(q===item.sku){
+          // The SSR input accepts text before its deferred script arrives.
+          const gate=Promise.withResolvers();
+          await page.route(/\/(catalogClient|shopCityClient)\.js/,async route=>{
+            await gate.promise;
+            await route.continue();
+          },{times:1});
+          try{
+            await page.goto(origin+path,{waitUntil:'commit'});
+            await input.fill(q);
+          }finally{gate.resolve()}
+        }else{
+          await page.goto(origin+path);
+          await press(input);
+          if(mobile&&path==='/catalog'&&q==='корм'){
+            // Android keyboards can keep composing until the next word.
+            await input.evaluate((el,value)=>{
+              el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+              el.value=value;
+              el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true,inputType:'insertCompositionText',data:value}));
+            },q);
+            await page.waitForTimeout(300);
+          }else await input.pressSequentially(q,{delay:38});
+        }
+        await card.waitFor({state:'visible'});
+        assert.equal(await input.getAttribute('aria-expanded'),'true',q);
+        assert.equal(await input.getAttribute('aria-controls'),'dc-suggestions',q);
+        await press(card);
+        await page.locator('.dc-detail[data-product="5"]').waitFor();
+        assert.match(await page.locator('.dc-detail').innerText(),/231282/);
+      }
+      assert.deepEqual(errors,[]);
+    });
+
+  for(const mobile of [true,false])await t.test('Возврат из карточки во время ввода · '+
+    (mobile?'телефон, запрос в пути':'ПК, подсказки уже получены'),async t=>{
+    const {page,press,errors}=await login(t,'owner',mobile);
+    const input=page.locator('.dc-search [name=q]');
+    const menu=page.locator('#dc-suggestions');
+    await input.fill('Шампунь');
+    await press(menu.locator('[role=option][href*="id=4"]'));
+    await page.locator('.dc-detail[data-product="4"]').waitFor();
+    const gate=Promise.withResolvers();
+    const list=req=>req.headers()['x-ll-catalog']==='list';
+    const card=menu.locator('[role=option][href*="id=5"]');
+    let selected,requests=0;
+    await page.route('**/catalog?**',async route=>{
+      const req=route.request();
+      if(list(req))await gate.promise;
+      if(req.headers()['x-ll-catalog']==='suggest'&&new URL(req.url()).searchParams.get('q')==='KLATZ')requests++;
+      await route.continue();
+    });
+    try{
+      // Mobile only shows «К результатам» here. «Каталог» is in its bottom bar.
+      const back=page.locator('.dc-crumbs').getByRole('link',{name:mobile?'К результатам':'Каталог',exact:true});
+      await Promise.all([page.waitForRequest(list),press(back)]);
+      await input.fill('KLATZ');
+      if(!mobile){
+        await card.waitFor();
+        await input.press('ArrowDown');
+        selected=await menu.locator('[aria-selected=true]').getAttribute('id');
+      }
+      await input.evaluate(el=>el.setSelectionRange(2,4));
+    }finally{gate.resolve()}
+    await page.locator('.dc-grid').waitFor();
+    assert.deepEqual(await input.evaluate(el=>[el.value,el===document.activeElement,el.selectionStart,el.selectionEnd]),
+      ['KLATZ',true,2,4]);
+    if(!mobile){
+      assert.ok(await card.isVisible(),'Уже открытые подсказки остаются видны');
+      assert.equal(await input.getAttribute('aria-activedescendant'),selected);
+    }
+    await card.waitFor();
+    await press(card);
+    await page.locator('.dc-detail[data-product="5"]').waitFor();
+    assert.equal(requests,1,'Переход не запускает повторный поиск по тому же запросу');
+    assert.deepEqual(errors,[]);
+  });
 });
 
 test('Каталог и кабинет · смена страницы, отмена устаревшей подсказки и управление с клавиатуры',async t=>{

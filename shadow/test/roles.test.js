@@ -255,7 +255,8 @@ test('Шесть изолированных логинов. Доступы вы�
   assert.equal(loginInvite.to,invite);
   const formInvite=(await visit(invite,200,null,loginInvite.cookie)).body;
   assert.match(formInvite,/<input(?=[^>]*name="kind")(?=[^>]*value="owner")(?=[^>]*type="radio")(?=[^>]*required)[^>]*checked/i);
-  assert.match(formInvite,/class="cab-kennel"/);
+  assert.match(formInvite,/<div class="[^"]*\bcab-kennel\b[^"]*">[^]*?<input[^>]*name="kennel"/);
+  assert.match(formInvite,/<input[^>]*name="breeds"/);
   await visit('/application',303,{token:applicant.token,action:'submit',kind:'owner',pet:'dog',city:'Казань',breeds:'Колли'},applicant.cookie);
   const inbox=await visit('/applications',200,null,manager.cookie);
   assert.match(inbox.body,/Колли/);

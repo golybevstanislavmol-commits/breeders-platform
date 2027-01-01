@@ -138,7 +138,8 @@ function accountPage(role,store,snapshot,token,index){
   return dashboard.show({path:'/account',profile,store,index,snapshot,post:false,applicationBox:{get:()=>null},
     send:(code,body)=>code===200&&releaseCopy(body)&&body.includes('Мой кабинет')&&pages[role].every(p=>body.includes('href="'+p+'"'))&&
       body.split('class="ll-nav"').length===2&&body.includes('data-home="'+role+'"')&&
-      body.includes('Быстрый доступ')&&body.includes('class="ll-welcome"')&&
+      (role==='applicant'?pages[role].every(p=>body.split('href="'+p+'"').length===2):body.includes('Быстрый доступ'))&&
+      body.includes('class="ll-welcome"')&&
       (!staff(role)||!index?.visible?.length||body.includes('class="ll-order-line"'))&&
       body.includes('href="/history/report"')===(role==='lead'||role==='admin')&&
       (role==='admin'||!body.includes('href="/roles"')&&!body.includes('href="/cjm"'))&&

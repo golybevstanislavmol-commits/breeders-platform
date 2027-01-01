@@ -15,7 +15,7 @@ const {visible}=require('./roles');
 
 const text=v=>typeof v==='string'?v.trim():'';
 const key=v=>norm(v).trim().replace(/\s+/g,' ');
-const orderNumber=v=>key(v).replace(/^(?:заказ\s*)?[№#]?\s*/,'');
+const {numberQuery,byNumber}=require('./staffOrder');
 const indexes=new WeakMap();
 
 // Keep only a small directory for type-ahead, never the order bodies or any
@@ -24,7 +24,7 @@ function directory(store){
   const revision=store.orderRevision;
   const cached=indexes.get(store);
   if(cached&&cached.revision===revision)return cached;
-  const customers=new Map(),orders=new Map();
+  const customers=new Map(),orders=[];
   for(const row of store.currentOrders()){
     const buyer=buyerOf(row);
     if(!buyer)continue;
@@ -38,12 +38,7 @@ function directory(store){
     if(entry.card.phone!==buyer.phone)continue;
     entry.ids.push(row.id);
     if(!entry.card.hasAddresses&&priorAddresses(row,buyer).length)entry.card.hasAddresses=true;
-    for(const number of [row.id,row.ut?.number,row.related?.ut?.number]){
-      if(!number)continue;
-      const k=orderNumber(number);
-      if(!orders.has(k))orders.set(k,new Set());
-      orders.get(k).add(subject);
-    }
+    orders.push({subject,number:row.id,row:{ut:{number:row.ut?.number||row.related?.ut?.number}}});
   }
   // Without the live CRM, never select a second guest owner on the
   // strength of a duplicate phone. Keep ID lookups separate on the live path.
@@ -71,23 +66,24 @@ function client(store,subject,live){
   if(!resolveBuyer(store,subject))return null;
   return {...directory(store).customers.get(subject).card};
 }
-function clients(store,body={},live){
+function clients(store,body={},live,ctx){
   const byPhone=Object.hasOwn(body,'phone');
   const q=text(byPhone?body.phone:body.q);
   if(!q||q.length>160||q.includes('\0'))return {items:[],conflict:false};
   const full=phone(q);
   if(byPhone&&!full)return {items:[],conflict:false};
   const {customers,orders}=directory(store);
-  const number=orderNumber(q),match=orders.get(number);
-  const forceOrder=/^(?:заказ\s*|№|#)/i.test(q);
+  const forceOrder=/^(?:заказ\s*|№|#|(?:00)?ут-|км-|km-)/i.test(q);
+  const query=(!full||forceOrder)&&/\d|[a-f]{8}/i.test(q)&&!/[+()]/.test(q)?numberQuery(q):null;
+  const match=new Set(query?orders.filter(e=>byNumber(e,query)).map(e=>e.subject):[]);
   if(live){
-    const ids=match&&(!full||forceOrder)?Array.from(match,s=>Number(s.slice(1))):[];
-    return live.clients({q,number,ids,forceOrder,full:forceOrder?null:full});
+    const ids=Array.from(match,s=>Number(s.slice(1)));
+    return live.clients({q,query,ids,forceOrder,full:forceOrder?null:full,ctx});
   }
   let items=[];
   if(full&&!forceOrder){
     for(const {card} of customers.values())if(card.phone===full)items.push(card);
-  }else if(match){
+  }else if(match.size){
     items=Array.from(match,s=>customers.get(s)?.card).filter(Boolean);
   }else if(!forceOrder&&q.length>=2){
     const terms=key(q).split(' ');

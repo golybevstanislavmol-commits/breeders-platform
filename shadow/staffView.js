@@ -19,7 +19,7 @@ function identity(r,href,main=false){
 }
 function headers(kind,{shopper=false,personal=false,byNumber=false}={}){
  const cols=kind==='clients'?['Клиент','Телефон и город',byNumber?'По номеру':'Последний заказ','Покупки','Ответственный','']:
-   ['№ заказа',!shopper&&(personal?'Состав':'Клиент'),'Статус','Получение и склад',!shopper&&'Менеджер','Оплата','Сумма',''];
+   ['№ заказа',!shopper&&(personal?'Состав':'Клиент'),'Статус','Получение и склад',!shopper&&'Менеджер заказа','Оплата','Сумма',''];
  return html`<div class="sl-row sl-${kind} sl-labels">${cols.map((h,k)=>h!==false&&
    html`<span class="${k===4?'sl-manager':k===6?'sl-price':''}">${h}</span>`)}</div>`;
 }
@@ -44,9 +44,9 @@ function order(r,{shopper=false,personal=false,actions,snapshot}={}){
     ${note(r.warehouse&&'Склад · '+r.warehouse)}
     ${!receive&&!r.address&&!r.warehouse&&html`<small>Нет данных о получении</small>`}
    </div>
-   ${!shopper&&html`<div class="sl-manager">${r.manager?html`<span>Менеджер · </span>${r.manager}`:html`<span class="sl-no-manager">Не указан</span>`}</div>`}
+   ${!shopper&&html`<div class="sl-manager">${r.manager?html`<span>${r.ownerOnly?'Ответственный за клиента':'Менеджер заказа'} · </span>${r.manager}`:html`<span class="sl-no-manager">Не указан</span>`}</div>`}
    <div class="sl-pay"><span title="${r.payLabel}">${r.payMethod}</span>${r.pay&&html`<small class="${r.pay==='Оплачен'?'sl-paid':''}">${r.pay}</small>`}</div>
-   <div class="sl-price">${rub(r.total)}${r.provisional&&note('Без доставки')}</div>
+   <div class="sl-price">${r.pendingPrice?html`${r.total?rub(r.total):'Цена уточняется'}${r.total>0&&note('Товары с ценой')}`:html`${rub(r.total)}${r.provisional&&note('Без доставки')}`}</div>
    ${shopper?html`<div class="sl-repeat">${actions}</div>`:html`<span class="sl-chevron">${icon('chevron-right',16)}</span>`}
  </li>`;
 }
@@ -59,7 +59,7 @@ function client(u,buyer,showDate){
      ${note(time(e.date).split(',')[0])}`)}<small>Заказов · ${u.orders.length}</small>`:'Без заказов'}</div>
    <div class="sl-sales">${u.sales.count?html`<strong>${rub(u.sales.total)}</strong><small>Покупок · ${u.sales.count}</small>
      ${showDate&&note(time(u.sales.last).split(',')[0])}`:'Нет покупок'}</div>
-   <div class="sl-manager">${u.manager||'Без ответственного'}</div>
+   <div class="sl-manager">${u.manager?html`<span>Ответственный · </span>${u.manager}`:'Без ответственного'}</div>
    <div class="sl-add">${canOrder&&html`<a href="/manager/v2-orders/new?subject=${u.subject}" aria-label="${buyer.pending?'Создать заявку':'Создать заказ'} · ${u.name}">${icon('plus',17)}${buyer.pending?'Заявка':'Заказ'}</a>`}</div>
  </li>`;
 }
@@ -110,7 +110,7 @@ function pager({state:{page},pages,total,size}){
   ${page<pages&&link(page+1,'Далее')}</div></nav>`;
 }
 const listKey=token=>createHash('sha256').update(token||'').digest('hex').slice(0,20);
-const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=4" nonce="${nonce}" defer></script>`;
+const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=5" nonce="${nonce}" defer></script>`;
 function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const {state:s,config,kind,clients,counts,rows,applications}=m,{role,token}=session;
  const title=clients?'Клиенты':'Заказы';
@@ -138,7 +138,7 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
    <noscript><button>Найти</button></noscript>
   </div>
   ${chips(m)}
-  <div class="sl-count" role="status">Найдено · ${m.total}</div>
+  <div class="sl-count" role="status" data-total="${m.total}">Найдено · ${m.total}</div>
   ${rows.length?html`${headers(kind,{byNumber:!!rows[0].matchedOrders})}
     <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
    !clients&&s.scope==='mine'&&!m.mine?html`<div class="sl-none"><h2>Менеджер не определён</h2>

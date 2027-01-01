@@ -20,7 +20,7 @@ test('Заказы коллеги из кабинета, списка отдел
   store.page(rows);store.publish({count:rows.length,readOnly:true,source:'test'},new Date().toISOString());
   const original=store.get('44');
   const history=require('../historySync').create(store,{},{
-    load:async()=>({customers:[buyer],orders:[],contacts:[],managers}),direct:{refresh:async x=>x}});
+    load:async()=>({customers:[buyer],orders:[],contacts:[],managers,owners:new Map([['u15',{id:10}]])}),direct:{refresh:async x=>x}});
   await history.refresh();
   const identity=role=>({live:true,id:'10',epoch:'4',staffEpoch:'2',version:'fixture',role});
   const liveAccess={isOwner:()=>false,current:async user=>user.id==='10',
@@ -38,6 +38,8 @@ test('Заказы коллеги из кабинета, списка отдел
     t.after(()=>page.close());
     page.setDefaultTimeout(5000);
     const unexpected=[];
+    let searches=0;
+    page.on('request',r=>{if(r.url()===origin+'/search')searches++});
     page.on('pageerror',e=>unexpected.push(e.message));
     await page.route('**/*',route=>{
       const req=route.request(),url=new URL(req.url());
@@ -71,10 +73,29 @@ test('Заказы коллеги из кабинета, списка отдел
     assert.equal(await page.inputValue('.sl input[name=q]'),'№ 44');
     assert.equal(await list.count(),1);
     await page.goto(origin+'/clients');await page.fill('.sl input[name=q]','№ 44');
+    await page.waitForSelector('.sl-last a[href="/orders/44"]');
+    assert.equal(await page.isVisible('li.sl-clients .sl-manager'),true);
+    assert.match(await page.innerText('li.sl-clients .sl-manager'),/Ответственный/);
+    await page.click('.sl-name a[href="/history/u15"]');
+    await page.waitForURL(origin+'/history/u15');
+    assert.match(await page.innerText('body'),/Ответственный за клиента · Ответственный/);
+    await page.goBack();
     await page.click('.sl-last a[href="/orders/44"]');
     await page.waitForURL(origin+'/orders/44');
     await page.goto(origin+'/');assert.equal(await scope.inputValue(),'mine');
     await scope.selectOption('all');await target.waitFor();
+    await page.fill('.sl input[name=q]','44');
+    await page.waitForFunction(()=>document.querySelectorAll('li.sl-orders').length===1);
+    const shown=searches;
+    for(const selector of ['[data-close]','[data-apply]']){
+      await page.click('.sl-filters');
+      assert.equal(await page.innerText('dialog [data-apply]'),'Показать · 1');
+      await page.click(selector);
+      await page.waitForFunction(()=>!document.querySelector('dialog[open],.sl[aria-busy]'));
+    }
+    assert.equal(searches,shown);
+    await page.click('[data-empty]');
+    await page.waitForFunction(()=>document.querySelectorAll('li.sl-orders').length===18);
     await page.click('.sl-filters');
     await page.locator('dialog').getByText('Коллега',{exact:true}).click();
     await page.fill('input[data-date=due]','2027-02-21');

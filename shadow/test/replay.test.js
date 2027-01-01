@@ -165,3 +165,23 @@ test('A stale debt is not used for reminders. SMS acceptance never qualifies as 
   assert.equal(c['MSG-02'].observed,true);
   assert.equal(c['MSG-04'].conflict,true);
 });
+
+test('Сверка отличает пустую выборку, обновление остатков и предупреждение после отмены',async t=>{
+  const s=make(t);
+  s.page([record()]);s.publish(reports,stamp);
+  const at=Date.parse('2026-11-11T07:12:00Z'),fields={mini:new Map(),products:new Map([[23,{valid:true,at,stores:{Варшавка:9}}]])};
+  const source=await audit(s,{control,fields},stamp);
+  const report=require('../replay/integrations').withAvailability(source,
+    {products:[{id:23,sku:'SKU<test>'}]},{stocks:new Map([[23,{Варшавка:4}]]),at:stamp},[{id:'Варшавка'}]);
+  report.integrations.diffs=[{id:'22',site:3270100,total:3270100,bill:3622200},{id:'34',cancelled:true,total:0,printed:201600}];
+  const page=cjm({report,status:{...s.status(),matched:true,readOnly:true},role:'admin',token:'a'});
+  const panel=id=>page.split('data-integration="'+id+'"')[1].split('</article>')[0];
+  assert.match(panel('C14'),/Нет данных для проверки/);
+  assert.doesNotMatch(panel('C14'),/Проверено заказов/);
+  assert.match(panel('E12'),/Проверено фасовок · 1/);
+  assert.match(panel('E12'),/Копия каталога · 11\.11\.(?:20)?26, 10:12/);
+  assert.match(panel('E12'),/Остатки на витрине из 1С · 29\.12\.(?:20)?26, 05:01/);
+  assert.match(panel('E12'),/SKU&lt;test&gt;[\s\S]*Москва · 9 → 4 шт/);
+  assert.match(page,/Действующие заказы · 1[\s\S]*№ 22[\s\S]*Отменённые заказы · 1[\s\S]*№ 34[\s\S]*Указание курьеру 2\s016 ₽/);
+  assert.doesNotMatch(JSON.stringify(summary(report)),/SKU<test>|Варшавка|201600|3270100|756781/);
+});

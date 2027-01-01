@@ -198,3 +198,46 @@ test('В клиентах ссылка ведёт к найденному зак
  assert.deepEqual(await results('Жанна'),['42']);
  assert.deepEqual(await results(''),['42']);
 });
+
+test('Заказы с ценой от менеджера входят в «Мои», поиск и историю клиента по одному разу без продаж',async()=>{
+ const {index:base}=fixture();
+ const buyer=base.cards.get(1);
+ const pricing={id:'00abcdef-0000-4000-8000-000000000000',created:new Date(now+1000).toISOString(),
+   buyerSubject:'u1',buyer:buyer.name,phone:buyer.phone,reviewRole:'manager',shopPricing:{actor:1},
+   details:{kind:'breeder',buyer_phone:buyer.phone,method:'pickup',payment:'qr_cash',feeCents:0},
+   items:[{id:1,unit:null,qty:1,name:'Шампунь'}],total:0};
+ const hidden={...pricing,id:'deadbeef-0000-4000-8000-000000000000',reviewRole:'lead'};
+ const trials=[pricing,pricing,hidden];
+ const ctx={session,orderAccess:{},orders:{staffHistory:async(_,i)=>i},store:{staffTrials:()=>trials}};
+ const {staffHistory}=require('../orderChanges');
+ assert.equal(await staffHistory(base,ctx),base);
+ const index=await staffHistory(base,{...ctx,includePricing:true});
+ assert.equal(index.visible.length,base.visible.length+1);
+ assert.equal(index.forUser(1)[0],index.byId.get('d-'+pricing.id));
+ assert.equal(base.byId.has('d-'+pricing.id),false);
+ assert.equal(index.byId.has('d-'+hidden.id),false);
+ const run=(kind,body)=>select({kind,index,people:directory(index),session,trials,now,state:read(body,kind)});
+ assert.equal(run('orders',{}).total,base.visible.length+1);
+ const order=run('orders',{scope:'mine',q:'№ 00ABCDEF',tab:'alert'});
+ assert.equal(order.total,1);
+ assert.equal(order.rows[0].number,'00ABCDEF');
+ assert.equal(order.rows[0].manager,'Иван');
+ assert.equal(order.rows[0].pendingPrice,true);
+ assert.equal(order.rows[0].active,true);
+ const who=run('clients',{q:'00abcdef'});
+ assert.equal(who.total,1);
+ assert.equal(who.rows[0].subject,'u1');
+ assert.equal(who.rows[0].matchedOrders.length,1);
+ assert.deepEqual(who.rows[0].sales,require('../history').stats(base.forUser(1)));
+ const summary=require('../cabinets').summary({},index,trials,session.role);
+ assert.equal(summary.recent[0].amount,'Уточняется');
+ assert.equal(summary.total,index.visible.length);
+ assert.equal(summary.counts.new,2);
+ const approved={...pricing,id:hidden.id,items:[{...pricing.items[0],unit:10090}],total:100.9,
+   details:{...pricing.details,onec_manager_id:11}};
+ const lookup=select({kind:'orders',index:base,session,trials:[approved],now,state:read({q:'№ DEADBEEF'},'orders')});
+ assert.equal(lookup.total,1);
+ assert.equal(lookup.rows[0].manager,'Мария');
+ assert.equal(lookup.rows[0].tone,'confirmed');
+ assert.equal(lookup.rows[0].total,10090);
+});

@@ -19,21 +19,27 @@ const norm=v=>String(v??'').toLowerCase().replaceAll('ё','е').replace(/\s+/g,'
 const zeroes=s=>s.replace(/^0+(?=\d)/,'');
 const siteNo=s=>zeroes(String(s??'').trim().replace(/^(?:KM|КМ)-(?=\d+$)/iu,''));
 const docNo=s=>zeroes(String(s??'').trim().replace(/^(?:00)?УТ-(?=\d+$)/iu,''));
-const site=e=>e.origin==='archive'?'':siteNo(e.number??e.row?.id);
+const site=e=>e.origin==='archive'?'':e.pricing?e.number:siteNo(e.number??e.row?.id);
 const documentNo=e=>docNo(e.origin==='archive'?e.number||e.order?.num:e.row?.ut?.number||e.row?.related?.ut?.number);
 const number=e=>[site(e),documentNo(e)].filter(Boolean).join(' — ');
 const path=e=>e.origin==='v2'||e.origin==='draft'?e.path:e.origin==='archive'?'/history/'+e.ref:'/orders/'+e.ref;
 
-function byNumber(e,q){
+function numberQuery(q){
   const key=norm(q).replace(/^(?:заказ\s*)?[№#]?\s*/u,'');
-  if(!key)return false;
-  const left=site(e),right=documentNo(e);
-  if(left&&right){
-    const pair=/^((?:[кk][мm]-)?\d+)\s*[-–—]\s*(?:№\s*)?((?:(?:00)?ут-)?\d+)$/u.exec(key);
-    if(pair)return siteNo(pair[1])===left&&docNo(pair[2])===right;
-  }
-  // Explicit namespaces should not match a coincident number on the other side.
-  return !!(left&&norm(left)===siteNo(key)||right&&norm(right)===docNo(key));
+  if(!key)return {};
+  const pair=/^((?:км-|km-)?\d+)\s*[-–—]\s*(?:№\s*)?((?:(?:00)?ут-)?\d+)$/u.exec(key);
+  if(pair)return {site:siteNo(pair[1]),doc:docNo(pair[2]),pair:true};
+  // Explicit prefixes constrain matching to one namespace. A plain number
+  // searches both, which can legitimately return two different buyers.
+  if(/^(?:км|km)-\d+$/.test(key))return {site:siteNo(key)};
+  return {site:/^\d+$/.test(key)?siteNo(key):undefined,doc:docNo(key),pricing:/^[0-9a-f]{8}$/.test(key)?key:undefined};
+}
+function byNumber(e,q){
+  const parsed=typeof q==='string'?numberQuery(q):q;
+  if(e.pricing)return !!parsed?.pricing&&norm(site(e))===parsed.pricing;
+  const left=!!parsed?.site&&norm(site(e))===parsed.site;
+  const right=!!parsed?.doc&&norm(documentNo(e))===parsed.doc;
+  return parsed?.pair?left&&right:left||right;
 }
 
 // Resolve standalone contact subjects only through the staff directory. It
@@ -115,6 +121,7 @@ function settlement(e,provisional){
     refunded:'Оплата возвращена',partial:'Частичный возврат'},bank.state)||paidStates.review;
 }
 function stage(e){
+  if(e.pricing)return {status:e.statusLabel,tone:e.pendingPrice?'new':'confirmed',active:true};
   if(e.origin==='draft')return {status:e.statusLabel,tone:'draft',active:false};
   const archive=e.origin==='archive',o=e.row?.order||e.order||{};
   const key=archive?o.status:orderStatus(o);
@@ -148,14 +155,14 @@ function attention(e,p,admin){
 const searchInfo=new WeakMap();
 function project(e,index){
   const who=person(e,index),o=e.row?.order,d=o?.details||{},assignee=assignment.order(index,e);
-  const provisional=e.origin==='v2'?d.feeCents===null:!!o&&!!amounts(o)?.provisional;
+  const provisional=e.pricing?d.feeCents==null:e.origin==='v2'?d.feeCents===null:!!o&&!!amounts(o)?.provisional;
   const payLabel=trim(d.paymentLabel)||trim(paymentLabel(d))||'Не указан';
   const p={entry:e,number:number(e),path:path(e),subject:who.subject||'',name:who.name,
     phone:who.phone||'',kennel:who.kennel||'',...stage(e),...receiving(e,who.hidden),
-    owner:assignee?.key,manager:e.manager||assignee?.name||'',managerRef:e.managerRef||'',
+    owner:assignee?.key,ownerOnly:!!(e.pricing&&assignee&&!e.managerRef&&!o?.onec_manager_id&&!d.onec_manager_id),manager:e.manager||assignee?.name||'',managerRef:e.managerRef||'',
     managerId:o?.onec_manager_id||d.onec_manager_id||e.order?.managerId||null,
     payMethod:from(methods,d.payment)||payLabel,payLabel,pay:settlement(e,provisional)||'Нет данных',
-    date:e.date,total:e.total??null,provisional};
+    date:e.date,total:e.total??null,...(e.pendingPrice&&{pendingPrice:true}),provisional};
   p.action=attention(e,p,true);
   p.operational=attention(e,p,false);
   // The same entry can also be projected for a customer without its staff directory.
@@ -163,6 +170,13 @@ function project(e,index){
   return p;
 }
 
+function operationalView(p){
+  if(p.action===p.operational)return p;
+  const result={...p,action:p.operational};
+  // Keep alternate search terms in the private map, never in the response.
+  searchInfo.set(result,searchInfo.get(p));
+  return result;
+}
 function matches(p,q){
   const query=norm(q);
   if(!query)return true;
@@ -172,4 +186,4 @@ function matches(p,q){
   const haystack=norm([p.name,p.kennel,p.address,p.status,...who?.names||[],...phones].join(' '));
   return query.split(' ').every(word=>haystack.includes(word));
 }
-module.exports={project,number,path,byNumber,matches,contactFor};
+module.exports={project,number,path,numberQuery,byNumber,matches,contactFor,operationalView};

@@ -50,7 +50,7 @@ function project(e,index,role){
    day:dateKey(p.date),created:ms(p.date)}));
  }
  const p=models.get(e);
- return role!=='admin'&&p.action!==p.operational?{...p,action:p.operational}:p;
+ return role==='admin'?p:orders.operationalView(p);
 }
 function person(u,index){
  if(!clientStats.has(u)){
@@ -91,13 +91,14 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
  const today=dateKey(new Date(now)),tomorrow=dateKey(new Date(now+86400000));
  const cut=Date.parse(today)-30*86400000;
  const tabs=clients?{all:()=>true,idle:r=>!!r.lastBuy&&Date.parse(dateKey(r.sales.last))<=cut,empty:r=>!r.orders.length}:
-   {all:()=>true,active:r=>r.active,alert:r=>!!r.action};
+   {all:()=>true,active:r=>r.active,alert:r=>!!r.action||!!r.pendingPrice};
  const choices=Object.fromEntries(Object.keys(config.facets).map(key=>[key,new Map()]));
  const keys=Object.keys(choices),counts=Object.fromEntries(Object.keys(tabs).map(k=>[k,0]));
- const exact=q&&/\d/.test(q)?new Set(index.visible.filter(e=>orders.byNumber(e,q))):null;
+ const hits=[],{rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
+ const query=q&&/\d|[a-f]{8}/i.test(q)?orders.numberQuery(q):null;
+ const exact=query?new Set((clients?index.visible:rows).filter(e=>orders.byNumber(e,query))):null;
  const onlyNumber=exact?.size||/^(?:заказ\s*[№#]|[№#]|(?:00)?ут-)/iu.test(q);
  const found=clients&&q&&!onlyNumber?new Set(index.matchPeople(q,people)):null;
- const hits=[],{rows,applications}=clients?{rows:people}:queue(index,trials,session.role);
  for(const row of rows){
   let r=clients?person(row,index):project(row,index,session.role);
   for(const k of keys){

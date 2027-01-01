@@ -58,10 +58,10 @@ function page(req,res,title,body){
   res.send(String(html`<!doctype html><html lang="ru"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>${title} · ЛигаЛап</title>${raw(favicon.content)}
-    <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
+    <link rel="stylesheet" href="/v2Base.css"><link rel="stylesheet" href="/style.css">
     <link rel="stylesheet" href="/kennel-cabinet.css">
     ${script(nonce,'/deskPhone.js')}${script(nonce,'/kennel-cabinet.js')}
-    </head><body class="ll-kennel">
+    </head><body class="ll-page ll-kennel" data-view="account">
     ${raw(header('breeder',token,'account',counts).content)}
     <main id="content" class="wrap page">
       ${message&&html`<p class="kennel-note" role="${message.type==='error'?'alert':'status'}">${message.text}</p>`}
@@ -200,11 +200,13 @@ function create({connect,base,domain}){
     const local=profile||session;
     req.session=breeder?(local.kennelSession??={}):{};
     const nonce=randomBytes(20).toString('base64url');
-    const {send,current,counts}=options;
+    const {send,current,snapshot}=options;
+    const counts=breeder&&editor.test(path)&&profile?
+      require('./shop').navigation(profile,snapshot,'/app/site',nonce):options.counts;
     const profileName=breeder&&typeof local.personal?.name==='string'?local.personal.name.trim().slice(0,80):'';
     req.kennel={userId,token,counts,role,send,current,nonce,profileName,policy};
     res.setHeader('Cache-Control','private, no-store');
-    res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'`);
+    res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'${breeder&&editor.test(path)?"; connect-src 'self'":''}`);
     return new Promise(resolve=>{
       res.once('finish',resolve);
       res.once('close',resolve);

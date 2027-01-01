@@ -14,14 +14,14 @@ const {web}=require('../http');
 const {create}=require('../accounts');
 const {title}=require('../roles');
 
-async function shop(t,zones,expiryDates){
+async function shop(t,zones,expiryDates,excluded=[]){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const rows=[1,2,3,4].map(id=>({
     id,sku:'FOOD-'+id,brand:'Тест',name:id===4?'Шампунь':id===3?'Корм для кошек':'Корм для собак',
     pack:id===1?'1 кг':'10 кг',variant_group:id<=2?11:null,cents:10000*id,linked:true,
     onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1
   }));
-  const snapshot=build({source:'test',readOnly:true,rows,expected:rows.length},'test',Date.now());
+  const snapshot=build({source:'test',readOnly:true,rows,excluded,expected:rows.length},'test',Date.now());
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:p.id===3?0:20,СПБ:9}]));
   const terms=require('../deskTerms'),settings=terms.config({courier_price:0,slots:['10:00–14:00']},{config:zones});
   const desk={warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],availability:()=>({stocks,at:snapshot.at,expiryDates}),
@@ -67,7 +67,8 @@ async function shop(t,zones,expiryDates){
     await press(page.locator('.login button'));
     if(viaAdmin){
       await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
-      await press(page.locator('[data-home="'+role+'"] .ll-welcome a'));
+      await page.locator('[data-home="'+role+'"]').waitFor();
+      await press(page.locator(mobile?'.ll-nav [data-section=catalog]':'.ll-welcome a'));
       await page.locator('.ll-preview-bar').waitFor();
     }
     await page.locator(start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
@@ -433,7 +434,7 @@ test('Войти как · поиск, перезапуск с корзиной,
       const gate=Promise.withResolvers();
       const assets=/\/(?:style\.css|brand\/\w+\.woff2)(?:\?.*)?$/;
       await page.route(assets,async route=>{await gate.promise;await route.continue()});
-      const repeat=page.getByRole('button',{name:'Повторить заказ'});
+      const repeat=page.getByRole('link',{name:'Повторить заказ № 1'});
       await page.goto(origin+'/purchases',{waitUntil:'commit'});
       let before;
       try{
@@ -450,6 +451,10 @@ test('Войти как · поиск, перезапуск с корзиной,
       await page.unroute(assets);
       const posted=posts.length;
       await press(repeat);
+      await page.waitForURL(origin+'/purchases?order=t1#repeat');
+      assert.equal(posts.length,posted);
+      assert.match(await page.locator('.shop-repeat-plan').innerText(),/2 из 2/);
+      await press(page.getByRole('button',{name:'Повторить заказ'}));
       await page.waitForURL(cart);
       await totals(page,7,1700);
       assert.equal(posts.length,posted+1);
@@ -519,6 +524,8 @@ test('Уведомление о повторе исчезает при удал�
       await press(form.locator('label:has([name=method][value=pickup])'));
       await press(form.getByRole('button',{name:'Сохранить черновик',exact:true}));
       await page.waitForURL(origin+'/purchases');
+      await press(page.getByRole('link',{name:'Повторить заказ № 1'}));
+      await page.waitForURL(origin+'/purchases?order=t1#repeat');
       await press(page.getByRole('button',{name:'Повторить заказ'}));
       await page.waitForURL(origin+'/cart');
       const notice=page.getByText(/Перенесено позиций из заказа/);
@@ -741,6 +748,14 @@ test('Адресная книга в оформлении · выбор, тар�
     await field('flat').fill('77');
     await press(form.locator('[data-address-cancel]'));
     await check(first,home);
+    // A different radio is temporarily active while editing. After cancel,
+    // both submitted data and courier fee must belong to the original one.
+    await change(office);
+    await field('flat').fill('77');
+    await fee('75');
+    await press(form.locator('[data-address-cancel]'));
+    await check(first,home);
+    await fee('125.25');
     const line=form.locator('#df-full-address');
     await choose('new');
     await line.fill('Не разобрали, кв. 27, домофон 56239');
@@ -987,6 +1002,95 @@ test('Скидки в каталоге, карточке и корзине. Пр
       await press(page.getByRole('button',{name:'Принять новые цены'}));
       await page.locator('.shop-buy').waitFor();
       await totals(page,1,300);
+      assert.deepEqual(errors,[]);
+    });
+});
+
+test('Открытая карточка при изменении скидки показывает актуальный процент и требует подтверждения подорожания',async t=>{
+  const {login,origin,store}=await shop(t);
+  const campaign={id:randomUUID(),name:'Проверка цены',start:Date.parse('2020-01-01'),
+    end:Date.parse('2099-01-01'),roles:['owner','breeder'],channels:['shop'],
+    items:[{id:3,sku:'FOOD-3',pack:'10 кг'}]};
+  let revision=1;
+  const sale=percent=>store.profiles.set('catalog/discounts/v1',{revision:revision++,campaigns:percent?[{...campaign,percent}]:[]});
+  for(const role of ['owner','breeder'])for(const mobile of [false,true])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      sale(20);
+      const {page,press,errors}=await login(t,role,mobile);
+      const pane=page.locator('[data-item="3"]');
+      await page.goto(origin+'/catalog?kind='+role+'&id=3');
+      assert.equal(await money(pane.locator('.dc-cost strong')),'240₽');
+      assert.match(await pane.locator('.dc-promotion').innerText(),/Скидка 20%/);
+      sale(0);
+      await press(pane.locator('.dc-add button'));
+      await pane.locator('.dc-changed').waitFor();
+      assert.equal(await money(pane.locator('.dc-cost strong')),'300₽');
+      assert.equal(await pane.locator('del,.dc-saving,.dc-promotion').count(),0);
+      await press(pane.locator('.dc-changed'));
+      await page.waitForURL(origin+'/cart');
+      assert.equal(await page.locator('.shop-buy').count(),0);
+      await press(page.getByRole('button',{name:'Принять новые цены'}));
+      await page.locator('.shop-buy').waitFor();
+      sale(20);
+      await page.reload();
+      await press(page.getByRole('button',{name:'Принять новые цены'}));
+      await page.locator('.shop-buy').waitFor();
+      sale(10);
+      await page.reload();
+      assert.equal(await money(page.locator('#line-3 del')),'300₽');
+      assert.equal(await money(page.locator('#line-3 .dc-saving')),'−10%');
+      assert.equal(await money(page.locator('.shop-bar strong')),'270₽');
+      assert.match(await page.locator('#line-3').innerText(),/Ранее в корзине · 240 ₽/);
+      assert.deepEqual(errors,[]);
+    });
+});
+
+test('Товар без цены в заказе с доставкой. Все позиции переходят к менеджеру для расчёта',async t=>{
+  const zones={enabled:true,zones:[{active:true,id:'msk',name:'Пример',warehouse:'Москва',
+    include:['Казань'],price:125.25,min:1000,freeFrom:2000,days:[1,4]}]};
+  const item={id:5,sku:'34100028',brand:'BOWL WOW',name:'Корм для кошек',pack:'17 кг',unpriced:true,
+    cents:0,linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};
+  const {login,origin}=await shop(t,zones,null,[item]);
+  for(const role of ['owner','breeder'])for(const mobile of [false,true])await t.test(
+    role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
+      const {page,press,errors}=await login(t,role,mobile);
+      const mixed=role==='owner'?!mobile:mobile;
+      if(mixed){
+        await press(page.locator('[data-item="3"] .dc-add button'));
+        await page.locator('[data-item="3"] .dc-step').waitFor();
+      }
+      await page.goto(origin+'/catalog?q=34100028');
+      const card=page.locator('[data-item="5"]');
+      assert.match(await card.locator('.dc-cost').innerText(),/менеджер/);
+      await press(card.locator('h2 a'));
+      await card.locator('h1').waitFor();
+      await press(card.locator('.dc-add button'));
+      await card.locator('.dc-step').waitFor();
+      await page.goto(origin+'/cart');
+      assert.equal(await page.locator('.shop-lines > li').count(),mixed?2:1);
+      assert.doesNotMatch(await page.locator('#line-5').innerText(),/0 ₽/);
+      await press(page.locator('.shop-buy'));
+      const form=page.locator('form[data-shop]');
+      await form.waitFor();
+      const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
+      await form.locator('#df-full-address').fill('Казань, ул. Мира, 12');
+      await press(form.locator('#df-parse-address'));
+      const {quote}=await (await next).json();
+      assert.equal(quote.belowMinimum,true);
+      await form.locator('.dc-days [name=suggested_date]:checked').waitFor({state:'attached'});
+      assert.match(await form.locator('#df-fee').innerText(),/После расчёта/);
+      assert.equal(await money(form.locator('#df-amount')),mixed?'300₽':'Ценауточняется');
+      assert.equal(await form.locator('.df-submit').isDisabled(),false);
+      await form.locator('select[name=payment]').selectOption('qr_cash');
+      const [saved]=await Promise.all([page.waitForResponse(r=>r.url()===origin+'/checkout'&&r.request().method()==='POST'),
+        press(form.locator('.df-submit'))]);
+      assert.equal(saved.status(),303);
+      await page.waitForURL(origin+'/purchases');
+      const amount=page.locator('li.sl-orders .sl-price');
+      assert.match(await amount.innerText(),mixed?/Товары с ценой/:/Цена уточняется/);
+      await press(page.locator('.sl-target'));
+      assert.match(await page.locator('.products').innerText(),/Цену назначит менеджер/);
+      assert.match(await page.locator('.oc-total').innerText(),mixed?/Товары с ценой/:/Цена уточняется/);
       assert.deepEqual(errors,[]);
     });
 });

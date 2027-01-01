@@ -25,7 +25,7 @@ test('Гостевой заказ найден и без связи с ката�
   assert.equal(pathFor(control),'/manager/v2-orders/create/31?from=100');
   assert.equal(buyerOf(control).phone,'+79000000031');
   assert.equal(client(store,'u31').guest,true);
-  for(const q of ['№100','№ 100','заказ 100','00ут-019766','клуба гость'])
+  for(const q of ['№100','№ 100','заказ 100','КМ-000100','100 — 19766','00ут-019766','19766','клуба гость'])
     assert.equal(clients(store,{q}).items[0].subject,'u31');
   for(const diff of [{stopped:true},{unavailable:true},{id:12}]){
     const row={...control,related:{buyer:{...control.related.buyer,...diff}}};
@@ -69,13 +69,16 @@ test('Поиск, проверка профиля, книга адресов и 
         '{"lines":[{"qty":4,"pack":2}]}');
   `);
   const live=readOnly(db);
-  for(const q of ['№ 100','00УТ-019766','Гость Клуба','клуба гость','00УТ-011034']){
+  for(const q of ['№ 100','00УТ-019766','Гость Клуба','клуба гость','00УТ-011034','№ 11034','11034','УТ-11034']){
     const result=await clients(store,{q},live);
     assert.deepEqual(result.items.map(c=>c.subject),['c11'],q);
     assert.equal(result.items[0].profileSubject,'u31');
   }
-  for(const q of ['№102','00УТ-011002'])
+  for(const q of ['№102','00УТ-011002','11002','№ 102 — 11002'])
     assert.equal((await clients(store,{q},live)).items[0].subject,'u34');
+  await db.exec("INSERT INTO orders(id,user_id,items,address,total,status,details) VALUES (11034,32,'[]','11034',500,'new','{}')");
+  for(const [q,keys] of [['11034',['c11','u32']],['КМ-11034',['u32']],['УТ-11034',['c11']],['102 — 11034',[]]])
+    assert.deepEqual((await clients(store,{q},live)).items.map(c=>c.subject).sort(),keys,q);
   assert.equal((await client(store,'u31',live)).subject,'c11');
   const orderable=await live.orderCards(['u31','u32','c11','c12','u33','c13','c14']);
   assert.deepEqual(orderable.map(c=>c.subject).sort(),['c11','c12','u32']);
@@ -367,6 +370,9 @@ test('Менеджер оформляет повтор с ценами по пр
     contacts:[{id:12,name,phone,disposition:'customer'}],orders:[{...original,...diff}]},copy);
   let index=compile({});
   const archiveService={current:()=>index},buyers=create(source(db),archiveService);
+  for(const q of ['№ 19467','19467','УТ-19467','00УТ-019467'])
+    assert.deepEqual((await clients(copy,{q},buyers)).items.map(c=>c.subject),[subject],q);
+  assert.deepEqual((await clients(copy,{q:'КМ-19467'},buyers)).items,[]);
   assert.ok(!(await buyers.client(subject)).pending);
   assert.ok(!(await buyers.orderCards([subject]))[0].pending);
   assert.ok(!(await clients(copy,{phone},buyers)).items[0].pending);
@@ -384,6 +390,13 @@ test('Менеджер оформляет повтор с ценами по пр
   assert.equal(preset.repeat.lines[0].p.price,417.98);
   assert.equal(preset.repeat.lines[0].qty,3);
   assert.deepEqual((await repeat.history(copy,desk,subject,archiveService)).map(e=>e.ref),['a45388']);
+  const earlier=index;
+  index=require('../history').compile({managers:[],customers:[],contacts:[{id:12,name,phone,disposition:'customer'}],
+    orders:Array.from({length:41},(_,i)=>({...original,id:i+1,ref:randomUUID(),date:'2026-12-30T21:45:00Z'}))},copy);
+  const rows=await repeat.history(copy,desk,subject,archiveService);
+  assert.equal(rows.length,41);
+  assert.equal(rows[0].day,'31.12.2026');
+  index=earlier;
   const form=require('../desk');
   function open(){
     form.page({pickup:[point],warehouses:[{id:point.point,name:point.city}],managers:[]},session,preset.client,preset.repeat);

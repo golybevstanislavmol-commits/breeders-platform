@@ -96,7 +96,7 @@ async function fixture(t,phone='+79000000001',active=false,orders){
 const order=({token,key},lines=[priced])=>({token,key,revision:'shadow',subject:client,
   order_manager:manager.value,orderWarehouse:warehouse,method:'pickup',point:'0',payment:'qr_cash',
   who:'me',points:'0',expected_delivery:'0',lines:JSON.stringify(lines)});
-const fresh=form=>({...order(form,[priced,manual]),subject:'new',name:'Новый покупатель',phone:'+79000000009',
+const fresh=form=>({...order(form,[priced,manual]),subject:'new',kind:'breeder',name:'Новый покупатель',phone:'+79000000009',
   kennel_names:'Питомник; питомник; Другой'});
 async function rejected(response){
   const text=await response.text();
@@ -329,7 +329,7 @@ test('Сохранение отклоняет подмену цены, поку�
 test('Новый клиент получает заказ с ценами, дубль и прежняя форма без цен отклоняются',async t=>{
   const {store,desk,login,visit,before}=await fixture(t);
   const body=fresh(await login());
-  for(const changes of [{name:' '},{name:'Клиент\nДругой'},{kennel_names:'; ;'},{kennel_names:'a'.repeat(151)},
+  for(const changes of [{kind:''},{kind:'manager'},{name:' '},{name:'Клиент\nДругой'},{kennel_names:'; ;'},{kennel_names:'a'.repeat(151)},
     {method:''},{payment:''},{lines:JSON.stringify([{...manual,customPrice:''}])}]){
     await rejected(await visit(newPath,{...body,...changes}));
   }

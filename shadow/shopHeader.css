@@ -29,8 +29,6 @@
 :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{margin:0;width:160px}
 :is(#ll-catalog,.ll-shop-head) .dc-buyer-row .shop-city label span{display:none}
 :is(#ll-catalog,.ll-shop-head) .dc-buyer-row .shop-city select{border:0;font-size:14px;padding-left:0;font-weight:680}
-:is(#ll-catalog,.ll-shop-head) form.dc-repeat{margin:0 0 0 auto;width:auto;font-size:13px}
-:is(#ll-catalog,.ll-shop-head) .dc-repeat button{display:inline-flex;align-items:center;gap:6px;min-height:42px;color:var(--dc-accent);border:0;background:transparent;font-weight:680;padding:4px 0}
 .dc-top{min-width:0;flex:1 1 300px}
 .dc-search>div{position:relative;display:flex;align-items:center}
 :is(#ll-catalog,.ll-shop-head) .dc-search input[type=search]{
@@ -72,8 +70,7 @@
   :is(#ll-catalog,.ll-shop-head) .ll-head{border-bottom:1px solid var(--dc-line);margin-bottom:17px;--bar-gap:clamp(18px,2.22vw,32px)}
   :is(#ll-catalog,.ll-shop-head) .ll-bar{min-height:92px;gap:var(--bar-gap)}
   :is(#ll-catalog,.ll-shop-head) .ll-bar>.ll-who,:is(#ll-catalog,.ll-shop-head) .ll-bar>form,
-  :is(#ll-catalog,.ll-shop-head) .ll-nav :is([data-section=catalog],[data-section=profile]),
-  :is(#ll-catalog,.ll-shop-head) form.dc-repeat{display:none}
+  :is(#ll-catalog,.ll-shop-head) .ll-nav :is([data-section=catalog],[data-section=profile]){display:none}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row{flex:1;flex-wrap:nowrap;min-width:0;gap:var(--bar-gap);margin:0}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{display:block;width:auto;flex:none}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city label{gap:5px}
@@ -101,7 +98,6 @@
   :is(#ll-catalog,.ll-shop-head) .ll-head .ll-brand{min-height:58px;flex:1 0 0;max-width:168px}
   .dc-buyer-row{order:1;flex-basis:100%;gap:4px 10px}
   .dc-top{order:3;flex-basis:100%}
-  .dc-repeat{order:1}
   .dc-buyer-row,#ll-catalog>.dc-top{margin-bottom:12px}
   #dc-suggestions{max-height:min(59dvh,480px);padding:5px;border-radius:14px}
   :is(#ll-catalog,.ll-shop-head) .dc-option{padding:10px 8px;gap:8px;font-size:14px;line-height:1.3}
@@ -113,7 +109,6 @@
 @media(max-width:700px){
   .ll-shop-head{--shop-width:calc(100% - 34px)}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{width:150px}
-  :is(#ll-catalog,.ll-shop-head) form.dc-repeat{font-size:12px;white-space:nowrap}
 }
 @media(max-width:570px){
   .ll-shop-head{--shop-width:calc(100% - 30px)}

@@ -41,9 +41,9 @@
 .sl-orders{grid-template-columns:1fr 1.35fr 1.28fr 1.95fr 1.02fr 1.05fr .86fr 16px}
 .sl-shopper .sl-orders{grid-template-columns:1.45fr 1.1fr 1.85fr 1.1fr 1fr 128px}
 .sl-repeat{justify-self:end}
-.sl-repeat form{margin:0}
-.sl .sl-repeat button{position:relative;min-height:44px;border-radius:11px;color:var(--accent);background:var(--soft);font-size:13px}
-.sl .sl-repeat button:hover{color:white;background:var(--accent)}
+.sl .sl-repeat .ll-again{display:inline-flex;gap:6px;align-items:center;justify-content:center;min-height:44px;
+ padding:6px 12px;border-radius:11px;color:var(--accent);background:var(--soft);font-size:13px;font-weight:630}
+.sl .sl-repeat .ll-again:hover{color:white;background:var(--accent);text-decoration:none}
 .sl-clients{grid-template-columns:1.6fr 1.28fr 1fr 1fr 1.2fr 102px}
 .sl-row>*{min-width:0}
 .sl-labels{background:var(--tint);color:var(--grey);font-size:12px;font-weight:660;padding-block:11px}
@@ -53,7 +53,7 @@
 .sl-row a:not(.sl-target){position:relative}
 .sl-row small{margin-top:3px;color:var(--grey);font-size:12.5px;font-weight:510}
 .sl-row .sl-person{color:var(--deep);font-weight:700}
-.sl-orders .sl-manager>span:not(.sl-no-manager){display:none}
+.sl-row .sl-manager>span:not(.sl-no-manager){display:none}
 .sl-row .sl-kennel{color:#265b7b;font-weight:590}
 .sl-price{font-weight:730;text-align:right}
 li .sl-price{font-size:15px}
@@ -113,8 +113,7 @@ html:has(.sl-dialog[open]){overflow:hidden}
 @media(max-width:1023.98px){
  .ll-page .sl-heading .new-order{display:none}
  .sl-heading{margin-bottom:8px}
- .sl-clients{grid-template-columns:1.5fr 1.25fr 1fr 1fr 94px}
- .sl-clients .sl-manager{display:none}
+ .sl-clients{grid-template-columns:1.4fr 1.1fr 1fr 1fr 1fr 94px}
 }
 
 @media(max-width:880px){
@@ -143,7 +142,7 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-delivery small{font-size:13px}
  .sl-delivery small:not(.sl-address){padding-left:20px}
  .sl-orders .sl-manager{grid-area:manager;padding-left:20px;color:var(--grey);font-size:13px;margin-top:-5px}
- .sl-orders .sl-manager>span:not(.sl-no-manager){display:inline}
+ .sl-row .sl-manager>span:not(.sl-no-manager){display:inline}
  .sl-orders .sl-manager:has(.sl-no-manager){display:none}
  .sl-row .sl-warning{grid-area:alert;background:#fff4e6;border-radius:7px;padding:5px 8px;justify-self:start;margin:0}
  .sl-pay{grid-area:pay;color:var(--grey);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -151,7 +150,8 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-pay small:before,.sl-phone small:before{content:'·';margin-right:6px;color:var(--grey)}
  .sl-name a,.sl-id a{font-size:15px}
  .sl-row .sl-kennel{font-size:13px}
- .sl-clients{grid-template-columns:1fr auto;grid-template-areas:'name add' 'phone phone' 'last sales'}
+ .sl-clients{grid-template-columns:1fr auto;grid-template-areas:'name add' 'phone phone' 'manager manager' 'last sales'}
+ .sl-clients .sl-manager{grid-area:manager;color:var(--grey);font-size:13px}
  .sl-phone{grid-area:phone;color:var(--grey)}
  .sl-phone small{display:inline;margin-left:6px}
  .sl-last{grid-area:last}

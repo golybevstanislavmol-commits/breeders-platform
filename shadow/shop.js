@@ -20,6 +20,8 @@ const field=(name,value)=>html`<input type="hidden" name="${name}" value="${valu
 const validQty=n=>Number.isInteger(n)&&n>0&&n<=999;
 const canBuy=(snapshot,p,kind)=>p?.linked===true&&Number.isSafeInteger(p[kind])&&p[kind]>0&&
   (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
+const orderable=(snapshot,p,kind)=>canBuy(snapshot,p,kind)||p?.manualPrice===true&&p.linked===true&&
+  p[kind]===null&&(!snapshot.priceState||snapshot.priceState==='ready');
 const ready=s=>s?.readOnly===true&&!s.stale&&Array.isArray(s.products);
 const text=s=>typeof s==='string'?s.trim():'';
 const idOf=s=>typeof s==='string'&&/^[1-9]\d{0,9}$/.test(s)&&Number(s)<=2147483647?Number(s):0;
@@ -82,7 +84,7 @@ function priceCart(lines,snapshot,kind,products,stocks,orderWarehouse){
     const unpriced=awaitingPrice(p,row);
     if(unpriced)pending++;
     missing||=!ok&&!unpriced;
-    changed||=ok&&unit!==row.unit;
+    changed||=ok&&(unit!==row.unit||row.needsReview===true);
     const stock=ok||unpriced?balanceFor(stocks,p,orderWarehouse):null;
     rows.push({...row,cover:ok||unpriced?p.cover:null,current:unit,stock,orderWarehouse,unpriced,
       ...(ok&&p.discount&&{beforeDiscount:p.discount.before,discountPercent:p.discount.percent})});
@@ -122,10 +124,10 @@ function stockText({stock,qty,orderWarehouse},point,details=false){
 function summary(rows,total,kind,point,label='Итого'){
   return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(html,p)}
     <div><a href="${productUrl(kind,p.id)}">${p.name}</a>
-      <small>${p.pack} · Арт. ${p.sku} · ${p.qty} × ${rub(p.unit)}</small>
+      <small>${p.pack} · Арт. ${p.sku} · ${p.unpriced?p.qty+' шт.':p.qty+' × '+rub(p.unit)}</small>
       ${p.beforeDiscount&&html`<small><del>${rub(p.beforeDiscount)}</del> <b class="dc-saving">−${p.discountPercent}%</b></small>`}${stockText(p,point)}</div>
-    <strong>${rub(p.qty*p.unit)}</strong></li>`)}</ul>
-    <div class="shop-total"><strong>${label}</strong><strong>${rub(total)}</strong></div>`;
+    <strong>${p.unpriced?'Цену назначит менеджер':rub(p.qty*p.unit)}</strong></li>`)}</ul>
+    <div class="shop-total"><strong>${label}</strong><strong>${total?rub(total):'Цена уточняется'}</strong></div>`;
 }
 function stockNote(rows){
   const shortage=rows.reduce((n,p)=>{
@@ -141,29 +143,41 @@ function cartStock(p){
   if(p.stock?.state!=='yes'||!p.stock.counts)return stockText(p,null,true);
   return html`<details><summary>В наличии · По складам</summary>${stockText(p,null,true)}</details>`;
 }
-function totalBar(rows,total,action){
+function totalBar({rows,total,pending},action){
+  const label=pending&&total?'Сумма позиций с ценой':countText(rows.reduce((n,p)=>n+p.qty,0));
   return html`<div class="shop-bar">
-    <div><small>${countText(rows.reduce((n,p)=>n+p.qty,0))}</small><strong>${rub(total)}</strong></div>
+    <div><small>${label}</small><strong>${pending&&!total?'Без цены':rub(total)}</strong></div>
     ${action}</div>`;
 }
 // An explicit acceptance is for the exact quote shown, even if the feed
 // refreshes a second time before the buyer clicks.
 const reviewOf=cart=>createHash('sha256').update(JSON.stringify(cart.rows.map(
-  p=>[p.id,p.identity,p.qty,p.unit,p.current]))).digest('base64url');
-// Removed lines live in this session only, until restored or superseded
-// by a new selection. Their former positions are shared by all deletions.
+  p=>[p.id,p.identity,p.qty,p.unit,p.current,p.needsReview===true]))).digest('base64url');
+// Undo belongs to this session and expires per line. A new deletion
+// must never revive a previously expired item or change the remaining order.
+const undoLifetime=15*60*1000;
+const undoClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
+function pruneUndo(state){
+  const undo=state.undo;
+  if(!undo)return;
+  const now=Date.now();
+  for(const [id,item] of undo.removed)if(!(item.until>now))undo.removed.delete(id);
+  if(!undo.removed.size)delete state.undo;
+  else undo.order=undo.order.filter(id=>state.lines.has(id)||undo.removed.has(id));
+}
 function removeLine(state,line,remember){
   if(remember){
     const undo=state.undo??={order:[...state.lines.keys()],removed:new Map()};
-    undo.removed.set(line.id,{line,key:randomUUID()});
+    undo.removed.set(line.id,{line,key:randomUUID(),until:Date.now()+undoLifetime});
   }else delete state.undo;
   state.lines.delete(line.id);
 }
-function undoLine({line,key},hidden){
+function undoLine({line,key,until},hidden){
   return html`<li class="shop-removed" id="removed-${line.id}">
     <form method="post" action="/cart">${hidden}${field('id',line.id)}${field('key',key)}
       <span role="status"><b>Удалено · ${countText(line.qty)}</b>
-        <small>${line.name} · ${line.pack} · Арт. ${line.sku}</small></span>
+        <small>${line.name} · ${line.pack} · Арт. ${line.sku}</small>
+        <small>Можно вернуть до ${undoClock.format(until)} МСК</small></span>
       <button name="action" value="undo" aria-label="Вернуть в корзину, арт. ${line.sku}">Вернуть</button>
     </form>
   </li>`;
@@ -177,13 +191,13 @@ function cartView({cart,kind,hidden,undo}){
         <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span>`;
     return html`
     <li class="panel" id="line-${p.id}">
-      ${p.unpriced?html`<div class="shop-description">${description}</div>`:
-        html`<a class="shop-description" href="${productUrl(kind,p.id)}">${description}</a>`}
+      <a class="shop-description" href="${productUrl(kind,p.id)}">${description}</a>
       <div class="shop-stocks">${cartStock(p)}</div>
       <form method="post" action="/cart">${hidden}${field('id',p.id)}${field('expected',p.qty)}
         ${p.current?html`<div>
-          <small>${p.unit!=null&&p.current!==p.unit?html`<del>${rub(p.unit)}</del> `:
-            p.beforeDiscount&&html`<del>${rub(p.beforeDiscount)}</del> `}${rub(p.current)} × ${p.qty}${p.beforeDiscount&&html` <b class="dc-saving">−${p.discountPercent}%</b>`}</small>
+          ${p.unit!=null&&p.current!==p.unit&&p.unit!==p.beforeDiscount&&html`<small>Ранее в корзине · ${rub(p.unit)}</small>`}
+          ${p.needsReview&&html`<small>Цена изменилась</small>`}
+          <small>${p.beforeDiscount&&html`<del>${rub(p.beforeDiscount)}</del> `}${rub(p.current)} × ${p.qty}${p.beforeDiscount&&html` <b class="dc-saving">−${p.discountPercent}%</b>`}</small>
           <strong>${rub(p.current*p.qty)}</strong></div>`:p.unpriced?html`<div class="shop-pending">Без цены<small>Цену уточнит менеджер</small></div>`:
           html`<p class="alert">Недоступно для заказа</p>`}
         <button class="shop-save" name="action" value="save">Обновить</button>
@@ -201,14 +215,12 @@ function cartView({cart,kind,hidden,undo}){
     <p>Выберите товар и фасовку в каталоге.</p><div class="actions"><a href="/catalog?kind=${kind}">Перейти в каталог</a></div></section>`;
   return html`${stockNote(cart.rows)}${lines}
     <a class="shop-more" href="/catalog?kind=${kind}">＋ Добавить товары</a>
+    ${cart.pending>0&&html`<p class="shop-note">Без цены · ${cart.pending}. Можно заказать все товары. Менеджер назначит цены после оформления.</p>`}
     ${cart.error&&html`<p role="alert">${cart.error}</p>`}
     ${!cart.missing&&Number.isSafeInteger(cart.total)&&cart.total<1e14&&(!cart.error||cart.changed)&&
-      (cart.pending&&!cart.changed?html`<div class="shop-bar shop-awaiting">
-        <div>${cart.total?html`<small>Сумма позиций с ценой</small><strong>${rub(cart.total)}</strong>`:html`<strong>Без цены</strong>`}</div>
-        <small>Без цены · ${cart.pending}. Для оформления уточните цену у менеджера.</small>
-      </div>`:totalBar(cart.rows,cart.total,cart.changed?html`<form method="post" action="/cart">${hidden}
+      totalBar(cart,cart.changed?html`<form method="post" action="/cart">${hidden}
         ${field('review',reviewOf(cart))}<button name="action" value="accept">Принять новые цены</button></form>`:
-        html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`))}`;
+        html`<a href="/checkout" class="shop-buy" aria-label="Оформить заказ">К оформлению</a>`)}`;
 }
 const pickupFields=['point','address','city','hours','note'];
 async function pointsOf(desk,orderWarehouse){
@@ -226,12 +238,12 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
     <link rel="stylesheet" href="/deskTheme.css?v=3">
     <div class="shadow-desk">
     <form method="post" action="/checkout" class="df" data-shop data-base="/checkout" autocomplete="off"
-      data-goods="${cart.total/100}" data-delivery="${delivery}" data-free="${settings.free_from}">
+      data-pending="${cart.pending?1:0}" data-goods="${cart.total/100}" data-delivery="${delivery}" data-free="${settings.free_from}">
       ${hidden}${field('key',quote.key)}${field('expected_delivery','')}
       <div class="df-main">
         ${stockNote(cart.rows)}
         <details class="panel shop-composition">
-          <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,'Товары')}
+          <summary>Состав · ${count}</summary>${summary(cart.rows,cart.total,kind,null,cart.pending?'Сумма позиций с ценой':'Товары')}
         </details>
         ${customerSections({...settings,addresses,addressVersion:quote.addressVersion,addressCity},points,values)}
         <section class="df-box"><h2>Контакты покупателя</h2>${mail.field(email)}
@@ -240,11 +252,12 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
         </section>
       </div>
       <aside class="df-box df-total">
-        <h2>Сумма заказа</h2>
+        <h2>${cart.pending?'Предварительный расчёт':'Сумма заказа'}</h2>
+        ${cart.pending>0&&html`<p>Менеджер назначит цены на ${cart.pending} поз. Итог с доставкой появится в «Моих заказах» без повторного подтверждения.</p>`}
         <div aria-live="polite">
-          <div class="df-row"><span>${count}</span><b>${rub(cart.total)}</b></div>
+          <div class="df-row"><span>${count}</span><b>${cart.total?rub(cart.total):'Цена уточняется'}</b></div>
           <div class="df-row" id="df-delivery-cost"><span id="df-method">Доставка</span><b id="df-fee"></b></div>
-          <div class="df-row df-sum"><span id="df-caption">Итого</span><strong id="df-amount">${rub(cart.total)}</strong></div>
+          <div class="df-row df-sum"><span id="df-caption">${cart.pending?'Сумма позиций с ценой':'Итого'}</span><strong id="df-amount">${cart.total?rub(cart.total):'Цена уточняется'}</strong></div>
         </div>
         ${!working&&html`<small class="desk-safety">Заказ не передаётся в обработку. Оплаты и резерва не будет.</small>`}
         <noscript>Для расчёта доставки и оформления включите JavaScript.</noscript>
@@ -253,7 +266,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
       </aside>
     </form>
     </div>
-    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?4:2}" nonce="${nonce}" defer></script>`)}`;
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?5:name==='deliveryCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
@@ -357,7 +370,7 @@ async function prepare(b,quote,cart,desk,personal){
   if(quote.configured){
     const terms=await desk.terms.validate({method:pickup?'pickup':'courier',payment:b.payment,date,slot,
       city:fields.city,street:fields.street,orderWarehouse:quote.orderWarehouse,expected_delivery:b.expected_delivery},
-      cart.total/100,{customer:true,pickup:quote.points,settings:{revision:quote.revision}});
+      cart.total/100,{customer:true,pending:!!cart.pending,pickup:quote.points,settings:{revision:quote.revision}});
     if(terms.error)return {error:terms.error};
     fields.payment=terms.workerPayment;
     feeCents=terms.fee==null?null:Math.round(terms.fee*100);
@@ -374,6 +387,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     (!session.shop||session.shop.kind===kind);
   if(!active()||post&&(session.readOnly||!b||!session.token||b.token!==session.token||b.kind!==kind))return send(403);
   const state=session.shop??={kind,lines:new Map(),history:[],sequence:0};
+  if(path==='/cart')pruneUndo(state);
   const hidden=html`${field('token',session.token)}${field('kind',kind)}`;
   let currentCart;
   const page=(title,content,status=200,error='')=>active()?send(status,frame(title,html`<div class="shop">
@@ -431,7 +445,11 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   }
   if(post&&(path==='/cart/add'||path==='/cart')){
     const add=path==='/cart/add';
-    if(!allowed(b,add?['id','results','box']:restoring?['action','id','key']:b.action==='accept'?['action','review']:['action','qty','id','results','expected','box']))return send(400);
+    if(!allowed(b,add?['id','results','box','seenPrice']:restoring?['action','id','key']:b.action==='accept'?['action','review']:['action','qty','id','results','expected','box','seenPrice']))return send(400);
+    // A displayed price is a warning signal only. Never copy it into
+    // the cart, discount calculation, or the order.
+    if(b.seenPrice!==undefined&&(!add&&!['less','more'].includes(b.action)||
+      typeof b.seenPrice!=='string'||!/^(?:[1-9]\d{0,13})?$/.test(b.seenPrice)))return send(400);
     const results=b.results===undefined?null:catalogReturn(b.results,kind);
     if(b.results!==undefined&&(!results||!add&&!['less','more'].includes(b.action)))return send(400);
     const id=idOf(b.id),line=state.lines.get(id);
@@ -441,7 +459,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     if(b.box!==undefined){
       if(!add&&!['more','less'].includes(b.action))return send(400);
       const p=products.get(id);
-      if(!p?.boxSize||b.box!==String(p.boxSize)||!canBuy(snapshot,p,kind)||
+      if(!p?.boxSize||b.box!==String(p.boxSize)||!orderable(snapshot,p,kind)||
         line&&(!samePack(p,line)||line.unit!==p[kind]))
         return showCart('Фасовка изменилась. Обновите страницу товара.');
       step=p.boxSize;
@@ -450,7 +468,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       return showCart('Корзина уже изменилась. Проверьте количество.');
     if(add){
       const p=products.get(id);
-      if(!p||!canBuy(snapshot,p,kind))return showCart('Фасовка недоступна. Обновите каталог.');
+      if(!p||!orderable(snapshot,p,kind))return showCart('Фасовка недоступна. Обновите каталог.');
       if(line&&(!samePack(p,line)||line.unit!==p[kind]))return showCart('Проверьте состав корзины.');
       const qty=(line?.qty||0)+step;
       if(!validQty(qty)||!line&&state.lines.size>=limit)return showCart('Слишком много товаров в корзине.',422);
@@ -474,6 +492,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         const saved=state.lines.get(row.id);
         saved.unit=row.current;
         delete saved.manualPrice;
+        delete saved.needsReview;
       }
     }else if(line&&(b.action==='remove'||b.action==='save'&&b.qty==='0'))removeLine(state,line,true);
     else if(line&&['save','more','less'].includes(b.action)){
@@ -485,6 +504,9 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       else if(validQty(next))line.qty=next;
       else return showCart('Укажите от 1 до 999 упаковок.',422);
     }else return send(400);
+    const updated=state.lines.get(id);
+    if(updated?.unit!=null&&(add&&line?.needsReview||b.seenPrice!==undefined&&Number(b.seenPrice)<updated.unit))
+      updated.needsReview=true;
     delete state.quote;
     delete state.notice;
     storage?.save();
@@ -492,7 +514,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     return redirect(results?results+'#product-'+id:'/cart');
   }
   if(path!=='/checkout')return send(404);
-  if(cart.pending)return showCart('Для оформления нужна цена менеджера. Корзина сохранена.');
+  if(cart.pending&&working&&!require('./orderChanges').prepared(orders))
+    return showCart('Оформление без цены временно недоступно. Корзина сохранена.');
   if(!checkout?.place)return showCart('Оформление временно недоступно.',503);
   if(cart.error)return showCart('Перед оформлением проверьте корзину.');
   const addresses=session.personal?.addresses||[];
@@ -508,7 +531,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     // An unchanged review shared by two tabs must use a single submission key.
     // Never store form input in the session. The submitting tab supplies it.
     const currentReview=state.quote??={orderWarehouse};
-    const quote={orderWarehouse,addressVersion:session.personal?.addressVersion,working,
+    const quote={orderWarehouse,pending:!!cart.pending,addressVersion:session.personal?.addressVersion,working,
       contactRevision:notification?.revision(),cart:reviewOf(cart)};
     const unchanged=()=>!state.busy&&!storage?.busy()&&orderWarehouse===session.orderWarehouse&&
       (!storage||storage.current());
@@ -537,7 +560,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
   if(!allowed(b,['key','payment','method','point','expected_delivery','date','slot','who','r_name','r_phone','email','comment',
     'addr','addr_edit','addr_label','addr_note','addressVersion',...addressKeys]))return send(400);
   const quote=state.quote;
-  if(!quote?.points||!quote.settings||quote.key!==b.key||!reviewed(quote))return expired();
+  if(!quote?.points||!quote.settings||quote.key!==b.key||quote.cart!==reviewOf(cart)||!reviewed(quote))return expired();
   const contact=mail.parse(b.email);
   if(contact===null)return showCheckout(quote,mail.error);
   const orderNote=text(b.comment).replace(/\r\n?/g,'\n');
@@ -560,7 +583,13 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
     const owner=kind==='owner';
     const buyer={id:owner?2147483645:2147483646,kind,name:'Проверка',phone:owner?'+70000000002':'+70000000003',
       city:warehouseLabel(quote.orderWarehouse)||'Москва'};
-    const {order,problem}=await checkout.place({snapshot,buyer,sessionID:sid,fields:prepared.fields,
+    // The payment worker accepts only fully priced orders. Keep missing
+    // amounts null until the same desk editor has validated all prices.
+    const {order,problem}=cart.pending?{order:{details:{version:2,kind,recipientOther:prepared.fields.recipient==='other',
+      recipientPhone:prepared.fields.recipientPhone},total:cart.total/100,
+      items:cart.rows.map(({id,sku,name,pack,brand,qty,identity,unit,unpriced})=>
+        ({id,sku,name,pack,brand,qty,unit,packKey:identity,...(unpriced?{unpriced:true}:{price:unit/100})}))}}:
+      await checkout.place({snapshot,buyer,sessionID:sid,fields:prepared.fields,
       expectedCents:cart.total,pickup:prepared.pickup,token:session.token,customer:true});
     if(!active())return send(403);
     if(!reviewed(quote))return expired();
@@ -606,7 +635,8 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         for(const name of addressKeys)details[name]=fields[name];
       }
       const record={items:order.items,total:total/100,details};
-      const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot});
+      if(cart.pending)Object.assign(details,{gross:cart.total,paymentLabel});
+      const created=await orders.submit({channel:'shop',session:orderAccess,key:b.key,buyer:{id,kind},record,snapshot,current:()=>active()&&reviewed(quote)});
       remember();
       state.lines.clear();
       delete state.undo;
@@ -615,6 +645,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       return active()?redirect(created.path):send(403);
     }
     state.history.unshift({number:++state.sequence,date:new Date().toISOString(),total,feeCents,paymentLabel,recipientOther,...notes,
+      ...(cart.pending&&{pendingPrice:true}),
       items:cart.rows,orderWarehouse:quote.orderWarehouse,repeatKey:randomUUID(),point:prepared.point,receiving:[prepared.receiving,date,slot].filter(Boolean).join(' · '),payment:b.payment});
     remember();
     state.lines.clear();

@@ -23,7 +23,7 @@ function club(profile,submitted){
 }
 const dateLabel=day=>day.split('-').reverse().join('.');
 const field=(label,key,value,optional=false)=>html`<label>${label}<input id="${key}" name="${key}" value="${value}" maxlength="80" ${optional?'':'required'}></label>`;
-const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&p[role]>0);
+const customerProduct=(snapshot,id,role)=>snapshot?.products?.find(p=>p.id===id&&p.linked&&(p[role]>0||p.manualPrice===true));
 function invitation(entry,kennel){
   const sender=kennel?'Питомник «'+kennel+'» приглашает':'Приглашаем';
   return html`<button type="button" data-invite hidden aria-label="Поделиться приглашением · ${entry.title}">Поделиться приглашением</button>
@@ -37,7 +37,7 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
   const owner=profile.role==='owner',token=tokenField(profile.token);
   const recordTitle=owner?'Календарь ухода':'Приглашённые семьи';
   const title=owner?'Мой питомец':'Мой питомник';
-  return frame(title,html`<div class="ll-dash"><a href="/account">← Мой кабинет</a><h1>${title}</h1>
+  return frame(title,html`<div class="ll-dash"><h1>${title}</h1>
     ${profile.actingCustomer&&html`<p class="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>`}
     ${error&&html`<p role="alert">${error}</p>`}
     <form class="panel" method="post" action="/profile">${token}
@@ -55,7 +55,7 @@ function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
       </form>
     </section>
     <section id="records"><h2>${recordTitle}</h2>
-      ${!owner&&html`<p>Сохраните приглашение и поделитесь им с семьёй. ЛигаЛап не отправляет сообщения автоматически.</p>`}
+      ${owner?html`<p>События видны в кабинете. Автоматических напоминаний по СМС и email нет.</p>`:html`<p>Сохраните приглашение и поделитесь им с семьёй. ЛигаЛап не отправляет сообщения автоматически.</p>`}
       ${data.entries.map(e=>html`<form class="ll-event" method="post" action="/profile#records">
         ${token}<input type="hidden" name="id" value="${e.id}">
         <div><b>${e.title}</b>${owner&&html`<small>${dateLabel(e.day)+(e.done?' · Выполнено':'')}</small>`}</div>
@@ -149,6 +149,6 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     return send(200,render());
   }
   const content=require('./home').home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer});
-  return send(200,frame('Мой кабинет',content,token,false,role,shop.navigation(profile,snapshot,'/account',cityNonce)));
+  return send(200,frame('Мой кабинет',content,token,false,role,{...shop.navigation(profile,snapshot,'/account',cityNonce),home:true}));
 }
 module.exports={show};

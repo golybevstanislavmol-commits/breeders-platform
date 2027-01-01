@@ -73,6 +73,18 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=require('./sessions').create({storage:training?null:store.sessions,training,clock});
   const maxAge=sessions.ttl/1000;
+  // Only static code and styles are fingerprinted. Login, orders,
+  // cart, catalog responses and session refreshes always remain private.
+  const files=new Map([...brandAssets,...v2.assets,...logistics?.assets||[],
+    ['/style.css',{body:css,type:'text/css'}],['/catalogClient.js',{body:catalogClient,type:'text/javascript'}]]);
+  const versions=new Map();
+  for(const [name,file] of files){
+    if(/\.(css|js)$/.test(name))versions.set(name,String(digest(file.body).readUIntBE(0,6)));
+  }
+  function versionAssets(body){
+    return body.replace(/((?:href|src)=")(\/[\w.-]+\.(?:css|js))(?:\?v=\d+)?"/g,(original,prefix,name)=>
+      versions.has(name)?prefix+name+'?v='+versions.get(name)+'"':original);
+  }
   const attachCart=require('./savedCart').create(store.profiles);
   const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
     expire:role=>sessions.revoke(roles.loginName(role))
@@ -122,14 +134,22 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     };
   }
 
+  function auditView(){
+    const report=audit(),s=status();
+    if(!report?.integrations?.stockSample?.size||!s.matched||report.stamp!==s.syncedAt)return report;
+    const snapshot=catalog();
+    const available=snapshot&&!snapshot.stale?desk?.availability?.(snapshot):null;
+    return require('./replay/integrations').withAvailability(report,snapshot,available,desk?.warehouses);
+  }
   async function handle(req,res){
-    const purchaseRef=req.method==='GET'&&req.url.match(/^\/purchases\?order=([advt]?[1-9]\d{0,18})$/)?.[1];
+    const applicationPage=req.method==='GET'&&req.url.match(/^\/applications\?page=([1-9]\d{0,6})$/)?.[1];
+    const purchaseRef=req.method==='GET'&&require('./customerHistory').refFromPath(req.url);
     const historyFilter=req.method==='GET'&&req.url.match(/^\/purchases\?source=(site|all|archive)$/)?.[1];
     const sourceFilter=history&&req.method==='GET'&&req.url.match(/^\/history(?:\?source=(site|all|archive))?$/);
     const teamOrders=req.method==='GET'&&req.url==='/?scope=all';
     const invitePath='/application?kind=owner';
     const invited=!training&&req.method==='GET'&&req.url===invitePath;
-    const path=invited?'/application':historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
+    const path=applicationPage?'/applications':invited?'/application':historyFilter||purchaseRef?'/purchases':sourceFilter||teamOrders?'/':req.url,host=String(req.headers.host||'').toLowerCase();
     res.setHeader('Cache-Control','no-store, private');
     const styleHash=path==='/purchases'?" 'sha256-"+purchasesHash+"'":"";
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'"+styleHash+"; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -153,6 +173,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         "; img-src 'self'"+(productPhotos?' '+imgSrc:''));
       if(preview&&type==='text/html'&&typeof body==='string'&&body.includes('</header>'))
         body=acting.decorate(body,preview);
+      if(type==='text/html'&&typeof body==='string')body=versionAssets(body);
       // A late response must not overwrite a subsequent login/logout cookie.
       if(renew&&code>=200&&code<400&&!res.hasHeader('Set-Cookie'))renew();
       res.writeHead(code,{'Content-Type':type+'; charset=utf-8'});res.end(body);
@@ -273,7 +294,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         return send(200,JSON.stringify(checks.summary(snapshot)),'application/json');
       }
       if(path==='/cjm-summary'){
-        const r=audit(),s=status();
+        const r=auditView(),s=status();
         if(!s.readOnly||!s.matched||!r||r.stamp!==s.syncedAt)return send(503);
         return send(200,JSON.stringify(require('./replay').summary(r)),'application/json');
       }
@@ -303,9 +324,13 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       // Third-level sites have no access to cabinet cookies, APIs or order pages.
       return kennel.handle({req,res});
     }
-    if(!sub&&!post&&logistics?.assets.has(assetPath)){
-      const asset=logistics.assets.get(assetPath);
-      return send(200,asset.body,asset.type);
+    if(!post&&versions.has(assetPath)&&(checkout||!v2.assets.has(assetPath)||assetPath==='/deskPhone.js')){
+      const file=files.get(assetPath),version=versions.get(assetPath),tag='"'+version+'"';
+      res.setHeader('Cache-Control',path===assetPath+'?v='+version?
+        'private, max-age=31536000, immutable':'private, no-cache');
+      res.setHeader('ETag',tag);
+      if(req.headers['if-none-match']===tag){res.writeHead(304);return res.end()}
+      return send(200,file.body,file.type);
     }
     if(!post&&(brandAssets.has(assetPath)||assetPath.startsWith('/brand-logos/'))){
       const asset=brandAssets.get(assetPath)||require('./catalogBrandLogos').asset(assetPath);
@@ -314,11 +339,6 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, max-age=86400'});
       return res.end(body);
     }
-    if((checkout||assetPath==='/deskPhone.js')&&!post&&v2.assets.has(assetPath)){
-      const asset=v2.assets.get(assetPath);return send(200,asset.body,asset.type);
-    }
-    if(!post&&path==='/style.css')return send(200,css,'text/css');
-    if(!post&&path==='/catalogClient.js')return send(200,catalogClient,'text/javascript');
     if(sub)return send(404);
     if(!post){
       const document=require('./privacy').render(path);
@@ -344,7 +364,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           session.verifiedUntil=clock()+60000;
         }catch{return send(503)}
       }
-      const result=match&&await photos?.get(catalog(),match[1],Number(match[2]));
+      const result=match&&await photos?.get(require('./catalog').orderable(catalog()),match[1],Number(match[2]));
       if(!result)return send(404);
       if(result.redirect){
         res.setHeader('Referrer-Policy','no-referrer');
@@ -636,7 +656,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     if(invited&&role!=='applicant')return redirect('/account');
     let currentDiscounts;
     const discounts=()=>currentDiscounts??=training?[]:discountPrice.active(store,now);
-    const pricedCatalog=()=>roles.shopper(role)?discountPrice.project(catalog(),discounts(),role):catalog();
+    const assortment=()=>require('./catalog').orderable(catalog());
+    const pricedCatalog=()=>roles.shopper(role)?discountPrice.project(assortment(),discounts(),role):catalog();
     let requestCatalog,orderAccess=null,customerData;
     const customerProfile=()=>customerData?{...profile,...customerData}:profile;
     const catalogAction=post&&catalogMode==='action';
@@ -725,7 +746,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }
       if(checkout&&post&&path==='/checkout/quote'){
         if(!desk?.terms||Object.keys(b).some(key=>!['token','city','street','goods'].includes(key)))return send(422);
-        const {quote,error,ticket}=await desk.terms.quote(b);
+        const {quote,error,ticket}=await desk.terms.quote(b,{pending:profile.shop?.quote?.pending===true});
         if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
         if(!quote)return send(200,JSON.stringify({error}),'application/json');
         const warehouse=profile.shop?.quote?.orderWarehouse||profile.orderWarehouse;
@@ -741,7 +762,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       const customerHistory=roles.staff(role)&&!post&&history&&/^\/history\/[uc][1-9]\d{0,9}$/.test(path);
       let staffIndex=null,partial=false;
       const staffHome=roles.staff(role)&&!post&&(path==='/account'||path==='/team'||path==='/history/report'||path.startsWith('/history/report?'));
-      const staffTrials=()=>checkout&&(store.staffTrials?.(role)??store.trials?.().filter(r=>roles.visible(r,role)));
+      let trialRows;
+      const staffTrials=()=>trialRows??=(checkout&&(store.staffTrials?.(role)??store.trials?.().filter(r=>roles.visible(r,role))));
       if(staffList||customerHistory||staffHome){
         const base=history?.current();
         staffIndex=base;
@@ -749,7 +771,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           const scope=require('./liveAccess').orderScope(session);
           if(scope){
             try{
-              staffIndex=await changes.staffHistory(base,{session,orders,store,orderAccess:scope});
+              staffIndex=await changes.staffHistory(base,{session,orders,store,orderAccess:scope,staffTrials,
+                includePricing:!path.startsWith('/history/report')});
             }catch{partial=true}
             if(session!==sessions.get(sid)||session.expires<=clock())return send(403);
             if(history.current()!==base)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
@@ -796,7 +819,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       }else if(!activeReviewer){
         applicationBox=accounts.applicationBox(session.identity,session.identity.live?(session.application??={}):session.application);
       }
-      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox,
+      if(path==='/applications')return require('./cabinets').reviewApplication({session,post,b,send,redirect,applicationBox,page:Number(applicationPage||1),
         intake:activeReviewer?intake:null,current:stillOpen});
       if(path==='/team')return require('./cabinets').team({store,status:status(),session,send,index:staffIndex,partial,trials:staffTrials()});
       profile.hasArchive=!!history;
@@ -836,8 +859,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
-        if(path==='/purchases'||path==='/account'||path==='/cart'&&b?.action==='repeatPurchase'||
-            query&&!['suggest','filters'].includes(catalogMode))customerOrders={index,uid};
+        if(path==='/purchases'||path==='/account'||path==='/cart'&&b?.action==='repeatPurchase')customerOrders={index,uid};
       }
       if(liveAccess){
         orderAccess=require('./liveAccess').orderScope(session,registered);
@@ -866,6 +888,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         }
         requestCatalog=pricedCatalog();
         customerData={purchases:require('./history').purchases(visible,uid,requestCatalog,!!session.customer)};
+        if(orderAccess)customerData.purchases.push(...require('./priceOrders').purchases(store,registered,role,requestCatalog));
       }
       let notification;
       if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
@@ -922,7 +945,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(session!==sessions.get(sid)||session.expires<=clock()||selected&&!selected.current())return send(403);
         return kennel.handle({req,res,session,role,token:t,userId,profile,send,
           current:()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current()),
-          counts:editor?require('./shop').counts(profile,requestCatalog??pricedCatalog()):undefined});
+          snapshot:editor?requestCatalog??pricedCatalog():undefined});
       }
       const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
         snapshot,profile,role,token:t,id:b.id,detail:req.headers['x-ll-detail']==='1'
@@ -972,7 +995,6 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         const staffTasks=orders?.tasks,extras={};
         if(role==='lead')extras.allowDiscounts=!!(session.identity.live||session.admin);
         if(path==='/account'&&smsAccess&&!session.admin){
-          if(role==='admin')extras.accessReviews=await smsAccess.count();
           if(session.identity.live&&require('./smsAccess').client(role)){
             extras.canSetPassword=true;
             extras.passwordSaved=!!session.passwordSaved;
@@ -981,9 +1003,17 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         }
         if(activeReviewer&&staffAccount){
           extras.reviewAccess=role!=='manager';
-          if(extras.reviewAccess&&intake.count)extras.applicationCount=await intake.count(session);
-          if(staffTasks)extras.taskCount=await staffTasks.count(session);
+          if(staffTasks?.counters){
+            const counts=await staffTasks.counters(session,{applications:!!intake.count,access:!!smsAccess});
+            if(!counts)return send(403);
+            Object.assign(extras,counts);
+          }else{
+            if(extras.reviewAccess&&intake.count)extras.applicationCount=await intake.count(session);
+            if(staffTasks)extras.taskCount=await staffTasks.count(session);
+          }
         }
+        if(staffAccount&&role==='admin'&&smsAccess&&!session.admin&&extras.accessReviews==null)
+          extras.accessReviews=await smsAccess.count();
         if(path==='/account'&&staffTasks&&registered&&orderAccess&&roles.shopper(role))
           extras.contact=await staffTasks.contact('u'+registered.id);
         if(!stillOpen())return send(403);
@@ -1029,7 +1059,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return await changes.payment({store,desk,orders,session,orderAccess,valid:current},b,send,redirect);
         if(post&&route==='/clients'){
           if(u.searchParams.get('info')==='points')return send(404);
-          return json(await lookup.clients(store,b,desk.buyers));
+          return json(await lookup.clients(store,b,desk.buyers,{session,orderAccess,orders,store}));
         }
         if(post&&route==='/addresses')return json(await lookup.addresses(store,b.subject,desk.buyers,orders&&orderAccess?null:role));
         if(post&&route==='/history'){
@@ -1139,14 +1169,14 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       // A staff catalogue compares customer prices, but never feeds a desk
       // order. The desk resolves its actual customer and channel separately.
       const snapshot=roles.staff(role)&&!training?
-        discountPrice.project(catalog(),discounts(),role):requestCatalog??pricedCatalog();
+        discountPrice.project(assortment(),discounts(),role):requestCatalog??pricedCatalog();
       const availability=snapshot&&(catalogMode!=='suggest'||roles.shopper(role))&&desk?.availability?.(snapshot);
       if(catalogMode!==undefined)
         return require('./storefront').handle({...options,snapshot,availability,send,mode:catalogMode});
       if(!training)res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
       return send(200,views.catalog({...options,snapshot,availability,catalogNonce:!training&&scriptNonce()}));
     }
-    if(!post&&path==='/cjm')return send(200,views.cjm({report:audit(),status:status(),token:t,role:training?null:role}));
+    if(!post&&path==='/cjm')return send(200,views.cjm({report:auditView(),status:status(),token:t,role:training?null:role}));
     if(!post&&path==='/state')return send(200,JSON.stringify(status()),'application/json');
     if((!post&&(path==='/'||manager))||(post&&path==='/search')){
       const q=b?.q?.trim()||'',page=Number(b?.page||1);

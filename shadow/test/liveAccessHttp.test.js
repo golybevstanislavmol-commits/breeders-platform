@@ -174,7 +174,7 @@ test('Вход сотрудника по рабочему логину и тел
     const {body}=await visit(path,200);
     assert.match(body,/Телефон или логин/);
     assert.match(body,/<input type="text" name="phone" data-phone="login"/);
-    assert.match(body,/src="\/deskPhone.js"/);
+    assert.match(body,/src="\/deskPhone.js\?v=\d+"/);
     assert.doesNotMatch(body,/name="phone"[^>]*readonly/);
     assert.doesNotMatch(body,/тестов|shadow\.[a-z]+|тенев/i);
   }

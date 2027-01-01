@@ -62,9 +62,13 @@ const directory=intake=>`${latest}, ${qualify(labels.buyers)}, imported AS (
 const buyerFields=`b.subject,b.name,b.phone,b.city,b.guest,b.kennel,b.site_titles,b.profile,b.local,
   EXISTS(SELECT FROM public.orders o WHERE o.user_id=b.profile) AS has_orders,
   coalesce(b.local_kind,(SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1)) AS kind`;
+// SQL fallback for a fresh order not yet in the staff snapshot. Mirror the
+// document namespace only for numeric keys, retaining custom prefixes as-is.
+const documentNo=column=>`regexp_replace(${labels.fold('trim('+column+')')},'^((00)?ут-)?0*([0-9]+)$','\\3')`;
 const siteNumber=`SELECT DISTINCT o.user_id FROM public.orders o
   LEFT JOIN public.ut_orders t ON t.order_id=o.id
-  WHERE o.id::text=$1 OR ${labels.fold("trim(t.job->>'number')")}=$1 LIMIT 20`;
+  WHERE CASE WHEN $3 THEN o.id::text=$1 AND ${documentNo("t.job->>'number'")}=$2
+    ELSE o.id::text=$1 OR ${documentNo("t.job->>'number'")}=$2 END LIMIT 20`;
 const bySubject=` SELECT ${buyerFields} FROM active b
   WHERE b.subject=$1 OR 'u'||b.profile=$1 LIMIT 2`;
 const searchText=labels.fold("concat_ws(' ',b.name,b.kennel,b.city,array_to_string(b.site_titles,'; '))");
@@ -109,12 +113,12 @@ const archiveRows=`FROM public.archive_orders a LEFT JOIN public.archive_groups 
       WHERE item->>'cancelled' IS DISTINCT FROM 'true' AND (item->>'qty')::numeric>0)`;
 const owner=`AND ('c'||c.id=$1 OR 'u'||v.uid=$1)`;
 const byArchiveNumber=`, matched AS (
-  SELECT c.id,v.uid ${archiveRows} AND ${labels.fold('a.num')}=$1
+  SELECT c.id,v.uid ${archiveRows} AND ${documentNo('a.num')}=$1
 ) SELECT ${buyerFields} FROM active b
   WHERE EXISTS(SELECT FROM matched m WHERE b.cid=m.id OR b.uid=m.uid)
   ORDER BY b.subject LIMIT 20`;
-const heads=`${latest} SELECT a.id,a.num,to_char(a.ordered,'DD.MM.YYYY') AS day
-  ${archiveRows} ${owner} ORDER BY a.ordered DESC,a.id DESC LIMIT 20`;
+const heads=`${latest} SELECT a.id,a.num,to_char(a.ordered AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY') AS day
+  ${archiveRows} ${owner} ORDER BY a.ordered DESC,a.id DESC`;
 const archiveOrder=`${latest} SELECT a.num,a.data->'lines' AS items
   ${archiveRows} ${owner} AND a.id=$2`;
 
@@ -249,32 +253,53 @@ function create(source,archiveService,intake=false){
   const prefix=directory(intake);
   const selectedProfile=row=>profile(row,archiveService);
   const lookup=(db,subject)=>select(db,subject,archiveService,prefix);
-  return {
-    clients:({q,full,forceOrder,number,ids})=>source(async db=>{
+  const profilesFor=async(db,keys)=>{
+    if(!keys.length)return [];
+    const {rows}=await db.query(`${prefix}
+      SELECT ${buyerFields} FROM active b WHERE b.subject=ANY($1::text[]) OR 'u'||b.profile=ANY($1::text[])`,[keys]);
+    return rows.map(selectedProfile).filter(Boolean);
+  };
+  async function clients({q,full,forceOrder,query,ids=[],ctx}){
+    const base=query&&archiveService?.current();
+    if(base){
+      // Use exactly the same eligible buyers as the staff history, including
+      // explicit admin decisions, and re-check the current profile and phone.
+      const index=await require('./orderChanges').staffHistory(base,ctx&&{...ctx,includePricing:!!query.pricing});
+      const {byNumber}=require('./staffOrder'),directory=require('./clients');
+      const hits=new Set(index.visible.filter(e=>byNumber(e,query)));
+      if(hits.size){
+        const eligible=directory.directory(index).filter(u=>u.orders.some(o=>hits.has(o))).slice(0,20);
+        const items=await source(async db=>{
+          const selected=await profilesFor(db,eligible.map(u=>u.subject));
+          return cards(db,selected.filter(p=>eligible.some(u=>directory.available(u,p.card))));
+        });
+        return {items:base===archiveService.current()?items:[],conflict:false};
+      }
+    }
+    return source(async db=>{
       const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
       let rows=[];
-      // A recently created order may predate the next mirror scan. Match a
-      // real order key first, without considering names in delivery fields.
-      if(!ids.length&&!full&&/\d/.test(number)&&!/[+()]/.test(number)){
-        const result=await db.query(siteNumber,[number]);
-        ids=result.rows.map(row=>row.user_id);
+      if(query){
+        const result=await db.query(siteNumber,[query.site??null,query.doc??null,!!query.pair]);
+        ids=[...new Set([...ids,...result.rows.map(row=>row.user_id)])];
+        if(!base&&query.doc&&!query.pair)({rows}=await db.query(prefix+byArchiveNumber,[query.doc]));
       }
-      if(ids.length||full||!forceOrder&&q.length>=2&&(!digits||digits.length>=4)){
-        ({rows}=await db.query(prefix+byQuery,[ids,full||null,digits||null,labels.searchKey(q).split(' ')]));
+      if(ids.length||full||!rows.length&&!forceOrder&&q.length>=2&&(!digits||digits.length>=4)){
+        const result=await db.query(prefix+byQuery,[ids,full||null,digits||null,labels.searchKey(q).split(' ')]);
+        rows=[...new Map([...result.rows,...rows].map(row=>[row.subject,row])).values()].slice(0,20);
       }
-      if(!ids.length&&!full&&!rows.length&&/\d/.test(number)&&number.length>=4)
-        ({rows}=await db.query(prefix+byArchiveNumber,[number]));
       const items=await cards(db,rows.map(selectedProfile).filter(Boolean),full);
       const conflict=!!full&&(items.length>0||await phoneUsed(db,full,intake));
       return {items,conflict};
-    }),
+    });
+  }
+  return {
+    clients,
     // Recheck only the visible directory page, in a single snapshot.
     orderCards:subjects=>source(async db=>{
       const keys=subjects.filter(subjectOK);
       if(!keys.length||keys.length>25)return [];
-      const {rows}=await db.query(`${prefix}
-        SELECT ${buyerFields} FROM active b WHERE b.subject=ANY($1::text[]) OR 'u'||b.profile=ANY($1::text[])`,[keys]);
-      return rows.map(selectedProfile).filter(Boolean).map(p=>p.card);
+      return (await profilesFor(db,keys)).map(p=>p.card);
     }),
     client:subject=>source(async db=>{
       const selected=await lookup(db,subject);

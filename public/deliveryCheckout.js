@@ -157,6 +157,7 @@
     const city = field('city'), street = field('street');
     const closeSuggestions = localQuote?()=>{}:suggestions(city, street, refresh, fields, oneLine);
     let timer, pending, key, lastAddress, selected = panel.dataset.initialDate;
+    const awaitingPrice = !!localQuote && form.dataset.pending === '1';
     const warehouse = localQuote && !form.hasAttribute('data-shop') ? field('orderWarehouse') : null;
     let state, current, calculatedAt, checkWarehouse;
     // В рабочем месте дата остаётся доступна и при сохранении прежнего тарифа.
@@ -205,11 +206,11 @@
         state.caption = 'Нет расчёта';
         return;
       }
-      const unknown=!!localQuote&&(!q.matched || q.price == null);
+      const unknown=!!localQuote&&(awaitingPrice || !q.matched || q.price == null);
       const price = unknown?null:q.price ?? 0;
       const caption = unknown?'Уточнить':price ? money(price) : 'Бесплатно';
       const dates = q.matched ? q.dates.slice(0, 3) : [];
-      const notes = [unknown?'Стоимость доставки нужно согласовать.':price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
+      const notes = [awaitingPrice?'Менеджер уточнит стоимость доставки после назначения цен.':unknown?'Стоимость доставки нужно согласовать.':price ? 'Доставка — ' + caption + '.' : 'Доставка бесплатная.'];
       if (warehouse && q.matched && q.route) notes.unshift('Маршрут · ' + q.route + '.');
       if (!q.matched) {
         if (/^(Укажите|Уточните) /.test(q.reason)) notes.push(q.reason);
@@ -217,7 +218,9 @@
       }
       if (q.freeFrom != null && goods < q.freeFrom && price !== 0) notes.push('Бесплатно от ' + money(q.freeFrom) + '.');
       if (!dates.length && !calendar) notes.push('Дату доставки согласует менеджер.');
-      if (q.belowMinimum) {
+      if (awaitingPrice && q.belowMinimum) notes.push('Минимум для доставки — ' + money(q.min) + '.');
+      const belowMinimum = !awaitingPrice && q.belowMinimum;
+      if (belowMinimum) {
         const left = Math.round((q.min - goods) * 100) / 100;
         notes.unshift('Минимум для доставки — ' + money(q.min) + '. Добавьте товаров ещё на ' + money(left) + '.');
       }
@@ -242,8 +245,8 @@
           }
         }
         const stale = !calendar && dates.length && !dates.includes(selected);
-        message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || q.belowMinimum));
-        state = { ready: !stale && !q.belowMinimum, price, caption };
+        message(stale ? 'Выбранная дата недоступна. Выберите другую дату. ' + text : text, !!(stale || belowMinimum));
+        state = { ready: !stale && !belowMinimum, price, caption };
         ticket.value = state.ready ? result.ticket : '';
       }
       // The address and subtotal determine the route. Reuse that quote when
@@ -306,7 +309,7 @@
         lastAddress = place;
       }
       if (!active || !place) reset('Укажите населённый пункт и дом. Если есть улица, добавьте её название.', 'По адресу');
-      else if (!goods) reset('Добавьте товары для расчёта доставки.', 'Нет товаров');
+      else if (!goods && !awaitingPrice) reset('Добавьте товары для расчёта доставки.', 'Нет товаров');
       else {
         reset('Рассчитываем стоимость и даты доставки…', 'Расчёт…');
         timer = setTimeout(async () => {

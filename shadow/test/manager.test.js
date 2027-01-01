@@ -105,7 +105,7 @@ test('V2 in shadow uses the manager checkout and stores a single encrypted trial
     const r=await visit(path,{...other,action:'recalc',recipientPhone});
     assert.equal(r.status,200);
     const html=await r.text();
-    assert.match(html,/src="\/deskPhone.js"/);
+    assert.match(html,/src="\/deskPhone.js\?v=\d+"/);
     return html.match(/name="recipientPhone"[^>]*value="([^"]*)"/)[1];
   };
   assert.equal(await recalc('+7 (900) 123-45-6'),'+7 (900) 123-45-6');

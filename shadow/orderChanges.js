@@ -50,6 +50,11 @@ function trial(store,id,role){
   const record=store.trial(id);
   if(!roles.visible(record,role)||record.draft||!record.buyerSubject||!record.details)return null;
   const total=Math.round(record.total*100);
+  if(require('./priceOrders').pending(record)){
+    const editable=!(record.warehouse_status||record.delivery_status||record.payment_choice||record.status);
+    return {source:'trial',id,version:record.version||1,record,linked:false,history:record.history||[],
+      canPay:false,canEdit:editable,canRepeat:false,paid:0,due:null};
+  }
   const policy=decide({status:record.status??'new',lines:record.items,total,paid:0,due:total,
     warehouse:record.warehouse_status||record.delivery_status?'locked':'clear',bank:!!record.payment_choice,
     provisional:record.details.feeCents==null,block:record.details.payment_review?'check':null});
@@ -96,7 +101,10 @@ function persist(ctx,s,record){
   const {store,session}=ctx;
   if(!ctx.valid()||!sameBuyer(s.record,record)||s.source==='site'&&!access(ctx))return false;
   if(s.source==='site'&&eligibility(store.get(s.id)).version!==s.origin)return false;
-  const label=require('./v2Changes').changeLabel(s.record,record);
+  const label=require('./priceOrders').pending(s.record)?
+    'Назначены цены · '+s.record.items.filter(l=>l.unit==null).map(l=>l.sku).join(', ')+
+      ' · Итог согласован · '+require('./view').helpers.rub(Math.round(record.total*100)):
+    require('./v2Changes').changeLabel(s.record,record);
   if(!label)return true;
   const event={at:new Date().toISOString(),actor:actor(session),label};
   const history=[event,...s.history];
@@ -117,6 +125,19 @@ async function revise(ctx,{change,record,buyer}){
     s.source!=='trial'&&before.onec_manager_id&&Number(d.onec_manager_id)!==Number(before.onec_manager_id)||
     s.linked&&(d.method!==before.method||before.orderWarehouse&&d.orderWarehouse!==before.orderWarehouse))
     return {error:conflict};
+  if(s.record.shopPricing){
+    if(!ctx.orderAccess||!access(ctx)||buyer.id!==Number(s.record.buyerSubject.slice(1))||
+       buyer.phone!==s.record.phone||!record.items.length||
+       record.items.some(l=>!Number.isSafeInteger(l.unit)||l.unit<=0))return {error:conflict};
+    // A concurrent edit must not silently omit a line waiting for a price.
+    if(require('./priceOrders').pending(s.record)&&s.record.items.some(old=>old.unit==null&&
+        !record.items.some(l=>l.id===old.id&&l.sku===old.sku&&l.pack===old.pack&&l.packKey===old.packKey)))
+      return {error:'Назначьте цену всем позициям исходного заказа.'};
+    record.shopPricing=s.record.shopPricing;
+    record.phone=buyer.phone;
+    record.buyer=buyer.name;
+    Object.assign(d,{buyer_phone:buyer.phone,buyerName:buyer.name,addr_note:before.addr_note,orderNote:before.orderNote});
+  }
   if(s.source==='ledger'){
     await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,record,buyer,snapshot:ctx.snapshot});
   }else{
@@ -200,6 +221,10 @@ function project(index,store){
 // authorised ledger rows must not leak into the shared customer snapshot.
 async function staffHistory(index,ctx){
   if(!index||!ctx?.orderAccess||!roles.staff(ctx.session?.role)||!ctx.orders?.staffHistory)return index;
-  return ctx.orders.staffHistory(ctx.orderAccess,access(ctx)?project(index,ctx.store):index);
+  const result=await ctx.orders.staffHistory(ctx.orderAccess,access(ctx)?project(index,ctx.store):index);
+  if(!ctx.includePricing)return result;
+  const role=ctx.session.role;
+  const records=ctx.staffTrials?ctx.staffTrials():ctx.store?.staffTrials?.(role);
+  return require('./staffHistory').withPricing(result,records,role);
 }
 module.exports={identifier,descriptor,proof,load,site,access,prepared,revise,payment,display,projectEntry,project,staffHistory};

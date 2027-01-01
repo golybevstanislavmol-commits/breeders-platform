@@ -7,6 +7,7 @@ const {normalize}=require('./deskPhone');
 const access=require('./liveAccess');
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 const changed=()=>Object.assign(Error('Данные изменились. Подтвердите номер ещё раз.'),{public:true,status:409});
+const reviewCount='SELECT count(*)::int AS n FROM v2.access_reviews';
 const client=role=>shopper(role)||role==='applicant';
 
 async function install(db){
@@ -98,7 +99,7 @@ function create({connect,env,sms,archiveService}){
   const request=(phone,subject)=>run(db=>db.query(`INSERT INTO v2.access_reviews(id,phone,subject) VALUES ($1,$2,$3)
     ON CONFLICT (phone) DO UPDATE SET id=excluded.id,subject=excluded.subject,requested_at=now()`,
     [randomUUID(),phone,subject??null]));
-  const count=()=>run(async db=>(await one(db,'SELECT count(*)::int AS n FROM v2.access_reviews')).n);
+  const count=()=>run(async db=>(await one(db,reviewCount)).n);
   const recent="requested_at > now() - interval '24 hours'";
   const reviews=()=>run(async db=>{
     const {rows}=await db.query(`SELECT id,phone,requested_at,CASE WHEN ${recent} THEN subject END AS subject
@@ -126,4 +127,4 @@ function create({connect,env,sms,archiveService}){
   const close=id=>run(db=>db.query('DELETE FROM v2.access_reviews WHERE id=$1',[id]));
   return {issue,verify,change,request,reviews,count,approve,close};
 }
-module.exports={install,create,client};
+module.exports={install,create,client,reviewCount};

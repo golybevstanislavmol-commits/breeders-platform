@@ -2,6 +2,8 @@
 const {ref}=require('../src/onec/identity');
 const {normalize}=require('./deskPhone');
 const {amounts}=require('./amount');
+const roles=require('./roles');
+const priceOrders=require('./priceOrders');
 
 // A priced draft has no issued order number. Its place in the queue must
 // not create a sale, change customer ownership or expose it to a shopper.
@@ -19,9 +21,10 @@ function draftEntry(index,record){
   // The checkout worker always returns the final amount including delivery.
   const details={...d,version:2,date:d.deskDate||d.date,buyerName:record.buyer};
   const order={created_at:created,items,details,total:record.total,onec_manager_id:d.onec_manager_id};
-  return {origin:'draft',ref:'d-'+id,number:'',path:'/manager/v2-orders/'+id,statusLabel:'Черновик',
+  return {origin:'draft',ref:'d-'+id,number:record.shopPricing?priceOrders.number(record):'',path:'/manager/v2-orders/'+id,statusLabel:record.shopPricing?priceOrders.status(record):'Черновик',
+    pricing:!!record.shopPricing,pendingPrice:priceOrders.pending(record),
     row:{order,related:{buyer}},uid:linked?u.id:null,contact:linked&&!u.id?u:null,
-    date:created,lines:items,total:amounts(order)?.total??null,manager:d.managerName||'',
+    date:created,lines:items,total:record.shopPricing?Math.round(record.total*100):amounts(order)?.total??null,manager:d.managerName||'',
     managerRef:ref(d.managerRef),sale:false};
 }
 
@@ -65,11 +68,29 @@ function merge(index,rows,summary){
     additions.set(e.ref,e);
     if(e.row.ut)byDoc.set(e.row.ut.ref,e);
   }
+  return merged(index,additions,byDoc);
+}
+
+// Only the staff view includes these customer orders. A single entry feeds
+// search, the customer timeline and the team totals, never sales or 1C reports.
+function withPricing(index,records,role){
+  if(!index||!records?.length||!roles.staff(role))return index;
+  const additions=new Map();
+  for(const r of records){
+    if(!r.shopPricing||r.draft||!r.id||!roles.visible(r,role)||index.byId?.has('d-'+r.id))continue;
+    const e=draftEntry(index,r);
+    additions.set(e.ref,e);
+  }
+  return additions.size?merged(index,additions,new Map()):index;
+}
+
+function merged(index,additions,byDoc){
   // Only an exact GUID is unique across imports. A short document number,
   // day, amount or phone by itself must never collapse separate orders.
   let duplicates=index.duplicates;
   const visible=index.visible.filter(old=>{
     if(additions.has(old.ref))return false;
+    if(!byDoc.size)return true;
     const doc=ref(old.order?.ref)||ref(old.row?.ut?.ref)||ref(old.row?.related?.ut?.ref);
     const current=doc&&byDoc.get(doc);
     if(!current)return true;
@@ -92,4 +113,4 @@ function merge(index,rows,summary){
   }
   return {...index,visible,byId,duplicates,forUser:uid=>byUser.get(uid)||[]};
 }
-module.exports={merge,entry,draftEntry};
+module.exports={merge,entry,draftEntry,withPricing};

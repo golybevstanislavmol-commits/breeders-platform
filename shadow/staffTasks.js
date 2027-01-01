@@ -220,14 +220,21 @@ function create({connect,env,store,clock=Date.now,archiveService}){
         LEFT JOIN v2.staff_contact_numbers n ON n.manager=u.id WHERE ${eligible}`,[subject,new Date(clock())])||null);
   }
   const viewer=async(db,session)=>require('./v2Receipts').viewer(db,orderScope(session),env);
-  async function count(session){
-    if(!roles.staff(session?.role)||!orderScope(session))return 0;
+  // One connection, one current employee check and one result for the
+  // whole dashboard. Only include subqueries visible to the effective role.
+  async function counters(session,{applications=false,access=false}={}){
+    if(!roles.staff(session?.role)||!orderScope(session))return null;
     return run(async db=>{
       const who=await viewer(db,session);
-      return who?.staff?(await one(db,`SELECT count(*)::integer AS n ${visibility}
-        WHERE ${allowed} AND t.done_at IS NULL`,visibilityArgs(who,new Date(clock())))).n:0;
+      if(!who?.staff)return null;
+      const columns=['count(*)::integer AS "taskCount"'];
+      if(applications&&lead(who))columns.push('('+require('./clientIntake').pendingCount+') AS "applicationCount"');
+      if(access&&who.role==='admin'&&!session.admin)columns.push('('+require('./smsAccess').reviewCount+') AS "accessReviews"');
+      return one(db,`SELECT ${columns.join(',')} ${visibility}
+        WHERE ${allowed} AND t.done_at IS NULL`,visibilityArgs(who,new Date(clock())));
     });
   }
+  const count=async session=>(await counters(session))?.taskCount??0;
   async function handle({session,post,b,send,redirect,current=()=>true,phoneNonce}){
     if(!roles.staff(session?.role)||!orderScope(session)||!current())return send(403);
     try{
@@ -252,7 +259,7 @@ function create({connect,env,store,clock=Date.now,archiveService}){
       }
       if(store?.customerTrials){
         for(const t of data.tasks){
-          const trial=store.customerTrials(t.subject).find(r=>!r.draft&&r.status!=='cancelled'&&
+          const trial=store.customerTrials(t.subject).find(r=>!r.draft&&!r.shopPricing&&r.status!=='cancelled'&&
             r.buyerSubject===t.subject&&roles.visible(r,session.role)&&Date.parse(r.created)>=+new Date(t.created_at)&&
             normalize(r.details?.buyer_phone)===t.phone);
           if(trial)t.draft=trial.id;
@@ -265,7 +272,7 @@ function create({connect,env,store,clock=Date.now,archiveService}){
         <p role="alert">${e.message}</p><a href="/tasks">К задачам</a></section>`,session.token,true,session.role,{},'tasks'));
     }
   }
-  return {count,contact,handle};
+  return {count,counters,contact,handle};
 }
 function dashboard(tasks,open,intake){
   const stats=new Map();

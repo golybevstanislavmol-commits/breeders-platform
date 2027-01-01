@@ -53,6 +53,11 @@ test('Задачи после одобрения, замещения и конв
   await t.test('Ровно одна задача на анкету с учётом выходных. Чужой менеджер не видит и не меняет',async()=>{
     assert.equal(new Date((await state()).due_at).toISOString(),'2026-02-16T07:30:00.000Z');
     for(const id of [1,2,4])assert.equal(await service.count(session[id]),1);
+    const args={applications:true,access:true};
+    assert.deepEqual(await service.counters(session[1],args),{taskCount:1,applicationCount:0,accessReviews:0});
+    assert.deepEqual(await service.counters(session[4],args),{taskCount:1,applicationCount:0});
+    assert.deepEqual(await service.counters(session[2],args),{taskCount:1});
+    assert.equal(await service.counters(session[5],args),null);
     assert.equal(await service.count(session[3]),0);
     assert.equal((await get(5)).status,403);
     assert.doesNotMatch((await get(3)).page,/Клиент 5/);
@@ -110,7 +115,11 @@ test('Задачи после одобрения, замещения и конв
     assert.equal(await service.count(session[3]),1);
     await post(3,result(1,'later',{task:id,next:'2026-02-17T09:00'}),422);
     await post(3,result(1,'later',{task:id,next:'2026-02-20T19:00'}));
-    trials.push({id:randomUUID(),created:now.toISOString(),reviewRole:'manager',buyerSubject:'u6',details:{buyer_phone:phone(6)}});
+    const order={created:now.toISOString(),reviewRole:'manager',buyerSubject:'u6',details:{buyer_phone:phone(6)}};
+    const pricing=randomUUID();
+    trials.push({...order,id:pricing,shopPricing:{actor:6}});
+    assert.doesNotMatch((await get(1)).page,new RegExp(pricing+'|Черновик заказа'));
+    trials.push({...order,id:randomUUID()});
     assert.match((await get(1)).page,/Черновик заказа/);
     assert.match((await get(1)).page,/0 %<\/b>Конверсия/);
     const key=randomUUID();

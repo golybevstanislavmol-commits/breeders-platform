@@ -31,6 +31,8 @@ test('Обложки и оригиналы преобразуются в WebP о
   assert.deepEqual(a,b);
   const meta=await sharp(a.bytes).metadata();
   assert.equal(meta.format,'webp');assert.equal(meta.width,360);
+  // A small cover link and a full gallery link use the same 360px source.
+  assert.equal((await cache.get(snapshot,key(small),360)).hit,true);
   assert.equal((await read(500)).original,input.length);
   assert.equal((await read(500)).hit,true);
   assert.deepEqual(urls,[small,src]);
@@ -40,7 +42,10 @@ test('Обложки и оригиналы преобразуются в WebP о
   assert.equal(copy.hit,true);assert.deepEqual(Buffer.from(copy.bytes),a.bytes);
   assert.equal(urls.length,2);
   time+=8*86400000;
-  assert.equal((await read(360)).hit,false);
+  const duringRefresh=await read(360);
+  assert.equal(duringRefresh.hit,true);
+  assert.deepEqual(Buffer.from(duringRefresh.bytes),a.bytes);
+  assert.equal((await read(360)).hit,true);
   assert.equal(urls.length,3);
   const other={...snapshot,products:[]};
   assert.equal(await cache.get(other,key(src),360),null);

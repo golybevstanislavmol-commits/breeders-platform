@@ -17,9 +17,10 @@ function purchases(session,{drafts=false}={}){
 function valid(order){
   return order?.mirrored===true&&typeof order.ref==='string'&&
     (order.origin==='archive'?/^[ad][1-9]\d{0,15}$/.test(order.ref):
-      order.origin==='v2'?/^v[1-9]\d{0,18}$/.test(order.ref):order.origin==='site'&&/^[1-9]\d{0,14}$/.test(order.ref));
+      order.origin==='pricing'?/^q[0-9a-f-]{36}$/.test(order.ref):order.origin==='v2'?/^v[1-9]\d{0,18}$/.test(order.ref):order.origin==='site'&&/^[1-9]\d{0,14}$/.test(order.ref));
 }
 const reference=r=>r.mirrored?r.ref??String(r.number):'t'+r.number;
+const refFromPath=path=>/^\/purchases\?order=([advt]?[1-9]\d{0,18}|q[0-9a-f-]{36})$/.exec(path)?.[1];
 const path=r=>r.origin==='v2'?r.path:'/purchases?order='+reference(r);
 function find(session,ref){
   if(typeof ref!=='string')return null;
@@ -81,9 +82,11 @@ function actions(session,order,snapshot,mode='card'){
     const brands=new Set(snapshot.products?.map(p=>p.brand));
     return html`${missing}<p>Нет доступных товаров для повтора. ${replacement(session.role,brands,order.reorder)}</p>`;
   }
-  const partial=mode!=='card'&&order.mirrored&&order.reorder.some(row=>!eligible(row));
-  if(partial)return html`<small>Проверьте состав в заказе перед повтором · ${order.reorder.filter(eligible).length} из ${order.reorder.length}</small>`;
-  return html`<form class="${mode==='card'?'shop-repeat':''}" method="post" action="/cart">
+  // One preview, in the order itself. Links from the dashboard and history
+  // jump to it without posting an unreviewed basket or pricing every order.
+  if(mode!=='card')return html`<a class="ll-again" href="${path(order)}#repeat"
+    aria-label="Повторить заказ № ${order.displayNumber||order.number}">${icon('rotate-ccw',18)} Повторить</a>`;
+  return html`<form class="shop-repeat" id="repeat" method="post" action="/cart">
     ${tokenField(session.token)}<input type="hidden" name="kind" value="${session.role}">${repeatFields(order)}
     ${plan&&html`<div class="shop-repeat-plan">Доступно для повтора · ${plan.count} из ${plan.total}
       ${plan.pending.length?html`
@@ -93,8 +96,8 @@ function actions(session,order,snapshot,mode='card'){
         html`<strong>${plan.amount?html`Товары в корзине после повтора · ${plan.amount}. Доставку рассчитаем при оформлении.`:'Сумму нужно проверить в корзине'}</strong>`}
       ${plan.hasCart&&html`<small>Для одинаковой фасовки оставим большее количество. Остальные товары в корзине сохранятся.</small>`}
       ${missing}</div>`}
-    <button class="${mode==='home'?'ll-again':''}" name="action" value="${order.mirrored?'repeatPurchase':'repeat'}">${mode==='home'?html`${icon('rotate-ccw',18)} Повторить`:'Повторить заказ'}</button>
-    ${mode==='card'&&!plan?.pending.length&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
+    <button name="action" value="${order.mirrored?'repeatPurchase':'repeat'}">Повторить заказ</button>
+    ${!plan?.pending.length&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
   </form>`;
 }
 function items(order,snapshot){
@@ -103,8 +106,8 @@ function items(order,snapshot){
     const product=productFor(order,item,catalog);
     // No package keys, series identifiers or technical fields from a draft.
     const {name,sku,qty,unit,cancelled}=item;
-    return {name,sku,qty,unit,cancelled,pack:item.pack||product?.pack,
-      sum:order.mirrored?item.sum:qty*unit,
+    return {name,sku,qty,unit,cancelled,unpriced:item.unpriced,pack:item.pack||product?.pack,
+      sum:unit==null&&item.unpriced?null:order.mirrored?item.sum:qty*unit,
       stockText:!order.mirrored&&require('./shop').stockText(item,order.point),
       product};
   });
@@ -134,4 +137,4 @@ function view(session,kind,snapshot,partial){
         <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`}
   </section>`;
 }
-module.exports={title,status,purchases,find,path,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,items,actions,view,card};
+module.exports={title,status,purchases,find,path,refFromPath,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,items,actions,view,card};

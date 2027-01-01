@@ -69,6 +69,17 @@ test('Двойной номер, оба пространства идентиф�
   assert.ok(byNumber(v,'101 — 345'));
 });
 
+test('При скрытой сверке сохраняется поиск по дополнительному телефону для всех сотрудников',()=>{
+  const idx=snapshot([site({payment_review:true})]),entry=idx.visible[0];
+  for(const role of ['admin','manager','lead']){
+    const model=require('../staffList').project(entry,idx,role);
+    assert.equal(matches(model,'+79000000009'),true);
+    assert.equal(matches(model,'+79000000007'),false);
+    assert.equal(model.action==='Сверить оплату',role==='admin');
+    assert.ok(!Object.hasOwn(model,'phones'));
+  }
+});
+
 test('Подтверждённый покупатель, питомник, телефоны и адрес только до дома',()=>{
   const idx=snapshot([site()]);
   const p=project(idx.visible[0],idx);

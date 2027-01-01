@@ -100,3 +100,45 @@ test('Доставки сверяются порциями, кэш сохран�
    r.cards=checks.begin().cards;
  }
 });
+
+test('Отмена не становится долгом. Инструкция курьеру о сборе после отмены видна отдельно',async()=>{
+ const review=checks.begin(),input={};
+ const record={id:row.id,order:{status:'cancelled',total:2016,details:{method:'courier',delivery_price:0,payment:'qr_cash'}},
+  related:{ut:{ref,version}},ut:{ref,version,totalCents:0,posted:true,items:[{cancelled:true}],invoices:[{posted:true,totalCents:201600}]}};
+ checks.observe(review,record,input);
+ const report=checks.end(review,input);
+ const delivery=async()=>[{id:row.id,point:true,bound:true,printed:201600}];
+ for(const job of checks.schedule(report,{delivery},new Map(),Date.now))await job();
+ const {E01,E06}=checks.aggregate(report).cards;
+ assert.equal(E01.review,0);
+ assert.equal(E01.cancelledIssues,1);
+ assert.equal(E06.cancelledInstruction,1);
+ assert.equal(E06.review,1);
+ assert.deepEqual(report.diffs,[{id:row.id,cancelled:true,site:201600,total:0,bill:201600,printed:201600}]);
+});
+
+test('Остатки E12 используют опубликованный снимок подбора. Изменения количества и пропуски учитываются отдельно',()=>{
+ const review=checks.begin(),at=Date.parse('2026-11-11T07:00:00Z');
+ const input={fields:{mini:new Map(),products:new Map([[7,{valid:true,at,stores:{Варшавка:4}}],[8,{valid:true,at,stores:{}}]])}};
+ const record={id:row.id,order:{total:100,items:[{product_id:7},{product_id:8},{product_id:7}]},related:{}};
+ checks.observe(review,record,input);
+ const report={integrations:checks.end(review,input)};
+ const snapshot={products:[{id:7,sku:'SKU-777',pack:'5 кг'}]};
+ const warehouses=[{id:'Варшавка'},{id:'Краснодар'}];
+ const live={stocks:new Map([[7,{Варшавка:0,Краснодар:0}],[8,null]]),at:'2026-12-25T12:00:00Z'};
+ const read=availability=>checks.withAvailability(report,snapshot,availability,warehouses).integrations;
+ const current=read(live),card=current.cards.E12;
+ assert.equal(card.fresh,1);
+ assert.equal(card.sampled,2);
+ assert.equal(card.missing,1);
+ assert.equal(card.review,0);
+ assert.equal(card.latest,live.at);
+ assert.equal(card.catalogAt,at);
+ assert.deepEqual(current.changes,[{id:7,warehouse:'Варшавка',before:4,after:0,sku:'SKU-777',pack:'5 кг'}]);
+ assert.doesNotMatch(JSON.stringify(checks.aggregate(current)),/SKU-777|32717|Варшавка/);
+ live.stocks.set(8,{Варшавка:1});
+ assert.equal(read(live).cards.E12.partial,1);
+ assert.equal(read(null).cards.E12.fresh,0);
+ assert.equal(read(null).cards.E12.missing,2);
+ assert.equal(card.review,0);
+});

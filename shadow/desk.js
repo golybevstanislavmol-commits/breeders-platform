@@ -79,7 +79,7 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
   const assigned=change&&change.source!=='trial'&&Number(d.onec_manager_id);
   const pinned=assigned?managers.find(m=>m.id===assigned)||{name:d.managerName||'Привязка недоступна'}:
     session.role==='manager'?own:null;
-  const working=change?change.source!=='trial':!!options.working&&!changing;
+  const working=change?change.source!=='trial'||!!repeat.pricing:!!options.working&&!changing;
   const defaults=changing?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
   const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
@@ -171,14 +171,15 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     const phone=normalize(b.phone),name=typeof b.name==='string'&&b.name.trim();
     if(!phone)return {error:'Проверьте телефон покупателя. Введите 10 цифр после +7.'};
     if(!name||name.length>120||/[\p{Cc}\p{Cf}]/u.test(b.name))return {error:'Укажите имя и фамилию покупателя.'};
-    const raw=b.kennel_names??'';
+    if(!require('./roles').shopper(b.kind))return {error:'Выберите тип клиента.'};
+    const raw=b.kind==='owner'?'':b.kennel_names??'';
     const kennel=typeof raw==='string'&&require('../src/services/clientLabels').kennels(raw).join('; ');
     if(typeof raw!=='string'||raw.length>150||kennel.length>150||/[\p{Cc}\p{Cf}]/u.test(raw)||raw.trim()&&!kennel)
       return {error:'Укажите названия питомников через точку с запятой, всего до 150 символов.'};
     if((await lookup.clients(store,{phone},desk.buyers)).conflict)
       return {error:'Этот телефон уже есть в базе. Выберите существующего клиента.',phoneConflict:true};
     b={...b,kennel_names:kennel};
-    selected={subject:'new',buyer:{id:null,fresh:true,kind:'breeder',name,phone,city:''}};
+    selected={subject:'new',buyer:{id:null,fresh:true,kind:b.kind,name,phone,city:''}};
   }else selected=await lookup.resolveBuyer(store,b.subject,desk.buyers,b.name);
   if(entry.contactPhone){
     const index=archiveService?.current();

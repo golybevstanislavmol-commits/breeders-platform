@@ -16,11 +16,11 @@ function actions(s,token,admin=false){
   const editable=s.canEdit||s.canPay;
   const reason=reasonFor(s,admin);
   if(!editable&&!reason)return '';
-  const trial=s.source==='trial',key=identifier(s);
+  const trial=s.source==='trial'&&!s.record?.shopPricing,key=identifier(s);
   const due=s.due??Math.round(s.record?.total*100)-(s.paid||0);
   return html`<section class="oc" aria-label="Изменение заказа">
     ${editable&&html`<div class="oc-actions">
-      ${s.canEdit&&html`<a class="oc-button" href="${base}/new?edit=${key}">${trial?'Изменить черновик':'Изменить заказ'}</a>`}
+      ${s.canEdit&&html`<a class="oc-button" href="${base}/new?edit=${key}">${require('./priceOrders').pending(s.record)?'Назначить цены':trial?'Изменить черновик':'Изменить заказ'}</a>`}
       ${s.canPay&&html`<details class="oc-payment">
         <summary class="oc-button">Изменить оплату</summary>
         <form method="post" action="${base}/payment-method">

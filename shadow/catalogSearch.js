@@ -125,8 +125,9 @@ function fieldsFor(query){
 // would restore a filter that the visitor has explicitly removed.
 function select(snapshot,all,f,{withFacets=false,grouped=false,subset=all}={}){
   const data=cache(snapshot);
-  const filterDefs=grouped?data.facets.searchDefs(f):data.facets.defs;
   function run(request,parsed,smart=false,fix=false){
+    if(grouped)request=data.facets.storefrontFilters(request);
+    const filterDefs=grouped?data.facets.searchDefs(request):data.facets.defs;
     const rank=request.q&&data.rank(all,request.q);
     const applied={...request,...(rank&&{rank}),...(grouped||data.facets.xml?{filterDefs}:{})};
     const matched=C.filterProducts(subset,applied,{withFacets});

@@ -26,11 +26,11 @@ function mark(t,id,problem=false){
 }
 function begin(){
  const cards=Object.fromEntries(Object.keys(labels).map(k=>[k,{checked:0,review:0,ids:[],alerts:[]}]));
- return {cards,queue:[],errors:0,stockIds:new Set(),accounts:new Set(),bank:new Map(),partial:{partial:0,held:0},diffs:[]};
+ return {cards,queue:[],errors:0,stockSample:new Map(),accounts:new Set(),bank:new Map(),partial:{partial:0,held:0},diffs:[]};
 }
 function add(t,k,n=1){t[k]=(t[k]||0)+n}
 function observe(r,row,input){
- const {C14,E01,E02,E04,E05,E06,E07,E12}=r.cards;
+ const {C14,E01,E02,E04,E05,E06,E07}=r.cards;
  const {id,order:o,related:a,ut}=row;
  const data=input.fields,info=input.extra?.get(id),mini=data?.mini.get(id),d=o.details||{};
  if(mini||info?.contacts){
@@ -44,7 +44,7 @@ function observe(r,row,input){
    if(info?.staff?.length)add(C14,'staffRetry');
    if(mini?.linked||info?.contacts?.some(x=>x.telegram))mark(C14,id);
  }
- const total=amounts(o);
+ const total=amounts(o),cancelled=o.status==='cancelled';
  const linked=guid(a.ut?.ref);
  const posted=!!(linked&&!row.failed&&!row.pending&&guid(ut?.ref)===linked&&ut.posted&&!ut.deleted);
  const active=posted?list(ut.invoices).filter(b=>!b.deleted&&!b.annulled&&b.posted):[];
@@ -56,15 +56,16 @@ function observe(r,row,input){
    add(E01,'linked');
    if(row.failed||row.pending||!ut)add(E01,'unread');
    else{
-     mark(E01,id,!!(reason||mismatch||guid(ut.ref)!==linked));
+     mark(E01,id,!!(!cancelled&&(reason||mismatch)||guid(ut.ref)!==linked));
      if(posted)add(E01,'posted');
      if(posted&&active.length===1&&!reason)add(E01,'billed');
-     if(reason)add(E01,'invoiceIssues');
-     if(mismatch)add(E01,'amountIssues');
+     if(!cancelled&&reason)add(E01,'invoiceIssues');
+     if(!cancelled&&mismatch)add(E01,'amountIssues');
+     if(cancelled&&(reason||mismatch))add(E01,'cancelledIssues');
      if(mismatch||reason){
        const bill=active.length===1?active[0].totalCents:null;
-       r.diffs.push({id,site:total&&!total.provisional?total.total:null,total:ut.totalCents,bill});
-       if(mismatch&&total.fee>0&&total.goods===ut.totalCents)add(E01,'feeGap');
+       r.diffs.push({id,cancelled,site:total&&!total.provisional?total.total:null,total:ut.totalCents,bill});
+       if(!cancelled&&mismatch&&total.fee>0&&total.goods===ut.totalCents)add(E01,'feeGap');
      }
    }
  }
@@ -125,16 +126,16 @@ function observe(r,row,input){
    const started=attempts.length||a.payment||o.delivery_status||o.warehouse_status||a.ut?.shipment?.stage;
    const safe=!started&&posted&&!reason&&!mismatch&&total&&!total.provisional&&active.length===1&&balance&&
      !cash&&Number(a.ut_payment.paid)===0&&o.status==='confirmed'&&a.ut?.closed!==true&&!d.payment_review;
-   mark(E05,id,!!reason||!!mismatch);
+   mark(E05,id,!cancelled&&!!(reason||mismatch));
    add(E05,safe?'candidate':'blocked');
    if(list(row.events).some(e=>list(e.changes).some(c=>c.item||c.label==='Сумма товаров')))add(E05,'edits');
  }
  if(['courier','delivery'].includes(d.method)){
    const warning=a.ut?.shipment?.warning?.kind==='mismatch';
-   const review=!!(warning||a.ut?.shipment?.paymentConflict||reason||mismatch);
+   const review=!!(warning||a.ut?.shipment?.paymentConflict||!cancelled&&(reason||mismatch));
    if(warning)add(E06,'legacyAlert');
    if(posted||warning)mark(E06,id,review);
-   if(posted&&ut.version)r.queue.push({id,version:ut.version,ref:linked,review,
+   if(posted&&ut.version)r.queue.push({id,version:ut.version,ref:linked,review,cancelled,
      method:d.payment,expected:balance?Number(a.ut_payment.due):null,total:ut.totalCents,
      site:total&&!total.provisional?total.total:null,bill:active.length===1?active[0].totalCents:null});
  }
@@ -153,13 +154,7 @@ function observe(r,row,input){
  }
  for(const i of list(o.items)){
    const key=Number(i?.product_id),p=data?.products.get(key);
-   if(!p||r.stockIds.has(key))continue;
-   r.stockIds.add(key);
-   if(!p.at){add(E12,'missing');continue}
-   const age=Date.parse(input.stamp)-p.at;
-   if(age>=-60000&&age<=900000)add(E12,'fresh');
-   E12.latest=Math.max(E12.latest||0,p.at);
-   mark(E12,id,!p.valid||age< -60000||age>900000);
+   if(p&&!r.stockSample.has(key))r.stockSample.set(key,{order:id,...p});
  }
 }
 function end(r,input){
@@ -175,7 +170,7 @@ function end(r,input){
  const jobs=[];
  for(let i=0;i<deliveries.length;i+=16)jobs.push({type:'delivery',slot:'delivery'+i,args:deliveries.slice(i,i+16)});
  if(inventory.length)jobs.push({type:'stock',args:inventory});
- return {cards:r.cards,errors:r.errors,jobs,diffs:r.diffs,scenarios:{...input.fields?.scenarios,E03:r.partial}};
+ return {cards:r.cards,errors:r.errors,jobs,diffs:r.diffs,stockSample:r.stockSample,scenarios:{...input.fields?.scenarios,E03:r.partial}};
 }
 function schedule(report,reader,cache,clock){
  const {jobs,cards}=report;
@@ -193,7 +188,7 @@ function schedule(report,reader,cache,clock){
        add(E06,'printed');
        const n=entry.printed;
        const expected=instruction.onReceipt(ref.method)?ref.expected:instruction.requiresPaymentReview(ref.method)?0:null;
-       const issue=entry.invalid?'malformed':n>ref.total?'aboveTotal':expected===null?null:
+       const issue=entry.invalid?'malformed':ref.cancelled?(n>0?'cancelledInstruction':null):n>ref.total?'aboveTotal':expected===null?null:
          n===expected?null:!instruction.onReceipt(ref.method)?'nonCash':expected===0?'settled':'changedBalance';
        const bad=!!issue;
        if(issue){
@@ -202,7 +197,7 @@ function schedule(report,reader,cache,clock){
          if(n!==null&&n===ref.bill)add(E06,'matchesBill');
          const row=report.diffs.find(x=>x.id===ref.id);
          if(row)row.printed=n;
-         else report.diffs.push({id:ref.id,site:ref.site,total:ref.total,bill:ref.bill,printed:n});
+         else report.diffs.push({id:ref.id,cancelled:!!ref.cancelled,site:ref.site,total:ref.total,bill:ref.bill,printed:n});
        }
        if(bad){add(E06,'different');if(!ref.review){E06.review++;flagged(E06,ref.id)}}
        else if(expected===null)add(E06,'unverified');
@@ -235,6 +230,37 @@ function schedule(report,reader,cache,clock){
  delete report.jobs;
  return pending;
 }
+// Use the same identity-matched, age-limited generation as the storefront.
+// The imported stock snapshot can be years older than the current registers.
+// Neither a stale import nor a change across snapshots proves a stock error.
+function withAvailability(report,snapshot,availability,warehouses){
+ const result=report?.integrations;
+ if(!result?.stockSample?.size)return report;
+ const live=availability?.stocks,changes=[];
+ const stock={...result.cards.E12,alerts:[],ids:[],checked:0,review:0,sampled:result.stockSample.size,
+   latest:availability?.at,fresh:0,missing:0,changed:0};
+ const products=new Map(snapshot?.products?.map(p=>[p.id,p]));
+ for(const [id,copy] of result.stockSample){
+   if(Number.isFinite(copy.at))stock.catalogAt=Math.max(stock.catalogAt||0,copy.at);
+   if(!copy.valid)add(stock,'invalidCopy');
+   const map=live?.get(id);
+   const known=map&&Object.keys(map);
+   if(!known?.length){stock.missing++;continue}
+   const partial=warehouses?.some(w=>!Object.hasOwn(map,w.id));
+   if(partial)add(stock,'partial');
+   mark(stock,copy.order,partial);
+   stock.fresh++;
+   if(!copy.valid||!copy.at||!copy.stores)continue;
+   const product=products.get(id);
+   for(const warehouse of known){
+     const before=copy.stores[warehouse]??0,after=map[warehouse];
+     if(before===after)continue;
+     stock.changed++;
+     changes.push({id,sku:product?.sku,pack:product?.pack,warehouse,before,after});
+   }
+ }
+ return {...report,integrations:{...result,changes,cards:{...result.cards,E12:stock}}};
+}
 function aggregate(report,archive){
  if(!report)return null;
  const totals={};
@@ -247,4 +273,4 @@ function aggregate(report,archive){
  }
  return {errors:report.errors,cards:totals,scenarios:report.scenarios};
 }
-module.exports={begin,observe,end,schedule,aggregate,labels};
+module.exports={begin,observe,end,schedule,aggregate,labels,withAvailability};

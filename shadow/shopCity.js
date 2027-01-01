@@ -46,8 +46,8 @@ function change({profile,b,save,send,redirect}){
     query.delete('page');
     next='/catalog?'+query.toString();
     if(next.length>3500)return send(422);
-  }else if(!['/catalog','/favorites','/cart','/checkout','/profile','/account','/purchases'].includes(next)&&
-    !/^\/purchases\?order=[advt]?[1-9]\d{0,18}$/.test(next)&&
+  }else if(!(profile.role==='breeder'&&next==='/app/site')&&!['/catalog','/favorites','/cart','/checkout','/profile','/account','/purchases'].includes(next)&&
+    !require('./customerHistory').refFromPath(next)&&
     !/^\/v2\/orders\/[a-f0-9-]{36}$/.test(next))return send(422);
   if(profile.shop?.busy)return send(409,'Дождитесь завершения оформления заказа.','text/plain');
   const personal={...profile.personal,orderWarehouse};

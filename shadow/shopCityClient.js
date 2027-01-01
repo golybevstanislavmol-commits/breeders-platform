@@ -10,7 +10,8 @@
       select.form.requestSubmit();
   });
   const picker=document.querySelector('form.shop-city');
-  const profile=location.pathname==='/profile';
+  const kennel=document.body.classList.contains('ll-kennel');
+  const profile=location.pathname==='/profile'||kennel;
   const checkout='form.df[data-shop]';
   if(!picker||!profile&&!document.querySelector(checkout))return;
   const status=document.createElement('div');
@@ -27,7 +28,7 @@
     status.textContent=profile?'Меняем город…':'Обновляем остатки…';
     try{
       const response=await fetch(picker.action,{method:'POST',body,mode:'same-origin'});
-      if(!response.ok||new URL(response.url).pathname!==location.pathname)throw Error();
+      if(!response.ok||new URL(response.url).pathname!==(kennel?'/app/site':location.pathname))throw Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       const selected=doc.querySelector('.shop-city option[selected]');
       const next=doc.querySelector(checkout);

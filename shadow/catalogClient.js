@@ -568,14 +568,14 @@
     const money=n=>rubles.format(n*Number(units.dataset.price)/100)+' ₽';
     const price=select('.dc-cost',controls);
     price.setAttribute('aria-live','polite');
-    select('strong',price).textContent=money(qty||unit);
+    if(units.dataset.price)select('strong',price).textContent=money(qty||unit);
     const before=select('del[data-before]',price);
     if(before)before.textContent=rubles.format((qty||unit)*Number(before.dataset.before)/100)+' ₽';
     const calculation=select('small',price)||price.appendChild(document.createElement('small'));
-    calculation.textContent=(qty||unit)+' шт. × '+money(1);
+    calculation.textContent=(qty||unit)+' шт.'+(units.dataset.price?' × '+money(1):'');
     const add=select('.dc-add button',controls);
     if(add){
-      add.setAttribute('aria-label','В корзину · '+unit+' шт. за '+money(unit));
+      add.setAttribute('aria-label','В корзину · '+unit+' шт.'+(units.dataset.price?' за '+money(unit):''));
       return;
     }
     const label=select('.dc-step b',controls);
@@ -595,6 +595,15 @@
     if(!controls)return;
     const active=controls.contains(document.activeElement)&&document.activeElement;
     const unit=unitFor(controls);
+    const pane=controls.closest('.dc-detail .dc-pane');
+    if(pane){
+      const sku=select('.dc-sku',pane);
+      for(const old of all('.dc-promotion',sku))old.remove();
+      sku.append(...all('.dc-promotion',fragment));
+      const pack=select(`[data-pack="${id}"] small`,pane.closest('.dc-detail'));
+      // The pack tab always shows one unit, including in showbox mode.
+      if(pack)pack.textContent=select('.dc-cost strong',updated).textContent;
+    }
     controls.replaceWith(updated);
     chooseUnit(updated,unit);
     markPack(updated);
@@ -677,6 +686,10 @@
     if(el.form?.id!=='dc-filters'||el.type==='search')return;
     if(el.closest('.dc-sheet')){
       const group=el.closest('.dc-facet');
+      if(group?.hasAttribute('data-brand')&&!el.checked&&el.form.elements.qs){
+        el.form.elements.qs.value=el.form.elements.q?.value||'';
+        if(el.form.elements.fix)el.form.elements.fix.value='';
+      }
       if(group?.hasAttribute('data-level')){
         // A category path has one node per level. A sibling replaces the
         // selected subtree. No product names or fields are interpreted here.

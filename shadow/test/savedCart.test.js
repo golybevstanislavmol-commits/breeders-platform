@@ -211,7 +211,7 @@ test('Повтор №100 сохраняет фасовку 34100028 без це
     const visit=(user,fields,path='/cart')=>require('../shop').handle({
       session:user.profile,role,kind:role,storage:attach(user,key),snapshot,current:()=>true,
       path,post:!!fields,b:fields&&{token:user.profile.token,kind:role,...fields},
-      checkout:{place:()=>assert.fail('Заказ без цены не оформляется')},
+      checkout:{place:()=>assert.fail('До назначения цены не запускаем платное оформление')},
       send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
     await visit(second);
     first.profile.purchases=[{mirrored:true,origin:'site',ref:'100',number:100,reorder:[
@@ -239,7 +239,7 @@ test('Повтор №100 сохраняет фасовку 34100028 без це
     const restored=account();
     await verify(restored);
     assert.equal(restored.profile.shop.lines.get(11).qty,3);
-    assert.equal((await visit(restored,null,'/checkout')).status,409);
+    assert.equal((await visit(restored,null,'/checkout')).status,200);
     const accept=async()=>{
       const review=(await visit(restored)).body.match(/name="review" value="([^"]+)"/)?.[1];
       assert.ok(review);

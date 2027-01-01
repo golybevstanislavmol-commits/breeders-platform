@@ -103,7 +103,7 @@ async function snapshot(db,schema,catalog){
    const stores=p.store_stock&&typeof p.store_stock==='object'&&!Array.isArray(p.store_stock)&&Object.values(p.store_stock);
    const valid=!!(stores&&stores.every(n=>Number.isSafeInteger(n)&&n>=0)&&Number.isSafeInteger(p.stock)&&
     p.stock===stores.reduce((s,n)=>s+n,0)&&p.in_stock===(p.stock>0));
-   result.products.set(p.id,{valid,at:p.stock_snapshot_at?.getTime()});
+   result.products.set(p.id,{valid,at:p.stock_snapshot_at?.getTime(),stores:valid?p.store_stock:null});
  }
  if(has('onec_series_stock','item variant warehouse available checked_at')){
    const data=await db.query(`SELECT DISTINCT s.item,s.variant,s.warehouse,s.available,s.checked_at

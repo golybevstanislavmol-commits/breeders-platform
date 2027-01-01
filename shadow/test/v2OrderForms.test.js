@@ -56,6 +56,7 @@ test('Формы магазина и отдела → штатный расчё�
   }
   const snapshot=build({source:'local',readOnly:true,expected:1,rows:[rows[1]],excluded:[rows[0]]},'local',Date.now());
   const desk={
+    stocks:async()=>new Map(),
     buyers:require('../deskBuyers').create(read,null,true),
     terms:require('../deskTerms').create(read,env),
     options:async()=>({warehouses:[{id:'Варшавка',name:'Москва'},{id:'СПБ',name:'Санкт-Петербург'}],managers:[manager],pickup:[point]}),
@@ -104,6 +105,62 @@ test('Формы магазина и отдела → штатный расчё�
     assert.doesNotMatch(result.rendered,/Проверка|shadow-pickup|\+7000000000[23]/);
     return result.rendered;
   };
+  const staff=await identity(2);
+  await t.test('Shadow. Заказ без цены → правка в отделе → ручная цена и согласованный итог без движения денег и остатков',async t=>{
+    const pricing=require('../priceOrders'),changes=require('../orderChanges');
+    const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+    t.after(()=>store.close());
+    const view=require('../catalog').orderable(snapshot);
+    assert.equal(require('../catalogSearch').search(view,'breeder',{q:'34100028'}).total,1);
+    const pendingOrders=await require('../v2Runtime').create({...env,V2_ORDER_MODE:'prepared'},{store,connect:read});
+    assert.ok(changes.prepared(pendingOrders));
+    for(const id of [4,5]){
+      const {session,orderAccess,card}=await identity(id),role=session.role,sid=randomUUID();
+      session.personal={orderWarehouse:'Варшавка'};
+      require('../shopCity').prepare(session,(await desk.options()).warehouses);
+      const go=(path,b,purchaseRef)=>shop.handle({session,role,kind:role,orderAccess,orders:pendingOrders,
+        snapshot:view,desk,checkout:engine,sid,current:()=>true,path,post:!!b,purchaseRef,
+        b:b&&{...b,kind:role,token:session.token},send:(status,body)=>({status,body}),redirect:location=>({status:303,location})});
+      assert.equal((await go('/cart/add',{id:'31'})).status,303);
+      if(id===4)assert.equal((await go('/cart/add',{id:'32'})).status,303);
+      const form=await go('/checkout');
+      assert.equal(form.status,200);
+      assert.match(form.body,/Цену назначит менеджер/);
+      const key=form.body.match(/name="key" value="([^"]+)"/)[1];
+      const post={key,method:'pickup',point:'0',payment:'online',who:'me',expected_delivery:'0',comment:'Уточните цену'};
+      assert.equal((await go('/checkout',{...post,manual_31:'1'})).status,400);
+      const accepted=await go('/checkout',post);
+      assert.equal(accepted.location,'/purchases?order=q'+key,accepted.body?.match(/role="alert">([^<]+)/)?.[1]);
+      assert.notEqual((await go('/checkout',post)).status,303);
+      assert.equal(store.staffTrials('manager').filter(pricing.pending).length,1);
+      assert.equal(pricing.purchases(store,{...card,phone:phone(9)},role,view).length,0);
+      const load=()=>session.purchases=pricing.purchases(store,card,role,view);
+      assert.equal(load()[0].pendingPrice,true);
+      assert.equal(load()[0].items[0].unit,null);
+      assert.match((await go('/purchases',null,'q'+key)).body,/Менеджер назначит цену/);
+      const ctx={...staff,desk,snapshot,orders:pendingOrders,store,sid:randomUUID(),checkout:engine,valid:()=>true};
+      const state=await changes.load(ctx,key);
+      assert.equal(state.canPay,false);assert.equal(state.canEdit,true);
+      const data=await require('../deskRepeat').editRecord({...ctx,record:state.record,change:changes.descriptor(state)});
+      assert.ok(data);assert.equal(data.repeat.lines[0].p.manualPrice,true);
+      const markup=editor.page(await editor.optionsFor(desk),staff.session,data.client,data.repeat);
+      assert.doesNotMatch(markup,/data-draft-only|Черновик заказа|Заказ сохранится как черновик/);
+      const editKey=markup.match(/name="key" value="([^"]+)"/)[1];
+      const lines=data.repeat.lines.map(({p,qty})=>({id:p.id,price:p.price,sku:p.sku,qty,...(p.manualPrice&&{customPrice:'8017,35'})}));
+      const b={key:editKey,token:staff.session.token,revision:'shadow',subject:'u'+id,method:'pickup',point:'0',
+        payment:'online',orderWarehouse:'Варшавка',who:'me',expected_delivery:'0',repeat_id:key,lines:JSON.stringify(lines)};
+      const result=await editor.submit({...ctx,b,revise:input=>changes.revise(ctx,input)});
+      assert.equal(result.url,'/manager/v2-orders/'+key,result.error);
+      assert.equal(store.staffTrials('manager').filter(pricing.pending).length,0);
+      const [updated]=load();
+      assert.equal(updated.pendingPrice,false);
+      assert.equal(updated.total,801735+(id===4?30015:0));
+      assert.equal(updated.orderNote,post.comment);
+      assert.equal(updated.statusLabel,'Цена согласована');
+      assert.equal(await count(),0);
+      assert.equal((await one('SELECT count(*)::int n FROM v2.queue')).n,0);
+    }
+  });
   const client=await shopper(4);
   const shipping={key:client.key,method:'pickup',point:'0',payment:'online',who:'me',expected_delivery:'0'};
   await t.test('До переключения клиенту возвращается корзина без записи в журнал',async()=>{
@@ -130,7 +187,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.match(list,/Заказ № 101/);
     assert.doesNotMatch(list,/shadow-pickup|Тестовая|private-|KM-000101/);
     assert.ok(!list.includes(phone(4))&&!list.includes(rows[1].onec_pack));
-    assert.match(list,/name="ref" value="v101"/);
+    assert.ok(list.includes(result.location+"#repeat"));
     assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v102'})).status,403);
     const {details}=await one('SELECT details FROM v2.orders WHERE id=101');
     assert.equal(details.orderWarehouse,'Варшавка');
@@ -165,7 +222,6 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await owner.go('/cart',{action:'repeatPurchase',ref:'v101'})).status,403);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
   });
-  const staff=await identity(2);
   const store={profiles:new Map(),currentOrders:()=>[],saveTrial:()=>assert.fail('Запись в пробный журнал запрещена')};
   const deskOrder=async changes=>{
     const markup=editor.page(await editor.optionsFor(desk),staff.session);
@@ -207,7 +263,7 @@ test('Формы магазина и отдела → штатный расчё�
     const list=(await client.go('/purchases')).body;
     assert.match(list,/Заказ № 104[\s\S]*Заказ № 103[\s\S]*Заказ № 101/);
     assert.doesNotMatch(list,/Заказ № 102|Только отделу|Только курьеру|Доверенное лицо/);
-    assert.match(list,/name="ref" value="v103"/);
+    assert.match(list,/href="\/v2\/orders\/[a-f0-9-]+#repeat"/);
     // A previous manual rate is specific to the original order.
     assert.equal((await client.go('/cart',{action:'repeatPurchase',ref:'v103'})).location,'/cart');
     const unpriced=client.session.shop.lines.get(31);
@@ -222,7 +278,7 @@ test('Формы магазина и отдела → штатный расчё�
   });
   await t.test('Новый клиент в первом заказе, та же карточка при следующем выборе',async()=>{
     const lines=JSON.stringify([{id:32,sku:'22111111',qty:2,price:300.15}]);
-    const key=await deskOrder({subject:'new',name:'Новый клиент',phone:phone(20),kennel_names:'Полярная звезда',lines});
+    const key=await deskOrder({subject:'new',kind:'breeder',name:'Новый клиент',phone:phone(20),kennel_names:'Полярная звезда',lines});
     const customer=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[phone(20)]);
     assert.equal(customer.manager,2);
     assert.equal(customer.actor,2);
@@ -232,7 +288,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(saved.details.buyerSubject,'u'+customer.id);
     assert.equal(saved.details.buyer_phone,phone(20));
     assert.equal(Number(saved.total_cents),60030);
-    const {items,conflict}=await desk.buyers.clients({q:phone(20),full:phone(20),ids:[],number:''});
+    const {items,conflict}=await desk.buyers.clients({q:phone(20),full:phone(20),ids:[]});
     assert.equal(conflict,true);
     assert.equal(items.length,1);
     assert.equal(items[0].subject,saved.details.buyerSubject);
@@ -302,7 +358,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.deepEqual(await intake.submit({...data,password:randomUUID()},null),{});
     assert.deepEqual(await intake.submit({...data,phone:phone(4)},null),{});
     const applicant={role:'applicant',identity:app};
-    const [pending]=await intake.list(lead);
+    const [pending]=(await intake.list(lead)).rows;
     assert.equal(pending.match.subject,'u'+before.id);
     assert.equal(pending.match.managerId,manager.id);
     assert.ok(pending.verified_at);
@@ -343,9 +399,19 @@ test('Формы магазина и отдела → штатный расчё�
     assert.ok(history.current().users.has(before.id));
     await history.refresh();
     assert.ok(history.current().users.has(before.id));
-    const result=await desk.buyers.clients({q:data.phone,full:data.phone,ids:[],number:''});
+    const result=await desk.buyers.clients({q:data.phone,full:data.phone,ids:[]});
     assert.equal(result.items.length,1);
     assert.equal(result.items[0].subject,subject);
     assert.ok(!result.items[0].guest);
+    await db.query(`INSERT INTO v2.client_applications
+      (id,phone,name,city,kennel,kind,breeds,pet,email,verified_at,created_at)
+      SELECT gen_random_uuid(),'+79999999'||lpad(i::text,3,'0'),'Клиент '||i,'Москва','','owner',
+        'Корги','dog','',now(),now()+i*interval '1 second' FROM generate_series(1,101) i`);
+    const first=await intake.list(lead),last=await intake.list(lead,2);
+    assert.equal(first.total,101);
+    assert.equal(first.rows.length,100);
+    assert.equal(last.total,101);
+    assert.equal(last.pages,2);
+    assert.deepEqual(last.rows.map(r=>r.name),['Клиент 101']);
   });
 });

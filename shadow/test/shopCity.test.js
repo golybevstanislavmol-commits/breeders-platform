@@ -55,5 +55,9 @@ test('Город меняется на странице избранного, с
     assert.deepEqual(profile.personal,{favorites:[3,8],orderWarehouse:'СПБ'});
     assert.equal(post('/favorites?kind=other'),422);
     assert.equal(post('//favorites'),422);
+    const pricing='/purchases?order=q00000000-0000-4000-8000-000000000001';
+    assert.equal(post(pricing),pricing);
+    assert.equal(post(pricing+'&other=1'),422);
+    assert.equal(post('/app/site'),role==='breeder'?'/app/site':422);
   }
 });

@@ -192,7 +192,8 @@ async function check({history,store,snapshot,desk}){
   for(const kind of ['breeder','owner']){
     const session={role:kind,token,purchases:rows};
     const args={session,token,kind,role:kind,path:'/purchases',snapshot,current:()=>true};
-    const visible=await shop.handle({...args,send:(code,html)=>code===200&&html.includes('name="ref" value="'+e.ref+'"')});
+    const visible=await shop.handle({...args,send:(code,html)=>code===200&&html.includes('href="/purchases?order='+e.ref+'#repeat"')})&&
+      await shop.handle({...args,purchaseRef:e.ref,send:(code,html)=>code===200&&html.includes('name="ref" value="'+e.ref+'"')});
     const copied=await shop.handle({...args,path:'/cart',post:true,b:{token,kind,action:'repeatPurchase',ref:e.ref},
       send:()=>false,redirect:to=>to==='/cart'});
     out[kind]=!!(visible&&copied&&shop.size(session)>0);

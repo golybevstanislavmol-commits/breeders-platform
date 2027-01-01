@@ -255,6 +255,7 @@ function customer(u,index,session,members,buyer,trials,snapshot){
     <div class="heading"><h1>История клиента</h1>
       ${buyer&&html`<a class="new-order" href="/manager/v2-orders/new?subject=${u.id?'u'+u.id:u.subject}">${buyer.pending?'Создать заявку':'Создать заказ для клиента'}</a>`}</div>
     ${identity(u)}
+    <p>Ответственный за клиента · <b>${require('./staffAssignment').client(index,u)?.name||'Не назначен'}</b></p>
     ${u.id&&session.role==='admin'&&html`<form method="post" action="/preview" class="ll-h-buttons">${tokenField(session.token)}
         ${field('action','start')}${field('subject','u'+u.id)}${(u.role?[u.role]:['owner','breeder']).map(r=>
           html`<button class="quiet" name="role" value="${r}">Посмотреть кабинет · ${roles.title(r)}</button>`)}</form>

@@ -72,7 +72,7 @@ async function audit(store,input,stamp,rechecked=new Map()){
     }
     if(conflicts.size)report.issues.distinct++;
     const reason=invoiceReason(row);
-    if(reason){
+    if(reason&&row.order.status!=='cancelled'){
       const i=report.issues;
       if(conflicts.has('PAY-01')&&conflicts.has('UT-03'))i.both++;
       i.reasons[reason]=(i.reasons[reason]||0)+1;

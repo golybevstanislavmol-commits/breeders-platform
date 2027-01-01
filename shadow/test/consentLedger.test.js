@@ -38,7 +38,7 @@ test('Подтверждение ранее поданной анкеты тре
   const ctx={binding:randomUUID(),ip:'127.0.0.1',consent:'yes',consentVersion:versions.club};
   const proof=challenge=>({id:challenge.id,binding:ctx.binding,code});
   assert.equal(await service.count(admin),0);
-  assert.deepEqual(await service.list(admin),[]);
+  assert.deepEqual(await service.list(admin),{total:0,pages:0,rows:[]});
   await assert.rejects(service.decide(admin,{id,action:'approve',manager:1}),{public:true});
   await assert.rejects(service.requestSms(session,{...ctx,consent:undefined}),{status:422});
   await assert.rejects(service.requestSms(session,{...ctx,consentVersion:'old'}),{status:409});

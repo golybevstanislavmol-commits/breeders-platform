@@ -209,7 +209,13 @@ test('Страница товара открывается по фото и на
     await verifyResults('grid');
     await activate(page.locator('[data-view=list]'));
     await verifyResults('list');
-    await openItem(card.locator('h2 a[data-dc-link]'));
+    const name=card.locator('h2 a[data-dc-link]');
+    await name.scrollIntoViewIfNeeded();
+    assert.ok(await name.evaluate(a=>{
+      const box=a.parentElement.getBoundingClientRect();
+      return a.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    }));
+    await openItem(name);
     await page.goBack();
     await verifyResults('list');
     await page.reload();
@@ -516,6 +522,31 @@ test('XML · иконки категорий, списки животных и �
     assert.equal(query.has('q'),false);
     assert.match(await page.locator('.dc-grid .dc-sku').textContent(),/230353/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.close();
+  }
+});
+
+test('Бренд из умного поиска соответствует одной галочке XML, её снятие очищает условие',async t=>{
+  const open=await fixture(t);
+  const rows=['Fint','Другой бренд'].map((brand,i)=>({
+    id:i+1,name:'Корм для кошек',category:'wet',brand,sku:'F-'+i,pet:'cat',pack:'100 г',cents:13500,linked:true,
+    onec_ref:'ref',onec_pack:'pack',onec_units:1,xmlCatalog:{path:['Корма'],vendor:brand,features:[]}
+  }));
+  const snapshot=build({rows,source:'test',readOnly:true,expected:rows.length},'test',1);
+  for(const width of [390,1440]){
+    const page=await open(snapshot,width===390?'owner':'breeder',width);
+    await page.goto(origin+'/catalog?q='+encodeURIComponent('аште'));
+    assert.equal(await page.locator('.dc-card').count(),1);
+    assert.equal(await page.locator('.dc-chips a').count(),1);
+    await page.locator('.dc-filter-toggle').click();
+    const check=page.locator('[data-brand] label.dc-check').filter({hasText:'Fint'}).locator('input');
+    assert.equal(await check.isChecked(),true);
+    assert.equal(await page.locator('#dc-filters input[name=brand]').count(),0);
+    await check.uncheck();
+    await page.locator(ready(2)).click();
+    await page.locator('.dc-card').nth(1).waitFor();
+    assert.equal(await page.locator('.dc-chips a').count(),0);
+    assert.equal(await page.locator('.dc-search [name=q]').inputValue(),'');
     await page.close();
   }
 });

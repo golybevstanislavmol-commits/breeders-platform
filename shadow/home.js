@@ -1,7 +1,7 @@
 'use strict';
-const {html,icon,tokenField,rub,time}=require('./view').helpers;
+const {html,icon,tokenField,time}=require('./view').helpers;
 const {repeatRef}=require('./deskRepeat');
-const {summary,feed}=require('./cabinets');
+const {summary,feed,amountOf}=require('./cabinets');
 const roles=require('./roles');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
@@ -36,7 +36,7 @@ function staffOrders(profile,recent,nonce){
   // Install the handler before the first interactive field. A deferred
   // script may arrive after Enter and leave a POST in the back stack.
   const {listKey}=require('./staffView');
-  return html`<div class="ll-order-head"><h2>Последние заказы</h2>
+  return html`<div class="ll-order-head"><h2>${roles.manager(profile.role)?'Мои заказы':'Последние заказы'}</h2>
     <form class="ll-find-order" data-key="${listKey(profile.token)}" action="/search" method="post" role="search" autocomplete="off">
       ${profile.hasArchive&&nonce&&html`<script nonce="${nonce}">
         document.currentScript.parentElement.addEventListener('submit',function(event){
@@ -61,7 +61,7 @@ function staffOrders(profile,recent,nonce){
     const subject=e.origin==='archive'?'&subject='+r.subject:'';
     const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind),r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');
     return entry({title:r.name||r.kennel||'Покупатель не указан',sub,
-      url:r.path,amount:r.provisional?'Уточняется':rub(r.total),at:r.date,status:r.status,
+      url:r.path,amount:amountOf(r),at:r.date,status:r.status,
       action:key&&html`<a class="ll-again" href="${desk.base}/new?repeat=${key}${subject}">${repeat}</a>`});
   })}</ul>
   ${profile.role==='admin'&&require('./actingView').shortcut(profile.token)}`;
@@ -75,13 +75,14 @@ function ownOrders(profile,snapshot,partial){
     return packs.size?html`<span class="ll-photos">${Array.from(packs.values(),p=>html`
       <a href="${productUrl(profile.role,p.id)}" aria-label="${[p.name,p.pack].filter(Boolean).join(' · ')}">${thumb(html,p)}</a>`)}</span>`:null;
   }
-  return html`<div class="ll-order-head"><h2>Последние заказы</h2><a href="/purchases">Все заказы ${icon('chevron-right',16)}</a></div>
+  return html`<div class="ll-order-head"><h2>Последние заказы</h2></div>
     ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}
     ${!recent.length&&!partial&&html`<div class="ll-first"><span class="ll-tile">${icon('package',27)}</span>
       <div><h3>Покупок пока нет</h3><p>Здесь можно будет посмотреть состав заказа и повторить покупку.</p></div></div>`}
     <ul>${recent.map(o=>entry({title:history.title(o),url:history.path(o),photos:photos(o),
       sub:o.method||o.receiving,
-      at:o.date,status:history.status(o),amount:rub(o.total),
+      at:o.date,status:history.status(o),
+      amount:amountOf(o),
       action:history.actions(profile,o,snapshot,'home')}))}</ul>`;
 }
 function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer}){
@@ -92,7 +93,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     delete profile.defaultsSaved;
     const rows=feed(store,index,trials,role);
     const team=role==='lead'||admin?summary(store,index,trials,role,rows):null;
-    const mismatch=admin&&team.issues.find(i=>i.invoice);
+    const mismatch=admin&&team.issues.find(i=>i.invoice&&!i.cancelled);
     primary=['/manager/v2-orders','plus','Создать заказ'];
     const recent=admin?rows:rows.filter(r=>r.owner===orderViewer?.key);
     main=staffOrders(profile,recent.slice(0,3),phoneNonce);
@@ -100,7 +101,6 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       mismatch&&[mismatch.path+'#invoice','git-compare-arrows','Сверить заказ № '+mismatch.number,'Сумма счёта отличается от заказа'],
       (admin||role==='lead'&&profile.allowDiscounts!==false)&&['/admin/discounts','shopping-bag','Скидки на товары','Размер, сроки и история изменений'],
       admin&&profile.accessReviews!=null&&['/access/reviews','shield-check','Помощь со входом · '+profile.accessReviews,'Проверить обращения клиентов'],
-      ['/','package',admin?'Все заказы':'Мои заказы','Поиск по клиенту и номеру заказа'],
       profile.reviewAccess===true&&['/applications','file-text','Новые клиенты · '+(profile.applicationCount??0),'Проверить анкеты и назначить менеджера'],
       profile.taskCount!=null&&['/tasks','clipboard-list','Задачи · '+profile.taskCount,'Первый контакт с клиентами'],
       profile.reviewAccess==null&&['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
@@ -128,13 +128,21 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     ];
   }else{
     const sessionOnly=applicationBox?.sessionOnly;
-    primary=['/application','file-text',saved?'Моя заявка':'Заполнить анкету'];
+    primary=['/application','file-text',saved?.status==='clarify'?'Уточнить анкету':saved?'Моя заявка':'Заполнить анкету'];
+    const next=saved&&!sessionOnly&&({
+      pending:'Заявку проверит главный менеджер. После одобрения вы сможете открыть каталог.',
+      clarify:'Откройте анкету, внесите уточнения и отправьте её повторно.',
+      rejected:'Откройте заявку, чтобы узнать причину решения.',
+      approved:'Заявка одобрена. Войдите в кабинет покупателя по своему телефону.'
+    })[saved.status];
     main=html`<h2>Вступление в клуб</h2><div class="ll-first"><span class="ll-tile">${icon(saved?'clock-3':'file-text',26)}</span>
       <div><h3>${sessionOnly&&saved?'Черновик анкеты':labels[saved?.status]||'Заявка ещё не подана'}</h3>
-      <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету.'}</p></div></div>`;
-    shortcut=[['/club','house','О клубе','Для владельцев и заводчиков']];
+      <p>${saved?[roles.title(saved.kind),saved.city].filter(Boolean).join(' · '):'Выберите, для кого покупаете, и заполните анкету.'}</p>
+      ${next&&html`<p>${next}</p>`}</div></div>`;
+    shortcut=[];
   }
   if(profile.canSetPassword)shortcut.push(['/password','shield-check','Пароль для входа','Задать или изменить пароль']);
+  const hasLinks=shortcut.some(Boolean);
   return html`<div class="ll-home" data-home="${role}">
     ${profile.passwordSaved&&html`<p class="ll-hint" role="status">Пароль сохранён. На других устройствах потребуется войти заново.</p>`}
     ${partial&&html`<p class="ll-hint" role="status">Часть заказов временно недоступна.</p>`}
@@ -143,12 +151,12 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
     <div class="ll-home-columns"><section>${main}</section>
-    <aside>
+    ${(hasLinks||profile.contact)&&html`<aside>
       ${profile.contact&&html`<h2>Ваш менеджер</h2><p>${profile.contact.name}
         ${profile.contact.phone&&html`<br><a href="tel:${profile.contact.phone}">${profile.contact.phone}</a>`}</p>`}
-      <h2>Быстрый доступ</h2>${links(shortcut)}
+      ${hasLinks&&html`<h2>Быстрый доступ</h2>${links(shortcut)}`}
       ${roles.shopper(role)&&html`<div class="ll-account-exit">
-        <button class="quiet" form="ll-logout">${icon('log-out',18)} Выйти</button></div>`}</aside></div>
+        <button class="quiet" form="ll-logout">${icon('log-out',18)} Выйти</button></div>`}</aside>`}</div>
   </div>`;
 }
 module.exports={home};

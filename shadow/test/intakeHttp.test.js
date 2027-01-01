@@ -70,7 +70,10 @@ async function start(t){
       challenges.delete(id);
       return save(row.data,session);
     },
-    list:async()=>inbox.filter(a=>a.status==='pending'&&a.verified_at),
+    list:async(s,page=1)=>{
+      const rows=inbox.filter(a=>a.status==='pending'&&a.verified_at);
+      return {rows:rows.slice((page-1)*100,page*100),total:rows.length,pages:Math.ceil(rows.length/100)};
+    },
     decide:async(session,{id,action,comment,manager,confirmMatch})=>{
       const item=inbox.find(a=>a.id===id&&a.status==='pending'&&a.verified_at);
       if(!item)throw Object.assign(Error('Заявка уже обработана'),{public:true});
@@ -131,7 +134,7 @@ test('До подтверждения СМС нет ни кабинета, ни 
   assert.match(form.body,/value="owner" type="radio" required checked/);
   assert.match(form.body,/name="phone" data-phone="number"/);
   assert.match(form.body,/type="password" name="password" autocomplete="new-password"/);
-  assert.match(form.body,/src="\/deskPhone.js"/);
+  assert.match(form.body,/src="\/deskPhone.js\?v=\d+"/);
   assert.match(form.body,/type="checkbox" required name="consent"/);
   assert.match(form.body,/Получить код по СМС/);
   assert.match(form.body,/<label>Комментарий <small>Необязательно<\/small>\s*<textarea name="question" rows="2" maxlength="500">/);
@@ -220,6 +223,21 @@ test('Публичную форму нельзя отправлять без о�
   advance(3600000);
   await visit('/application',403,page,guest);
   assert.equal(submitted.length,0);
+});
+
+test('К следующей странице 101 проверенной анкеты допущен только уполномоченный сотрудник',async t=>{
+  const {visit,login,begin,verify,inbox}=await start(t);
+  await verify(await begin(await visit('/application',200),guest));
+  for(let i=2;i<=101;i++)inbox.push({...inbox[0],id:randomUUID(),name:'Заявитель '+i});
+  const lead=await login('lead','/applications');
+  assert.match(lead.body,/На рассмотрении · 101/);
+  assert.match(lead.body,/href="\/applications\?page=2"/);
+  assert.doesNotMatch(lead.body,/Заявитель 101/);
+  const last=await visit('/applications?page=2',200,lead);
+  assert.match(last.body,/Заявитель 101/);
+  assert.doesNotMatch(last.body,/Заявитель 100/);
+  assert.equal((await visit('/applications?page=3',303,lead)).to,'/applications');
+  await visit('/applications?page=2',403,await login('manager','/account'));
 });
 
 test('Главный назначает менеджера без кода. Админ подтверждает совпадение. Входы shadow.* изолированы',async t=>{

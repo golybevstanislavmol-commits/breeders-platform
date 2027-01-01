@@ -220,7 +220,7 @@ test('Под обеспечение видно на нулевом остатк�
   assert.doesNotMatch(pane(incomplete,11),/Под обеспечение/);
 });
 
-test('Цены, количество и повтор зависят только от профиля покупателя',()=>{
+test('Количество зависит от профиля покупателя, повтор доступен из истории без кнопки в каталоге',()=>{
   for(const role of ['breeder','owner']){
     const alt=role==='owner'?'breeder':'owner';
     const product={...sample,linked:true};
@@ -229,8 +229,8 @@ test('Цены, количество и повтор зависят только
     const profile={role,shop:{kind:role,lines:new Map([[item.id,item]]),
       history:[{number:5,total:item.unit*2,repeatKey:'for-this-shopper',items:[item]}]}};
     const body=catalog({snapshot:preview,role,profile,token:"fixed",query:new URLSearchParams({kind:alt})});
-    assert.match(body,/Купить снова/);
-    assert.match(body,/value="for-this-shopper"/);
+    assert.doesNotMatch(body,/Купить снова|for-this-shopper|dc-repeat/);
+    assert.match(body,/href="\/purchases"/);
     assert.match(body,/class="ll-cart-count">2</);
     assert.match(body,/value="less"/);
     assert.doesNotMatch(body,/catalog-roles/);

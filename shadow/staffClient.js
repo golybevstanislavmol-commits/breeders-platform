@@ -18,6 +18,14 @@
    delete values.token;
    return {...values,page:form().dataset.page};
  }
+ // Compare against the actual rendered results. While typing, the search
+ // input stays mounted, so its defaultValue is not a successful request.
+ function searchKey({q,scope,sort,tab,filters}){
+   const normalized=Object.entries(JSON.parse(filters)).sort(([a],[b])=>a.localeCompare(b))
+     .map(([k,v])=>[k,Array.isArray(v)?v.sort():v]);
+   return JSON.stringify([q.trim(),scope,sort,tab,normalized]);
+ }
+ let shown=searchKey(fields());
  document.addEventListener('submit',e=>{
    if(e.target.matches('form[action="/logout"],form[action="/preview"]')){
      leaving=true;
@@ -82,6 +90,7 @@
        placeholder();
        if(focus)find(focus)?.focus({preventScroll:true});
      }
+     shown=searchKey(fields());
      if(y!=null){
        // Wait for the restored list's line heights before scrolling near
        // the bottom, where a shorter fallback layout would clamp y.
@@ -103,11 +112,18 @@
    all('[data-day]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.day===f.due)));
    apply.disabled=true;
    if(f.from&&f.to&&f.from>f.to){apply.textContent='Проверьте даты';return}
+   const args={...fields(),page:'1',filters:JSON.stringify(f),preview:'count'};
+   if(searchKey(args)===shown){
+     const total=Number(find('.sl-count').dataset.total);
+     apply.disabled=!total;
+     apply.textContent=total?'Показать · '+total:'Нет совпадений';
+     return;
+   }
    apply.textContent='Считаем…';
    const ac=counter=new AbortController();
    delay=setTimeout(async()=>{
     try{
-     const response=await send({...fields(),page:'1',filters:JSON.stringify(f),preview:'count'},ac.signal);
+     const response=await send(args,ac.signal);
      if(!response.ok)throw Error();
      const {total}=await response.json();
      if(ac.signal.aborted)return;
@@ -163,7 +179,8 @@
      for(const el of all('dialog input')){if(el.type==='checkbox')el.checked=false;else el.value=''}
      all('.sl-options label').forEach(l=>l.hidden=false);recount();
    }else if(b.matches('[data-apply]')){
-     const filters=JSON.stringify(draft());d.close();load({filters});
+     const filters=JSON.stringify(draft());d.close();
+     if(searchKey({...fields(),filters})!==shown)load({filters});
    }else if(b.matches('[data-empty]')){
      input().value='';input().focus();load();
    }else if(b.matches('[data-drop]')){
@@ -177,7 +194,7 @@
  root.addEventListener('close',e=>{
    if(e.target===dialog()){
      clearTimeout(delay);counter?.abort();
-     if(input().value!==input().defaultValue&&!root.hasAttribute('aria-busy'))load();
+     if(!root.hasAttribute('aria-busy')&&searchKey(fields())!==shown)load();
    }
  },true);
  window.addEventListener('pagehide',()=>{save();stop()});

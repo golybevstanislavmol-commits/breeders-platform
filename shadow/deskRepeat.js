@@ -8,6 +8,7 @@ const {ref,variant}=require('../src/onec/identity');
 const {visible,staff}=require('./roles');
 const actions=require('./orderActions');
 const orderLabel=e=>'№ '+require('./staffOrder').number(e);
+const repeatDay=v=>require('./staffList').dateKey(v).split('-').reverse().join('.');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const site=/^[1-9]\d{0,14}$/;
 const archive=/^(?:a[1-9]\d{0,9}|d[1-9]\d{0,15})$/;
@@ -164,8 +165,7 @@ async function history(store,desk,key,archiveService,ctx){
     for(const e of u.id?index.forUser(u.id):u.orders){
       const id=repeatRef(e);
       if(!id)continue;
-      result.push({ref:id,label:orderLabel(e),day:String(e.date).slice(0,10)});
-      if(result.length===40)break;
+      result.push({ref:id,label:orderLabel(e),day:repeatDay(e.date)});
     }
     return result;
   }
@@ -174,8 +174,7 @@ async function history(store,desk,key,archiveService,ctx){
     const u=buyerOf(row);
     if(!u||'u'+u.id!==(card.profileSubject||key)||card.phone!==u.phone||!number(String(row.id)))continue;
     if(!actions.canRepeat(row.order.items))continue;
-    recent.push({ref:String(row.id),label:orderLabel({row}),day:String(row.order.created_at||'').slice(0,10)});
-    if(recent.length>=20)break;
+    recent.push({ref:String(row.id),label:orderLabel({row}),day:repeatDay(row.order.created_at)});
   }
   if(desk.buyers?.history)recent.push(...await desk.buyers.history(key));
   return recent;
@@ -226,6 +225,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
     const was=r.items[i];
     if(line.qty!==Number(was.qty))return null;
     if(!line.p)continue;
+    if(r.shopPricing&&was.unpriced&&was.unit==null)continue;
     const unit=was.unit??Math.round(Number(was.price)*100);
     if(!Number.isSafeInteger(unit)||unit<=0)return null;
     if(was.manual||was.manualPrice||unit!==Math.round(line.p.price*100)){
@@ -256,7 +256,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
         previousPrice:previousPrice??(price!==p.price?price:undefined)};
     });
   }
-  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,change,profileSubject,lines,details,total:r.total,restoreLines}};
+  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,pricing:!!r.shopPricing,change,profileSubject,lines,details,total:r.total,restoreLines}};
 }
 
 async function load({store,desk,snapshot,session,id,key,archiveService,orderAccess,orders}){

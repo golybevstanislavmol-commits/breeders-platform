@@ -14,6 +14,7 @@ labels.closed='Закрыты';
 Object.assign(labels,{warehouse:'Переданы на склад',to_ship:'К отгрузке',prepared:'Подготовлены',partial:'Отгружены частично',shipped:'Отгружены'});
 const roles=require('./roles');
 const summaries=new WeakMap();
+const amountOf=o=>o.pendingPrice?(o.total?'от '+rub(o.total):'Уточняется'):o.provisional?'Уточняется':rub(o.total);
 
 // Fallback for installations without the history service. Normalise legacy
 // rows before passing them through the same projection as the main list.
@@ -45,16 +46,16 @@ function summary(store,index,records,role,rows){
   const stages=new Map(Object.entries(tags).map(([key,label])=>[label,key]));
   rows??=feed(store,index,records,role);
   for(const r of rows){
-    const stage=stages.get(r.status)||'other';
+    const stage=r.entry.pricing?r.tone:stages.get(r.status)||'other';
     counts[stage]++;
     if(r.active)active++;
-    const amount=r.provisional?'Уточняется':rub(r.total);
+    const amount=amountOf(r);
     if(recent.length<6)recent.push({number:r.number,path:r.path,label:r.status,at:r.date,amount});
     const row=r.entry.row;
     if(!row||row.pending||row.failed)continue;
     const invoice=require('./replay/evidence').invoiceReason(row)==='amount';
     if(invoice||row.ut?.deleted||row.ut?.totalCents===0&&r.total>0)
-      issues.push({number:r.number,path:r.path,invoice,amount,
+      issues.push({number:r.number,path:r.path,invoice,amount,cancelled:row.order?.status==='cancelled',
         label:invoice?'Сверить счёт':row.ut?.deleted?'Пометка на удаление':'Нулевая сумма в 1С'});
   }
   const result={revision,counts,recent,total:rows.length,active,issues};
@@ -62,7 +63,7 @@ function summary(store,index,records,role,rows){
   return result;
 }
 function trials(records,viewer){
-  const rows=records.filter(row=>roles.visible(row,viewer));
+  const rows=records.filter(row=>!row.shopPricing&&roles.visible(row,viewer));
   const groups=new Map();
   for(const row of rows){
     const key=roles.title(row.reviewRole)||'Роль не указана';
@@ -79,25 +80,30 @@ function trials(records,viewer){
 function team({store,status,session,send,index,partial,trials:records}){
   if(!roles.allowed(session.role,'/team',false))return send(403);
   const {counts,recent,total,active,issues}=summary(store,index,records,session.role);
+  const warnings=cancelled=>{
+    const group=issues.filter(item=>item.cancelled===cancelled);
+    if(!group.length)return '';
+    return html`<section class="panel"><h2>${cancelled?'После отмены':'Требуют проверки'} · ${group.length}</h2>
+      ${cancelled&&html`<p>Проверьте закрытие документов. Оплату не запрашивайте.</p>`}
+      <ul class="cab-issues">${group.map(item=>html`<li><a href="${item.path}">
+        <strong>Заказ № ${item.number}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
+      </a></li>`)}</ul></section>`;
+  };
   return send(200,frame('Заказы отдела',html`<div class="cab-team">
     <div class="heading"><div><h1>Заказы отдела</h1>
       <p>${roles.title(session.role)} · ${status.syncedAt?'Обновлено '+time(status.syncedAt):'Ожидаем первую загрузку'}</p></div>
-      <nav class="actions" aria-label="Работа с заказами"><a href="/catalog">Каталог</a>
-        <a class="cab-create" href="/manager/v2-orders">Создать заказ</a></nav></div>
+      <a class="cab-create" href="/manager/v2-orders">Создать заказ</a></div>
     ${status.source==='error'&&html`<p role="alert">Не удалось обновить заказы. ${total?'Показана последняя копия.':'Повторите проверку позже.'}</p>`}
     ${partial&&html`<p role="status">Часть заказов временно недоступна.</p>`}
     <section class="stats" aria-label="Заказы">
       <div>Всего<strong>${total}</strong></div><div>В работе<strong>${active}</strong></div>
       <div>Доставлены<strong>${counts.delivered}</strong></div>
     </section>
-    ${session.role==='admin'&&issues.length>0&&html`<section class="panel"><h2>Требуют проверки · ${issues.length}</h2>
-      <ul class="cab-issues">${issues.map(item=>html`<li><a href="${item.path}">
-        <strong>Заказ № ${item.number}</strong><b>${item.amount}</b><span>${item.label}</span>${icon('chevron-right',18)}
-      </a></li>`)}</ul></section>`}
+    ${session.role==='admin'&&[warnings(false),warnings(true)]}
     <div class="cab-columns"><section class="panel"><h2>Заказы по статусам</h2>
       <dl>${Object.keys(counts).filter(k=>k!=='other'||counts[k]).map(k=>html`<dt>${labels[k]}</dt><dd>${counts[k]}</dd>`)}</dl>
     </section>${trials(records||store.trials(),session.role)}</div>
-    <section class="panel"><div class="heading"><h2>Последние заказы</h2><a href="/?scope=all">Все заказы</a></div>
+    <section class="panel"><div class="heading"><h2>Последние заказы</h2>${session.role==='lead'&&html`<a href="/?scope=all">Все заказы</a>`}</div>
       ${recent.length?html`<ul class="cab-orders">${recent.map(r=>html`<li><a href="${r.path}">
         <strong>${r.number?'№ '+r.number:'Без номера'}</strong><span>${time(r.at)}</span><span>${r.label}</span><b>${r.amount}</b>
       </a></li>`)}</ul>`:html`<p>Пока нет заказов для показа.</p>`}
@@ -192,7 +198,7 @@ function requestCard(row,token){
   </article>`;
 }
 
-function reviewLive({session,post,b,send,redirect,intake,current}){
+function reviewLive({session,post,b,send,redirect,intake,current,page=1}){
   if(!['admin','lead'].includes(session.role))return send(403);
   if(post){
     if(!require('../src/onec/identity').guid(b.id)||!['approve','clarify','reject'].includes(b.action))return send(422);
@@ -212,17 +218,26 @@ function reviewLive({session,post,b,send,redirect,intake,current}){
       <h1>Проверка заявки</h1><p role="alert">${e.public?e.message:'Не удалось проверить заявку. Повторите попытку.'}</p>
       <a href="/applications">Вернуться к заявкам</a></div>`,session.token,true,session.role)):send(403));
   }
-  return intake.list(session).then(rows=>current()?send(200,frame('Заявки на вступление',html`<div class="cab-application cab-queue">
-    <div class="heading"><h1>Новые клиенты</h1><span class="tag syncing">На рассмотрении · ${rows.length}</span></div>
-    ${rows.length?rows.map(row=>requestCard(row,session.token)):html`<p>Новых заявок пока нет.</p>`}
-  </div>`,session.token,true,session.role)):send(403))
+  return intake.list(session,page).then(({rows,total,pages})=>{
+    if(!current())return send(403);
+    if(page>1&&!rows.length)return redirect('/applications');
+    return send(200,frame('Заявки на вступление',html`<div class="cab-application cab-queue">
+      <div class="heading"><h1>Новые клиенты</h1><span class="tag syncing">На рассмотрении · ${total}</span></div>
+      ${rows.length?rows.map(row=>requestCard(row,session.token)):html`<p>Новых заявок пока нет.</p>`}
+      ${pages>1&&html`<nav class="actions" aria-label="Страницы заявок">
+        ${page>1&&html`<a href="/applications?page=${page-1}">Назад</a>`}
+        <span>Страница ${page} из ${pages}</span>
+        ${page<pages&&html`<a href="/applications?page=${page+1}">Следующие заявки</a>`}
+      </nav>`}
+    </div>`,session.token,true,session.role));
+  })
     .catch(()=>send(503,'Не удалось загрузить заявки. Обновите страницу.','text/plain'));
 }
 
 // Separately issued review logins use an isolated inbox.
-function reviewApplication({session,post,b,send,redirect,applicationBox,intake,current}){
+function reviewApplication({session,post,b,send,redirect,applicationBox,intake,current,page}){
   if(!roles.staff(session.role))return send(403);
-  if(intake)return reviewLive({session,post,b,send,redirect,intake,current});
+  if(intake)return reviewLive({session,post,b,send,redirect,intake,current,page});
   const submitted=applicationBox.get();
   if(post){
     if(!['approve','reject'].includes(b?.action)||typeof b.id!=='string'||
@@ -417,4 +432,4 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
   </div>`,anonymous?undefined:session.token,false,anonymous?undefined:'applicant'));
 }
 
-module.exports={feed,summary,team,application,reviewApplication,smsChallenge};
+module.exports={feed,summary,amountOf,team,application,reviewApplication,smsChallenge};

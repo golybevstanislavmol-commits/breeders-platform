@@ -86,9 +86,13 @@ test('Заказ менеджера на ПК и телефоне. Смена р
   await by('#df-products .df-add').click();
   await by('#df-picker-done').click();
   assert.equal(await amount('#df-cost'),'101,05₽');
-  await by('#df-client').fill('Владелец');
-  await by('#df-clients .df-match').click();
+  await by('#df-create').click();
+  assert.equal(await by('[name=kind]').inputValue(),'');
+  await by('[name=kind]').selectOption('breeder');
+  assert.equal(await amount('#df-cost'),'80,84₽');
+  await by('[name=kind]').selectOption('owner');
   assert.equal(await amount('#df-cost'),'90,95₽');
+  assert.ok(await by('#df-kennels').isHidden());
   assert.match(await by('#df-cart .df-discount').innerText(),/Скидка 10%/);
   initialBuyer=breeder;
   await open();

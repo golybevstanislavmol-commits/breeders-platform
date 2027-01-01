@@ -95,10 +95,10 @@ function draftReceipt(order,role,token,edit,index,snapshot){
   const actions=html`${!hidden&&order.buyerSubject&&html`${!edit&&html`<a href="${base}/new?edit=${order.id}">Изменить черновик</a>`}
     ${canRepeat&&card.repeat(order.id)}`}<a href="${base}">Создать ещё заказ</a>`;
   const notices=html`<p>Заказ не передан в обработку.</p>
-    ${order.version>1&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
+    ${order.version>1&&!order.shopPricing&&html`<p>Версия ${order.version} · Прежняя сумма ${rub(order.previousTotal)}</p>`}
     ${role==='admin'&&d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}`;
   const body=card.render({...p,address:d.address||p.address},{
-    title:'Черновик заказа сохранён',staff:true,admin:role==='admin',snapshot,actions,notices,edit:!hidden&&edit,token,unavailable:hidden,
+    title:order.shopPricing?'Заказ № '+require('./priceOrders').number(order):'Черновик заказа сохранён',staff:true,admin:role==='admin',snapshot,actions,notices,edit:!hidden&&edit,token,unavailable:hidden,
     items:order.items.map(i=>({...i,seriesText:d.orderWarehouse&&
       (i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий')})),
     delivery:[['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],

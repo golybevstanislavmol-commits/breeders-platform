@@ -41,6 +41,7 @@ function build(report,source,now){
     id:p.id,sku:p.sku,brand:p.brand,name:p.name,pack:p.pack,cents:Number(p.cents||0),
     barcode:p.barcode,category:p.category,pet:p.pet,features:p.features,cover:cover(p),
     variant_group:p.variant_group,in_stock:p.in_stock,
+    ...(!p.cents&&{photos:photos(p),boxSize:boxes.size(p)}),
     active:p.active??true,item:p.onec_ref,variant:p.onec_variant,unit:p.onec_pack,factor:p.onec_units
   })));
   require('./catalogSearch').prepare(snapshot,report);
@@ -94,4 +95,24 @@ function withPrices(source,products){
   require('./catalogSearch').inherit(source,copy);
   return copy;
 }
-module.exports={build,summary,mediaSample,skuCounts,forCheckout,ready,withPrices};
+// Same pack allow-list as the manager editor. Keep feed coverage and
+// discount eligibility based on priced products only.
+const expanded=new WeakMap();
+function orderable(source){
+  if(!ready(source))return source;
+  if(expanded.has(source))return expanded.get(source);
+  const manual=new Set(require('./deskLookup').catalog(source).filter(p=>p.manualPrice).map(p=>p.id));
+  if(!manual.size){expanded.set(source,source);return source}
+  const products=source.products.slice();
+  for(const p of forCheckout(source)){
+    if(!manual.has(p.id))continue;
+    manual.delete(p.id);
+    const {id,sku,brand,name,pack,barcode,category,pet,features,cover,variant_group,in_stock,boxSize}=p;
+    products.push({id,sku,brand,name,pack,barcode,category,pet,features,cover,variant_group,in_stock,
+      photos:p.photos||[],boxSize,linked:true,manualPrice:true,owner:null,breeder:null});
+  }
+  const copy=withPrices(source,products);
+  expanded.set(source,copy);
+  return copy;
+}
+module.exports={orderable,build,summary,mediaSample,skuCounts,forCheckout,ready,withPrices};

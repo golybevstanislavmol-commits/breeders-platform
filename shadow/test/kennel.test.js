@@ -47,7 +47,8 @@ test('Питомник · черновик, публикация, фото, по
     const userId=Number(req.headers.user);
     const session=sessions[userId];
     const send=(code,body)=>{res.writeHead(code,{'Content-Type':'text/html; charset=utf-8'});res.end(body)};
-    kennel.handle({req,res,role:req.headers.role||'breeder',userId,session,send,token:session&&'form-token'});
+    kennel.handle({req,res,role:req.headers.role||'breeder',userId,session,send,token:session&&'form-token',
+      profile:session&&Object.assign(session,{role:'breeder',token:'form-token',warehouses:[{id:'СПБ',name:'Санкт-Петербург'}]})});
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -97,6 +98,11 @@ test('Питомник · черновик, публикация, фото, по
   const prefilled=await (await get(admin)).text();
   assert.match(prefilled,/name="title"[^>]*value="Северный луч"/);
   assert.match(prefilled,/Название подставлено из профиля/);
+  assert.match(prefilled,/href="\/style.css/);
+  assert.match(prefilled,/class="ll-shop-head"/);
+  assert.match(prefilled,/class="dc-search"/);
+  assert.match(prefilled,/name="returnTo" value="\/app\/site"/);
+  assert.equal(prefilled.match(/class="ll-head"/g).length,1);
   assert.doesNotMatch(await (await get(admin,2)).text(),/Северный луч/);
   await post(admin,{token:'bad',title:'Ирис'},1,403);
   assert.equal(await post(admin,{title:'Ирис',slug:'iris'}),admin);

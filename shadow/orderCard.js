@@ -30,7 +30,7 @@ function products(lines,staff=false,{snapshot,entry,kind=entry?.row?.order?.deta
           ${l.stockText}</div>`;
     return html`<li>
       ${link?html`<a class="oc-product" href="${link}">${description}</a>`:html`<div class="oc-product">${description}</div>`}
-      <span>${l.unit!=null?html`${qty} × ${rub(l.unit)}`:html`${qty} шт.`}</span><strong>${rub(sum)}</strong></li>`;
+      <span>${l.unit!=null?html`${qty} × ${rub(l.unit)}`:html`${qty} шт.`}</span><strong>${l.unpriced?'Цену назначит менеджер':rub(sum)}</strong></li>`;
   })}</ul>`;
 }
 function repeat(key,subject){
@@ -55,10 +55,10 @@ function render(p,{title,kind,staff=false,admin=false,prior,snapshot,items=[],ac
     ['Для доставки',unique(instructions.delivery)]];
   const pickup=p.method==='Самовывоз',hasDelivery=!!(p.method||p.due||p.address||delivery.some(([,v])=>present(v)));
   const destination=pickup?'Пункт выдачи':'Адрес';
-  const handling=staff&&pairs([['Склад',p.warehouse],['Менеджер 1С',p.manager],...processing]);
+  const handling=staff&&pairs([['Склад',p.warehouse],[p.ownerOnly?'Ответственный за клиента':'Менеджер 1С',p.manager],...processing]);
   const buyer=staff&&pairs([['Покупатель',p.name],['Питомник',p.kennel&&p.kennel!==p.name?p.kennel:null],['Телефон',p.phone],...customer]);
   const deliveryFields=pairs([[destination,p.address],[p.requested?'Желаемая дата · на согласовании':'Дата получения',day(p.due)],...delivery]);
-  const total=p.provisional?'Итого без доставки':'Итого';
+  const total=p.pendingPrice?'Товары с ценой':p.provisional?'Итого без доставки':'Итого';
   const shipping=p.provisional?'Не согласована. Уточнит менеджер':fee==null?null:fee?rub(fee):'Бесплатно';
   return html`<article class="order-card">
     <a class="back" href="${staff?'/':'/purchases'}">← Все заказы</a>
@@ -78,8 +78,8 @@ function render(p,{title,kind,staff=false,admin=false,prior,snapshot,items=[],ac
       </section>`}
       ${handling&&html`<section class="panel"><h2>Обработка заказа</h2>${handling}</section>`}
     </div><aside class="oc-side"><section class="panel">
-      <h2>Сумма заказа</h2>${pairs([['Товары',goods==null?null:rub(goods)],[pickup?'Самовывоз':'Доставка',shipping],...price])}
-      <div class="entry oc-total"><strong>${total} · ${amount??rub(p.total)}</strong></div>
+      <h2>Сумма заказа</h2>${pairs([['Товары',goods==null||p.pendingPrice?null:rub(goods)],[pickup?'Самовывоз':'Доставка',shipping],...price])}
+      <div class="entry oc-total"><strong>${total} · ${p.pendingPrice&&!p.total?'Цена уточняется':amount??rub(p.total)}</strong></div>
       <h3>Оплата</h3>${pairs([['Способ оплаты',p.payLabel||p.payMethod||'Не указан'],['Статус оплаты',p.pay||'Нет данных']])}
       ${settlement}${payment}
     </section></aside></div>${below}

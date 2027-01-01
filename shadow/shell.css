@@ -13,7 +13,7 @@ body:has(.ll-head){font-family:var(--ll-font);background:white;color:var(--ink);
 .ll-head{border:0;position:static;flex:none;padding:0;box-shadow:none}
 .ll-bar,.ll-nav>div{display:flex;align-items:center;gap:12px;width:min(1184px,calc(100% - 40px));margin:auto}
 .ll-bar{min-height:66px}
-.ll-head a,.ll-nav a{display:flex;align-items:center;text-decoration:none;color:var(--deep);margin:0;min-height:44px}
+.ll-head a,.ll-head .ll-brand,.ll-head .ll-who,.ll-nav a{display:flex;align-items:center;text-decoration:none;color:var(--deep);margin:0;min-height:44px}
 .ll-head .ll-brand{width:168px;min-width:0}
 .ll-head .ll-brand img{display:block;width:100%;height:auto}
 .ll-head svg,.ll-nav svg{flex:none}

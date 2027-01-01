@@ -184,7 +184,7 @@ test('Если автосохранение опоздало, настройки
   const {store,login,issue}=await fixture(t);
   const credentials=await issue('lead');
   const user=await login(credentials);
-  const buyer={subject:'new',name:'Новый покупатель',phone:'+79000000009'};
+  const buyer={subject:'new',kind:'breeder',name:'Новый покупатель',phone:'+79000000009'};
   const invalid=await newOrder(user,spb,{...buyer,payment:'unknown'},409);
   assert.equal(store.trial(invalid),null);
   assert.deepEqual(await user.read(),empty);

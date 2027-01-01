@@ -22,6 +22,9 @@ test('Главный менеджер видит сводку и разрешё�
   const {code,html}=show('lead');
   assert.equal(code,200);
   for(const url of ['/','/catalog','/manager/v2-orders','/orders/47'])assert.ok(html.includes('href="'+url+'"'));
+  assert.equal(html.split('href="/catalog"').length,2);
+  assert.match(html,/href="\/\?scope=all"/);
+  assert.doesNotMatch(show('admin').html,/href="\/\?scope=all"/);
   assert.match(html,/Всего<strong>5<\/strong>/);
   assert.match(html,/В работе<strong>3<\/strong>/);
   assert.match(html,/Доставлены<strong>1<\/strong>/);

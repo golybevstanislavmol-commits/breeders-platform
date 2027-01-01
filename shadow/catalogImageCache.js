@@ -60,18 +60,22 @@ function disk(file){
 function create({file=':memory:',request=fetch,clock=Date.now}={}){
   let cache;
   try{cache=disk(file)}catch{console.warn('Photo cache unavailable, using public originals')}
-  const pending=new Map(),sources=new Map(),failures=new Map();
-  let last,closed=false;
+  const pending=new Map(),failures=new Map();
+  let closed=false;
+  // Warming priced goods and serving the orderable list can overlap.
+  // Cache each allow-list until its product snapshot is discarded.
+  const indexes=new WeakMap();
   function index(snapshot){
-    if(last===snapshot.products)return;
-    sources.clear();
+    if(indexes.has(snapshot.products))return indexes.get(snapshot.products);
+    const sources=new Map();
     for(const product of snapshot.products){
       const small=cover(product),photos=gallery(product);
       if(small)sources.set(key(small),{full:small,small});
       for(const [i,full] of photos.entries())
         sources.set(key(full),{full,small:i===0&&small||full});
     }
-    last=snapshot.products;
+    indexes.set(snapshot.products,sources);
+    return sources;
   }
 
   const downloads=new Map();
@@ -90,21 +94,26 @@ function create({file=':memory:',request=fetch,clock=Date.now}={}){
 
   async function get(snapshot,id,width){
     if(closed||!snapshot?.readOnly||!widths.includes(width))return null;
-    index(snapshot);
-    const entry=sources.get(id);
+    const entry=index(snapshot).get(id);
     if(!entry)return null;
-    const name=id+'/'+width;
+    // The cart cover and a gallery can refer to the same thumbnail
+    // through different entries. Reuse just that size's actual source.
+    const source=width<=360?entry.small:entry.full;
+    const name=(width<=360?key(source):id)+'/'+width;
     const fallback={redirect:width<=500?entry.small:entry.full};
     if(!cache)return fallback;
     let saved;
     try{saved=cache.get(name)}catch{return fallback}
     if(saved&&clock()-saved.at<7*day)return {...saved,hit:true};
-    if(pending.has(name))return pending.get(name);
+    // A known image stays usable while one background job refreshes it.
+    // Never fall back to an image absent from this catalog's allow-list.
+    const usable=saved&&clock()-saved.at<14*day;
+    if(pending.has(name))return usable?{...saved,hit:true}:pending.get(name);
     const stale=saved?{...saved,hit:true}:fallback;
     if(pending.size>=8||failures.get(name)>clock())return stale;
     const job=(async()=>{
       try{
-        const result=await encode(width<=360?entry.small:entry.full,width);
+        const result=await encode(source,width);
         failures.delete(name);
         if(!closed)try{cache.save(name,clock(),result.bytes,result.original)}catch{/* disk is optional */}
         return {...result,hit:false};
@@ -115,7 +124,7 @@ function create({file=':memory:',request=fetch,clock=Date.now}={}){
       }finally{pending.delete(name)}
     })();
     pending.set(name,job);
-    return job;
+    return usable?{...saved,hit:true}:job;
   }
 
   // Warm just the first screen and common phone sizes. An open catalogue

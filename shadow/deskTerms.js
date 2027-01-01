@@ -48,7 +48,10 @@ function allowedDate(settings,date,customer){
 }
 function terms({settings,zones},b,goods,entry,address){
   if(entry.settings?.revision!==settings.revision)return {error:'Условия доставки или оплаты изменились. Откройте форму заново.'};
-  if(!Number.isFinite(goods)||goods<=0||goods>=1e12)return {error:'Проверьте сумму товаров.'};
+  // Only an unpriced customer submission may defer the minimum and fee.
+  // The final manager quote has to pass the normal amount and route checks.
+  const pending=entry.customer===true&&entry.pending===true;
+  if(!Number.isFinite(goods)||goods<0||!pending&&!goods||goods>=1e12)return {error:'Проверьте сумму товаров.'};
   // An old method can remain on this specific local order without becoming
   // selectable for other customers, new orders or the V2 dispatch queue.
   const previous=!entry.customer&&['site','trial'].includes(entry.change?.source)&&entry.fixed;
@@ -63,12 +66,12 @@ function terms({settings,zones},b,goods,entry,address){
   const q=compute(settings,zones,b,goods,address);
   if(q.warehouse&&b.orderWarehouse&&warehouseLabel(b.orderWarehouse)!==q.warehouse)
     return {error:(entry.customer?'Для этого адреса выберите город ':'Для этого адреса выберите склад ')+q.warehouse+'.'};
-  if(q.belowMinimum)return {error:'Сумма ниже минимальной для маршрута доставки.'};
+  if(!pending&&q.belowMinimum)return {error:'Сумма ниже минимальной для маршрута доставки.'};
   // A preferred date outside the runs needs review when the order is saved.
   if((q.dates.length&&!date)||!allowedDate(settings,date,entry.customer)||
     (slot&&(settings.delivery?.enabled||!settings.slots.includes(slot))))return {error:'Проверьте дату и время доставки.'};
-  const fee=q.price;
-  if(String(fee??'')!==b.expected_delivery)return {error:'Стоимость доставки изменилась. Проверьте сумму.'};
+  const fee=pending&&b.method==='courier'?null:q.price;
+  if(!pending&&String(fee??'')!==b.expected_delivery)return {error:'Стоимость доставки изменилась. Проверьте сумму.'};
   return {fee,slot,date,route:q.route,payment:b.payment,paymentLabel:paymentOption(paymentCfg,b.payment)[0],
     workerPayment:onReceipt(b.payment)?'qr_cash':'online',
     onecPaymentForm:previous?previous.onecPaymentForm:settings.onecPaymentForms?.[b.payment]};
@@ -88,8 +91,8 @@ function create(source,env){
   }
   return {
     async settings(){return (await source(read)).settings},
-    async quote(b){
-      if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(b.goods)||Number(b.goods)<=0||!addressValid(b))return {error:'Проверьте адрес и сумму.'};
+    async quote(b,{pending=false}={}){
+      if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(b.goods)||!pending&&Number(b.goods)<=0||!addressValid(b))return {error:'Проверьте адрес и сумму.'};
       const {settings,zones}=await source(read);
       const address=settings.delivery?.enabled?await geo.locate(b,zones):null;
       const q=compute(settings,zones,{method:'courier',city:b.city,street:b.street},Number(b.goods),address);

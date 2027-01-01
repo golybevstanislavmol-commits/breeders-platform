@@ -13,7 +13,10 @@
     const sameBook = old.elements.namedItem('addressVersion')?.value === form.elements.namedItem('addressVersion')?.value;
     if (radio && (sameBook || selected === 'new')) {
       // An imported address without a city is selectable only while editing.
-      if (old.elements.namedItem('addr_edit')?.value === '1') radio.disabled = false;
+      if (old.elements.namedItem('addr_edit')?.value === '1') {
+        radio.disabled = false;
+        if (sameBook) form.dataset.savedAddress = old.dataset.savedAddress || '';
+      }
       radio.checked = true;
       // Only an untouched city in a blank new address follows the warehouse.
       // A saved address, manual locality or partially entered street stays put.
@@ -53,6 +56,7 @@
     window.deskPhone?.bind(form);
     const {base, delivery = '', free = ''} = form.dataset;
     const goods = Number(form.dataset.goods);
+    const pending = form.dataset.pending === '1';
     const field = name => form.elements.namedItem(name);
     const el = id => form.querySelector('#df-' + id);
     const submit = form.querySelector('.df-submit');
@@ -85,7 +89,12 @@
       const row = radio => radio.closest('.addr-item');
       const first = () => book.querySelector('.addr-item input:not([data-missing-city])');
       const fresh = book.querySelector('[value=new]');
-      let previous = selected().matches('.addr-item input:not([data-missing-city])') ? selected() : first();
+      const valid = [...book.querySelectorAll('.addr-item input:not([data-missing-city])')];
+      // Opening the editor temporarily checks its radio. Keep the last actual
+      // selection, including through a warehouse change, for cancellation.
+      let previous = valid.find(input => input.value === form.dataset.savedAddress) ||
+        (valid.includes(selected()) ? selected() : first());
+      form.dataset.savedAddress = previous?.value || '';
       const entry = item => JSON.parse(item.querySelector('[data-edit-address]').dataset.a);
       function updateNotice() {
         editor.querySelector('[data-address-info]').textContent = field('who')?.checked ?
@@ -115,7 +124,10 @@
         closeHints?.();
         const item = row(radio);
         const values = item ? entry(item) : {city:book.dataset.city};
-        if (item && values.city) previous = radio;
+        if (!edit && item && values.city) {
+          previous = radio;
+          form.dataset.savedAddress = radio.value;
+        }
         radio.disabled = false;
         radio.checked = true;
         field('addr_edit').value = edit ? '1' : '0';
@@ -235,14 +247,14 @@
       if (pickup) closeHints?.();
       const routed = dynamic && !pickup;
       const quote = calculator && calculator.sync(routed, goods);
-      const fee = pickup ? 0 : routed ? quote?.price ?? null :
+      const fee = pickup ? 0 : pending ? null : routed ? quote?.price ?? null :
         free !== '' && goods >= Number(free) ? 0 : delivery === '' ? null : Number(delivery);
       field('expected_delivery').value = fee == null ? '' : String(fee);
       el('method').textContent = pickup ? 'Самовывоз' : 'Доставка';
-      el('fee').textContent = routed ? quote?.caption || 'Обновите страницу' :
+      el('fee').textContent = pending && !pickup ? 'После расчёта товаров' : routed ? quote?.caption || 'Обновите страницу' :
         fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
-      el('caption').textContent = fee == null ? 'Без доставки' : 'Итого';
-      el('amount').textContent = money((Math.round(goods * 100) + Math.round((fee || 0) * 100)) / 100);
+      el('caption').textContent = pending ? 'Товары с ценой' : fee == null ? 'Без доставки' : 'Итого';
+      el('amount').textContent = pending && !goods ? 'Цена уточняется' : money((Math.round(goods * 100) + Math.round((fee || 0) * 100)) / 100);
       submit.disabled = routed && !quote?.ready;
     }
     form.addEventListener('change', event => {

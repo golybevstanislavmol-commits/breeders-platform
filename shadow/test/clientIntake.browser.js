@@ -217,12 +217,14 @@ test('Покупатели V2 в браузере',async t=>{
   for(const width of [390,1440])await t.test('Менеджер оформляет заказ с ценами новому покупателю · '+width,async()=>{
     const manager=await page(width);
     await login(manager,phone(2),password);
-    await navigate(manager,'.ll-welcome a[href="'+base+'"]');
+    await navigate(manager,'a[href="'+base+'"]:visible');
     const customer=phone(width),name=width===390?'Клиент мобильный':'Клиент настольный';
     const by=selector=>manager.locator(selector);
     await by('#df-client').fill(customer);
     await by('#df-create').click();
     assert.equal((await by('#df-new [name=phone]').inputValue()).replace(/\D/g,''),customer.slice(1));
+    const kind=width===390?'owner':'breeder';
+    await by('#df-new [name=kind]').selectOption(kind);
     await by('#df-new [name=name]').fill(name);
     await by('[name=orderWarehouse]').selectOption(warehouse);
     await by('[name=city]').fill('Москва');
@@ -236,7 +238,9 @@ test('Покупатели V2 в браузере',async t=>{
     await by('.df-submit:enabled').waitFor();
     assert.doesNotMatch(await by('form.df').innerText(),/заявк|одобрени/iu);
     assert.equal((await by('#df-amount').innerText()).replace(/\s/g,''),'550,15₽');
-    const wait=manager.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===base+'/new');
+    // The first order also boots the isolated in-memory checkout worker.
+    // Use the real submit timeout, keeping the 10 s limit for UI actions.
+    const wait=manager.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===base+'/new',{timeout:30000});
     await by('.df-submit').click();
     const saved=await wait;
     if(!saved.ok())assert.fail((await saved.json()).error);
@@ -247,6 +251,8 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(+record.total,550.15);
     const card=await one('SELECT * FROM v2.desk_clients WHERE phone=$1',[customer]);
     assert.equal(card.manager,2);
+    assert.equal(card.kind,kind);
+    assert.equal(record.details.kind,kind);
     assert.equal(record.buyerSubject,'u'+card.id);
     assert.equal(history.current().cards.get(card.id).name,name);
     assert.equal(history.current().users.has(card.id),false);

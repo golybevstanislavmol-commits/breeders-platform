@@ -128,3 +128,23 @@ test('Смена тарифа, маршрута или формы оплаты �
   const fresh={settings:await service.settings(),pickup};
   assert.equal((await service.validate(point,1500,fresh)).onecPaymentForm,'Наличная');
 });
+
+test('Минимум и цена доставки уточняются только для заказа клиента с неполной ценой',async()=>{
+  const {service}=fixture({},route);
+  const entry={settings:await service.settings(),customer:true,pending:true,pickup};
+  const body={...courier,date:moscowDay(1),expected_delivery:''};
+  const {quote}=await service.quote({...courier,goods:'0'},{pending:true});
+  assert.equal(quote.belowMinimum,true);
+  assert.equal(quote.dates.length,3);
+  for(const subtotal of [0,499.95]){
+    const checked=await service.validate(body,subtotal,entry);
+    assert.equal(checked.fee,null);
+    assert.equal(checked.route,route.name);
+    assert.equal((await service.validate(point,subtotal,entry)).fee,0);
+    assert.ok((await service.validate(body,subtotal,{...entry,customer:false})).error);
+    assert.ok((await service.validate(body,subtotal,{...entry,pending:false})).error);
+    for(const changes of [{street:''},{payment:'wrong'},{orderWarehouse:'СПБ'},{date:''}]){
+      assert.ok((await service.validate({...body,...changes},subtotal,entry)).error);
+    }
+  }
+});

@@ -86,7 +86,7 @@ test('Только авторизованный администратор мо�
       await request('/profile',303,{token:current,action:'save',orderWarehouse:'Варшавка',order_manager:'1:0'});
       assert.match((await request('/profile')).html,/value="Варшавка" selected/);
       const key=form.html.match(/name="key" value="([^"]+)"/)[1];
-      const draft=await request('/manager/v2-orders/new',200,{token:current,key,subject:'new',
+      const draft=await request('/manager/v2-orders/new',200,{token:current,key,subject:'new',kind:'breeder',
         phone:'+79000000009',name:'Новый покупатель',order_manager:'1:0',orderWarehouse:'Варшавка',
         method:'courier',city:'Москва',street:'Мира, 12',payment:'qr_cash',
         lines:JSON.stringify([{id:11,qty:1,sku:'S',price:109}])});
@@ -123,7 +123,8 @@ test('Обычные действия покупателя из зеркала, 
   await request('/shop-city',303,{token:page.token,orderWarehouse:'СПБ',returnTo:'/catalog'});
   assert.match((await request('/catalog')).html,/<option value="СПБ" selected>Санкт-Петербург/);
   assert.match(page.html,/Заказ № 7/);
-  assert.doesNotMatch(page.html,/Создан в Shadow|Посторонний|Повторить заказ/);
+  assert.doesNotMatch(page.html,/Создан в Shadow|Посторонний|value="repeatPurchase"/);
+  assert.match(page.html,/href="\/purchases\?order=7#repeat"/);
   const orders=await request('/purchases');
   assert.match(orders.html,/href="\/purchases\?order=7"/);
   const detail=await request('/purchases?order=7');

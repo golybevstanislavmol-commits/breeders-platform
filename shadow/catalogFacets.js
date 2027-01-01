@@ -207,6 +207,16 @@ function create(docs,visible,config){
     }
     return result;
   }
+  // The smart parser returns names, whereas an XML checkbox posts a
+  // literal feed code. Canonicalise once, before counting and rendering,
+  // so removing the checked option cannot leave a hidden brand constraint.
+  function storefrontFilters(f){
+    if(!brandField||!defs[brandKey]||!f.brand?.length)return f;
+    const {tokens}=dynamic.get(brandKey);
+    const codes=f.brand.map(label=>tokens.get(label)?.[0]);
+    if(!codes.every(code=>brandField.allowed(code,false)))return f;
+    return {...f,brand:[],[brandKey]:[...new Set([...(f[brandKey]||[]),...codes])]};
+  }
   function searchDefs(f){
     // A hidden brand filter still allows a direct brand link via the old
     // brand query key. Match the XML label, never the possibly stale DB one.
@@ -236,7 +246,7 @@ function create(docs,visible,config){
     }
     return f;
   }
-  return {settings,configure,parse,standard,details,labels,visibleGroups,departmentOptions,productNavigation,searchDefs,xml,
+  return {settings,configure,parse,standard,details,labels,visibleGroups,departmentOptions,productNavigation,storefrontFilters,searchDefs,xml,
     get defs(){return defs},get filters(){return ordered}};
 }
 module.exports={create,featureKey,publicFeatures};

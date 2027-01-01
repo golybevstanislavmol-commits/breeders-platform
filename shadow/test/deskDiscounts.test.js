@@ -69,14 +69,14 @@ test('Заказ менеджера. Скидка по роли из профи�
     delivery.push(goods);
     return {workerPayment:'qr_cash',payment:'qr_cash',fee:0};
   }};
-  async function run(subject,lines,campaigns=discounts){
+  async function run(subject,lines,campaigns=discounts,kind='breeder'){
     form.page(options,session);
     const key=Array.from(session.forms.keys()).at(-1);
-    const b={key,subject,kind:'breeder',orderWarehouse:'Варшавка',method:'pickup',point:'0',payment:'qr_cash',
+    const b={key,subject,kind,name:'Новый клиент',phone:'+79000000009',orderWarehouse:'Варшавка',method:'pickup',point:'0',payment:'qr_cash',
       who:'me',order_manager:'7:1',lines:JSON.stringify(lines)};
     let order;
     const result=await form.submit({b,session,sid:randomUUID(),desk,checkout:worker,snapshot,valid:()=>true,
-      discounts:campaigns,orderAccess:{},store:{profiles:new Map()},orders:{submit:async ctx=>{
+      discounts:campaigns,orderAccess:{},store:{profiles:new Map(),currentOrders:()=>[]},orders:{submit:async ctx=>{
         order=ctx.record;
         return {path:'/saved'};
       }}});
@@ -95,6 +95,12 @@ test('Заказ менеджера. Скидка по роли из профи�
     assert.equal(o.total,(unit*3+801777)/100);
     assert.equal(delivery.at(-1),o.total);
   }
+  desk.buyers.clients=async()=>({conflict:false});
+  const first=await run('new',[{...priced,discountPercent:10}],discounts,'owner');
+  assert.equal(first.details?.kind,'owner',first.error);
+  assert.equal(first.total,272.85);
+  assert.ok((await run('new',[{...priced,discountPercent:20}],discounts,'owner')).productChange);
+  assert.match((await run('new',[priced],discounts,'manager')).error,/тип клиента/);
   for(const [amount,unit] of [['90,01',9001],['101.05',10105]]){
     const o=await run('u27',[{...priced,customPrice:amount}]);
     assert.ok(o.items,o.error);

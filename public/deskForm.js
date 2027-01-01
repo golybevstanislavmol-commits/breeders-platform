@@ -923,6 +923,18 @@
   const offers = shadow?null:window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
   const notes = window.deskNotes?.(form,edit||trialEdit);
   let selectedPhone = '', selectedName = '', buyerLookup, priceKind = '';
+  function setPriceKind(kind, reset = false) {
+    if (kind === priceKind && !reset) return;
+    priceKind = kind;
+    // Preserve the search and filters when the selected buyer or their role changes.
+    if (el('products').hasChildNodes()) clearProducts(false);
+  }
+  if (shadow) field('kind')?.addEventListener('change', () => {
+    if (field('subject').value !== 'new') return;
+    setPriceKind(field('kind').value);
+    show('kennels', priceKind === 'breeder');
+    renderCart();
+  });
   function selectClient(c, matched = false) {
     buyerLookup?.reset();
     selectedName = c?.name?.trim() || '';
@@ -932,12 +944,10 @@
     const fresh = c?.subject === 'new';
     const previousPending=awaitingApproval;
     awaitingApproval=!!c?.pending;
-    const nextKind=shadow&&c&&!trialEdit&&!awaitingApproval?(c.kind==='owner'?'owner':'breeder'):'';
-    if (shadow && (nextKind !== priceKind || previousPending !== awaitingApproval)) {
-      priceKind=nextKind;
-      // Old cards can be kept in a closed picker. Preserve the search and
-      // filters, but do not show another customer's prices on reopening.
-      if (el('products').hasChildNodes()) clearProducts(false);
+    if (shadow) {
+      const nextKind = fresh ? field('kind').value : c && !trialEdit && !awaitingApproval ?
+        (c.kind === 'owner' ? 'owner' : 'breeder') : '';
+      setPriceKind(nextKind, previousPending !== awaitingApproval);
     }
     show('pending',awaitingApproval);
     field('subject').value = c?.subject || '';
@@ -960,7 +970,7 @@
     show('missing', needsName);
     if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = trialEdit ? form.dataset.kennel||'' : '';
-    show('kennels', !!c && !c.stopped && !c.kennel?.trim());
+    show('kennels', !!c && !c.stopped && !c.kennel?.trim() && (!shadow || !fresh || priceKind === 'breeder'));
     el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
     if(shadow&&c&&!fresh&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
       const area=el('selected').querySelector('.df-info');
@@ -971,15 +981,37 @@
           const data=await request('/history',{method:'POST',body});
           if(!history.isConnected)return;
           const choices=node('div','df-results');
-          for(const row of data.items){
-            const a=node('a','df-match',[row.label,row.day,'Повторить заказ'].filter(Boolean).join(' · '));
-            a.href=base+'/new?'+new URLSearchParams({repeat:row.ref,subject:c.subject});
-            a.addEventListener('click',event=>{
-              if(cart.size&&!confirm('Заменить текущий состав товарами из прошлого заказа?'))event.preventDefault();
-            });
-            choices.append(a);
+          const date=node('select');
+          date.setAttribute('aria-label','Дата прошлого заказа');
+          date.append(new Option('Все даты · '+data.items.length,''));
+          for(const day of new Set(data.items.map(r=>r.day).filter(Boolean)))date.append(new Option(day,day));
+          function list(){
+            const rows=date.value?data.items.filter(row=>row.day===date.value):data.items;
+            choices.replaceChildren();
+            choices.scrollTop=0;
+            if(!rows.length)choices.textContent='Нет заказов для повтора.';
+            let start=0;
+            function more(){
+              const batch=rows.slice(start,start+20);
+              start+=batch.length;
+              for(const row of batch){
+                const a=node('a','df-match',[row.label,row.day,'Повторить заказ'].filter(Boolean).join(' · '));
+                a.href=base+'/new?'+new URLSearchParams({repeat:row.ref,subject:c.subject});
+                a.addEventListener('click',event=>{
+                  if(cart.size&&!confirm('Заменить текущий состав товарами из прошлого заказа?'))event.preventDefault();
+                });
+                choices.append(a);
+              }
+              if(start<rows.length)choices.append(button('Показать ещё · '+(rows.length-start),event=>{
+                event.currentTarget.remove();
+                more();
+              }));
+            }
+            more();
           }
-          if(!data.items.length)choices.textContent='Нет заказов для повтора.';
+          date.addEventListener('change',list);
+          list();
+          if(date.options.length>2)history.before(date);
           history.replaceWith(choices);
         }catch{history.disabled=false;history.textContent='Загрузить заказы ещё раз'}
       });
@@ -997,7 +1029,7 @@
     }
     loadAddresses(c);
     if (fresh) {
-      field('name').focus();
+      (shadow ? field('kind') : field('name')).focus();
       buyerLookup?.check();
     }
     if(shadow)renderCart();

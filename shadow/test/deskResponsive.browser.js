@@ -64,6 +64,9 @@ for(const alias of [null,'manager','lead'])test(
         const conflict=require('../deskPhone').normalize(phone)===client.phone;
         return route.fulfill({json:{items:conflict?[client]:[],conflict}});
       }
+      if(path===base+'/history')return route.fulfill({json:{items:Array.from({length:41},(_,i)=>({
+        ref:'a'+(i+1),day:i===40?'31.12.2026':'01.01.2027',label:'№ '+(i+1)
+      }))}});
       if(path===base+'/addresses/suggest')return route.fulfill({json:{choices:[]}});
       if(path===base+'/quote'){
         const body=new URLSearchParams(req.postData());
@@ -202,6 +205,22 @@ for(const alias of [null,'manager','lead'])test(
     assert.equal(posted.at(-1).get('expected_delivery'),'125.25');
     await page.goto(origin+base);
   });
+  if(!alias)await t.test('Дата прошлого заказа и догрузка после 40 позиций без повторного поиска',async()=>{
+    await page.goto(origin+base);
+    await page.getByText('Выбрать прошлый заказ',{exact:true}).click();
+    await by('#df-selected .df-results a').first().waitFor();
+    assert.equal(await by('#df-selected .df-results a').count(),20);
+    for(let i=0;i<2;i++)await page.getByText(/Показать ещё ·/).click();
+    assert.equal(await by('#df-selected .df-results a').count(),41);
+    const selector=by('#df-selected select');
+    for(const width of [390,1440]){
+      await resize(width);
+      await selector.selectOption('31.12.2026');
+      assert.equal(await by('#df-selected .df-results a').count(),1);
+      assert.match(await by('#df-selected .df-results a').getAttribute('href'),/repeat=a41&subject=u27/);
+      await selector.selectOption('');
+    }
+  });
   if(!alias)await t.test('Клиент с покупками без кабинета сразу получает заказ с ценами и доставкой',async()=>{
     await page.goto(origin+base+'/new?repeat=a45388&subject='+guest.subject);
     await by('[name=order_manager]').selectOption('7:1');
@@ -241,6 +260,7 @@ for(const alias of [null,'manager','lead'])test(
     await by('#df-client').fill('89000000004');
     await by('#df-create').click();
     assert.equal(await by('#df-new [name=phone]').inputValue(),phone);
+    await by('#df-new [name=kind]').selectOption('breeder');
     await by('#df-new [name=name]').fill(name);
     await by('.desk-kennel summary').click();
     await by('[name=kennel_names]').fill(kennel);
@@ -271,7 +291,7 @@ for(const alias of [null,'manager','lead'])test(
     await by('.df-submit').click();
     await page.waitForURL(origin+'/saved');
     const order=posted.at(-1);
-    for(const [k,v] of Object.entries({subject:'new',name,phone,kennel_names:kennel,order_manager:'7:1',
+    for(const [k,v] of Object.entries({subject:'new',kind:'breeder',name,phone,kennel_names:kennel,order_manager:'7:1',
       orderWarehouse:warehouse,method:'courier',city:'Москва',street:'Мира, 12',payment:'online',expected_delivery:'300'}))
       assert.deepEqual(order.getAll(k),[v],k);
     assert.deepEqual(JSON.parse(order.get('lines')),[{id:priced.id,sku:priced.sku,qty:1,price:priced.price,seriesChoice:null}]);

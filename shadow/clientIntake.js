@@ -16,6 +16,7 @@ const conflict='Телефон уже используется. Найдите �
 const changed='Данные заявки изменились. Обновите страницу.';
 const renew='Вернитесь к анкете и подтвердите согласие на обработку персональных данных в текущей редакции.';
 const clean=(v,n)=>typeof v==='string'&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v)?v.trim():'';
+const pendingCount="SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL";
 const fields='id,phone,name,city,kennel,kind,pet,breeds,status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
 
 async function install(db){
@@ -113,7 +114,7 @@ async function insertGuest(db,{phone,name,city,kennel,kind,manager,actor,key}){
 }
 async function fromOrder(db,{session,buyer,record,key},env){
   const who=await staff(db,session,env);
-  check(buyer?.fresh===true&&buyer.id===null&&buyer.kind==='breeder'&&record?.buyerSubject==='new'&&
+  check(buyer?.fresh===true&&buyer.id===null&&shopper(buyer.kind)&&record?.buyerSubject==='new'&&
     !record.draft&&record.details?.kind===buyer.kind&&record.buyer===buyer.name&&
     record.details.buyer_phone===buyer.phone,changed);
   const d=record.details;
@@ -271,15 +272,20 @@ function create({connect,env,archiveService,sms}){
   async function count(session){
     return run(async db=>{
       await staff(db,session,env,true);
-      return (await one(db,"SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL")).n;
+      return (await one(db,pendingCount)).n;
     });
   }
-  async function list(session){
+  async function list(session,page=1){
+    const size=100;
+    check(Number.isSafeInteger(page)&&page>0&&page<=9999999,changed);
     return run(async db=>{
-      const who=await staff(db,session,env,true),managers=await employees(db,who);
-      const rows=(await db.query(`SELECT ${fields},user_id FROM v2.client_applications
-        WHERE status='pending' AND verified_at IS NOT NULL ORDER BY created_at,id LIMIT 100`)).rows;
-      return rows.map(row=>({...row,managers,match:possible(row,managers)}));
+      const who=await staff(db,session,env,true);
+      const {rows}=await db.query(`SELECT ${fields},user_id,count(*) OVER()::int AS total
+        FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL
+        ORDER BY created_at,id LIMIT $1 OFFSET $2`,[size,(page-1)*size]);
+      const total=rows[0]?.total||0;
+      const managers=total?await employees(db,who):[];
+      return {total,pages:Math.ceil(total/size),rows:rows.map(row=>({...row,managers,match:possible(row,managers)}))};
     });
   }
   async function decide(session,{id,action,manager,confirmMatch,comment}){
@@ -329,4 +335,4 @@ function create({connect,env,archiveService,sms}){
   }
   return {createGuest,profile,submit,requestSms,verifySms,list,count,decide};
 }
-module.exports={install,create,fromOrder,nextId};
+module.exports={install,create,fromOrder,nextId,pendingCount};

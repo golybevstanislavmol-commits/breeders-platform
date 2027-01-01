@@ -292,7 +292,10 @@ test('Настоящий изолированный V2 рассчитывает 
 });
 
 async function repeatForm(go){
-  const history=(await go('/purchases')).body;
+  const list=(await go('/purchases')).body;
+  assert.match(list,/href="\/purchases\?order=t1#repeat"/);
+  assert.doesNotMatch(list,/value="repeat"/);
+  const history=(await go('/purchases',null,'t1')).body;
   const key=history.match(/name="key" value="([^"]+)"/)?.[1];
   assert.ok(key);
   assert.match(history,/value="repeat">Повторить заказ/);
@@ -340,7 +343,11 @@ test('При исчезновении цены повтор берёт ту же
     const cart=(await go('/cart')).body;
     assert.equal(session.shop.lines.get(11).unit,null);
     assert.match(cart,/Цену уточнит менеджер/);
-    assert.doesNotMatch(cart,/1\s034,25 ₽|href="\/checkout"/);
+    assert.doesNotMatch(cart,/1\s034,25 ₽/);
+    assert.match(cart,/href="\/checkout"/);
+    const quote=await review();
+    assert.equal((await go('/checkout',quote)).location,'/purchases');
+    assert.equal(session.shop.history[0].items[0].unit,null);
   }
 });
 
@@ -595,4 +602,32 @@ test('Старая вкладка оформления не восстанавл
   assert.equal(book.remember(personal,addressVersion,home),false);
   book.seed(personal,[home]);
   assert.deepEqual(personal.addresses,[]);
+});
+
+test('Возврат удалённого товара ограничен по времени и не переносится при повторном открытии',async()=>{
+  const {go,add,session}=fixture();
+  await add();
+  await go('/cart',{action:'remove',id:'11'});
+  const item=session.shop.undo.removed.get(11);
+  assert.match((await go('/cart')).body,/Можно вернуть до \d\d:\d\d МСК/);
+  item.until=Date.now()-100;
+  assert.doesNotMatch((await go('/cart')).body,/Можно вернуть|value="undo"/);
+  assert.equal((await go('/cart',{id:'11',key:item.key,action:'undo'})).status,409);
+  assert.equal(size(session),0);
+});
+
+test('Подтверждение актуальной цены не позволяет подменить её в запросе из открытой карточки',async()=>{
+  for(const seenPrice of ['', '1']){
+    const {go,add,session,review,p}=fixture();
+    assert.equal((await add({seenPrice:'1.10'})).status,400);
+    assert.equal((await add({seenPrice})).status,303);
+    assert.equal(session.shop.lines.get(11).unit,p[session.role]);
+    assert.equal((await go('/checkout')).status,409);
+    const {body}=await go('/cart');
+    const key=body.match(/name="review" value="([^"]+)"/)[1];
+    assert.match(body,/Принять новые цены/);
+    assert.equal((await go('/cart',{action:'accept',review:key})).status,303);
+    assert.equal((await go('/checkout',{...await review(),seenPrice})).status,400);
+    assert.equal(session.shop.lines.get(11).unit,p[session.role]);
+  }
 });

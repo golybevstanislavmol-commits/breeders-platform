@@ -91,6 +91,11 @@ function stateOf(kind,query,result){
     if(other)next.delete(other);
     if(!next.get('q')&&next.get('sort')==='relevance')next.delete('sort');
     if(key==='q'||chips.length===1){next.delete('qs');next.delete('fix')}
+    else if((key==='brand'||parent?.label==='Бренд')&&next.has('qs')){
+      if(next.has('q'))next.set('qs',next.get('q'));
+      else next.delete('qs');
+      next.delete('fix');
+    }
     return url(next);
   }
   return {params,chips,without};
@@ -209,7 +214,7 @@ function filters(result,params,kind,stocks,buyer,draft){
 }
 // Catalogue fragments replace the same buyer header used by full pages.
 const hasShopHeader=({role,profile})=>shopper(role)&&profile?.role===role;
-function searchTools({kind,city,warehouseId},q='',repeat=''){
+function searchTools({kind,city,warehouseId},q=''){
   const search=html`<div class="dc-top">
     <form class="dc-search" role="search" action="/catalog" method="get" autocomplete="off">
       ${input('kind',kind)}
@@ -223,13 +228,13 @@ function searchTools({kind,city,warehouseId},q='',repeat=''){
     </form>
   </div>`;
   if(city===undefined)return search;
-  return html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}${repeat}</div>`;
+  return html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}</div>`;
 }
 function searchBox(ctx,q){
   const {kind,profile,token,snapshot}=ctx;
   if(!hasShopHeader(ctx))return searchTools({kind},q);
   const counts=shop.counts(profile,snapshot);
-  const tools=searchTools(ctx,q,repeatOrder(ctx));
+  const tools=searchTools(ctx,q);
   return require('./view').helpers.header(kind,token,ctx.favoritesPage?'favorites':'catalog',counts,tools);
 }
 function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId}){
@@ -321,14 +326,15 @@ function productActions(ctx){
   const fields=html`${tokenField(token)}${input('kind',kind)}`;
   return function actions(p){
     const price=priceOf(p);
-    const allow=buyer&&profile&&token&&!readOnly&&p.linked&&price&&!snapshot.stale&&
+    const allow=buyer&&profile&&token&&!readOnly&&p.linked&&(price||p.manualPrice===true)&&!snapshot.stale&&
       (kind!=='owner'||!snapshot.priceState||snapshot.priceState==='ready');
     const has=allow&&profile.favorites?.includes(p.id);
     const row=cart?.lines?.get(p.id);
-    const changed=row&&(row.sku!==p.sku||row.pack!==p.pack||row.unit!==price||row.name!==p.name);
+    const changed=row&&(row.needsReview||row.sku!==p.sku||row.pack!==p.pack||row.unit!==price||row.name!==p.name);
     const grams=/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
+    const seen=input('seenPrice',price??'');
     const qty=html`<form class="dc-step" method="post" action="/cart">
-      ${fields}${input('id',p.id)}${input('qty',row?.qty)}
+      ${fields}${seen}${input('id',p.id)}${input('qty',row?.qty)}
       <button name="action" value="less" aria-label="Уменьшить количество, арт. ${p.sku}">−</button>
       <b>${row?.qty}</b><button name="action" value="more" aria-label="Увеличить количество, арт. ${p.sku}" ${row?.qty>=999&&'disabled'}>+</button>
     </form>`;
@@ -338,7 +344,7 @@ function productActions(ctx){
         <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
         <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
       </div>`}
-      <div class="dc-cost"><strong>${p.discount?.conditional&&'от '}${price?rub(price):'Уточнить цену'}</strong>
+      <div class="dc-cost"><strong>${p.discount?.conditional&&'от '}${price?rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену'}</strong>
         ${p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
         ${!ctx.detail&&p.discount?.conditional&&html`<small class="dc-conditions">${coverage(p.discount)}</small>`}
         ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
@@ -348,8 +354,8 @@ function productActions(ctx){
           <button name="action" value="favorite" aria-pressed="${String(!!has)}" title="${has?'Удалить из избранного':'В избранное'}"
             aria-label="${has?'Удалить из избранного':'В избранное'} · ${p.sku}">${icon('heart',20)}</button>
         </form>
-        ${changed?html`<span class="dc-changed">Проверить корзину</span>`:row?qty:html`
-          <form class="dc-add" method="post" action="/cart/add">${fields}
+        ${changed?html`<a class="dc-changed" href="/cart">Проверить корзину</a>`:row?qty:html`
+          <form class="dc-add" method="post" action="/cart/add">${fields}${seen}
             <button name="id" value="${p.id}" aria-label="В корзину · ${p.sku}">${icon('shopping-basket',18)}В корзину</button>
           </form>`}`}
     </div>`;
@@ -394,7 +400,7 @@ function products(ctx,preferSaved=false){
           ${detail?html`<h1 tabindex="-1">${title(item)}</h1>`:html`
             <h2><a href="${href}" data-dc-link>${item.brand&&html`<b>${item.brand}</b> `}${productName(item)}</a></h2>`}
           <div class="dc-sku">${[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · ')}
-            ${detail&&item.discount&&(item.discount.rates||[item.discount]).map(promotion)}</div>
+            ${detail&&promotions(item)}</div>
           ${stock(item,stocks,ctx.warehouse,ctx.expiry)}
           ${actions(item)}
           ${detail&&html`<div class="dc-description">
@@ -416,13 +422,8 @@ function products(ctx,preferSaved=false){
     </article>`;
   };
 }
-function repeatOrder({profile,kind,token,snapshot,readOnly}){
-  const last=!readOnly&&snapshot&&!snapshot.stale&&shop.last(profile);
-  if(!last||last.mirrored&&!last.canRepeat)return '';
-  return html`<form class="dc-repeat" method="post" action="/cart">${tokenField(token)}${input('kind',kind)}
-    ${require('./customerHistory').repeatFields(last)}
-    <button name="action" value="${last.mirrored?'repeatPurchase':'repeat'}">${icon('rotate-ccw',16)} Купить снова</button>
-  </form>`;
+function promotions(p){
+  return p.discount&&(p.discount.rates||[p.discount]).map(promotion);
 }
 function action({snapshot,profile,role,token,id,detail=false}){
   if(!shopper(role)||profile?.role!==role||!token)return html``;
@@ -432,6 +433,7 @@ function action({snapshot,profile,role,token,id,detail=false}){
   return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"
     data-cart-count="${counts.cart}" data-cart-total="${counts.total}" data-favorites-count="${counts.favorites}">
     ${p&&productActions(ctx)(p)}
+    ${p&&detail&&promotions(p)}
   </div>`;
 }
 function detailView(ctx,availability){
@@ -485,7 +487,7 @@ function favoritesView(ctx){
   // the same product, even if the latter happens to be in the cart.
   for(const id of ids){
     const p=byId.get(id);
-    if(p?.linked&&priceOf(p))visible.push(p);
+    if(p?.linked&&(priceOf(p)||p.manualPrice===true))visible.push(p);
     else unavailable.push(id);
   }
   return html`${searchBox(ctx,'')}

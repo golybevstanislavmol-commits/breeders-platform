@@ -56,6 +56,7 @@
  .ll-page main{padding-block:8px 46px}
  .ll-page .role-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
  .ll-home-columns{grid-template-columns:minmax(0,2.54fr) minmax(300px,1fr)}
+ .ll-home-columns:not(:has(aside)){grid-template-columns:minmax(0,1fr)}
  .ll-home-columns>aside{border-left:1px solid var(--line);padding-left:clamp(18px,1.9vw,30px)}
  .ll-page .cab-team h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
  .ll-page .ll-dash,.ll-page .cab-application{max-width:900px;gap:20px}
@@ -85,6 +86,8 @@
 
 @media(width < 1024px){
  .ll-home{max-width:790px;margin:auto}
+ /* The fixed navigation already offers these actions on compact screens. */
+ .ll-home:not([data-home=applicant]) .ll-welcome a,.ll-page .cab-team .cab-create{display:none}
  .ll-home .ll-home-columns h2{font-size:18px}
  .ll-home .ll-links a{padding-block:14px;font-size:15px;gap:12px}
  .ll-home .ll-links small{font-size:12.5px}

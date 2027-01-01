@@ -118,7 +118,7 @@ test('Скидка покупателя проходит через расчёт
 
   // Same worker, same catalogue. The temporary discounted price must be gone.
   expireAtCommit=false;
-  await accept(/<del>96,35 ₽<\/del> 107,05 ₽ × 1/);
+  await accept(/Ранее в корзине · 96,35 ₽<\/small>\s*<small>107,05 ₽ × 1/);
   const retry=await submit();
   assert.equal(retry.location,'/v2/orders/'+retry.key);
   const second=await one('SELECT items,total_cents FROM v2.orders WHERE id=102');

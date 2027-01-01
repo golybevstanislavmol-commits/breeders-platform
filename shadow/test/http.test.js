@@ -55,10 +55,10 @@ async function run(t){
       ...(body?{method:'POST',body:new URLSearchParams(body)}:{})});
     const html=await res.text();
     assert.equal(res.status,code,path);
-    assert.match(res.headers.get('cache-control'),/no-store/);
+    assert.match(res.headers.get('cache-control'),path==='/deskPhone.js'?/private, no-cache/:/no-store/);
     assert.match(res.headers.get('content-security-policy'),/default-src 'none'/);
     if(html.includes('data-phone=')){
-      const nonce=html.match(/<script src="\/deskPhone\.js" nonce="([\w-]+)" defer><\/script>/)?.[1];
+      const nonce=html.match(/<script src="\/deskPhone\.js\?v=\d+" nonce="([\w-]+)" defer><\/script>/)?.[1];
       assert.ok(nonce&&nonce.length>=32);
       const policy=res.headers.get('content-security-policy');
       assert.ok(policy.includes("script-src 'nonce-"+nonce+"'"));
@@ -194,5 +194,23 @@ test('Логотип и значок вкладки доступны до вхо
       const fallback=await fetch(url+'/favicon.ico');
       assert.deepEqual(Buffer.from(await fallback.arrayBuffer()),body);
     }
+  }
+});
+
+test('Статика отмечена версией по содержимому. Личные страницы и старые URL не сохраняются надолго',async t=>{
+  const {url}=await run(t);
+  const response=await fetch(url+'/');
+  const path=(await response.text()).match(/href="(\/style.css\?v=\d+)"/)[1];
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const css=await fetch(url+path);
+  assert.equal(css.status,200);
+  assert.match(css.headers.get('cache-control'),/immutable/);
+  const tag=css.headers.get('etag');
+  assert.equal(path,'/style.css?v='+require('node:crypto').createHash('sha256').update(await css.text()).digest().readUIntBE(0,6));
+  assert.equal((await fetch(url+path,{headers:{'If-None-Match':tag}})).status,304);
+  for(const old of ['/style.css?v=123','/catalogClient.js']){
+    const legacy=await fetch(url+old);
+    assert.equal(legacy.status,200);
+    assert.match(legacy.headers.get('cache-control'),/no-cache/);
   }
 });

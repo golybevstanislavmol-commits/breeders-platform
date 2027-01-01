@@ -45,7 +45,12 @@ function order(index,e){
       name:e.manager||'Менеджер 1С'};
   }
   const id=row?.onec_manager_id??d?.onec_manager_id??doc?.managerId;
-  if(!Number.isSafeInteger(id)||id<1)return null;
+  if(!Number.isSafeInteger(id)||id<1){
+    // Until the desk has assigned a 1C manager, use only the verified buyer's
+    // current owner to group pricing orders. Never persist this as a 1C ID.
+    const u=e.pricing&&e.uid&&index?.cards?.get(e.uid);
+    return u?client(index,u):null;
+  }
   return staff(index?.managers?.get(id))||{key:'u'+id,name:e.manager||'Сотрудник недоступен'};
 }
 

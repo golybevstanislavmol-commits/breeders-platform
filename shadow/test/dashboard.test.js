@@ -8,7 +8,7 @@ function fixture(role) {
   const snapshot={readOnly:true,products:[{id:3,sku:'sample',name:'Корм & коты',pack:'4 кг',linked:true,owner:100,breeder:100},
     {id:4,sku:'manual',name:'Без цены',linked:true,owner:0,breeder:0}]};
   const ctx={profile,snapshot,cityNonce:'test-nonce',applicationBox:{get:()=>null},send:(code,body)=>({code,body}),redirect:to=>({to})};
-  return {profile,go:(path,b)=>show({...ctx,path,post:!!b,b}),
+  return {profile,snapshot,go:(path,b)=>show({...ctx,path,post:!!b,b}),
     form:()=>application({...ctx,session:profile,post:false}).body};
 }
 test('Выбор в клубе только заполняет анкету и не меняет роль',()=>{
@@ -22,7 +22,7 @@ test('Выбор в клубе только заполняет анкету и �
   assert.equal(profile.role,'applicant');
   assert.equal(go('/profile').code,403);
 });
-test('У владельца свой питомец, проверенные даты и избранные товары только с ценой',()=>{
+test('У владельца свой питомец, проверенные даты и избранные товары с обычной и ручной ценой',()=>{
   const {profile,go}=fixture('owner');
   const post=b=>go('/profile',b);
   assert.equal(post({action:'save',name:'<img>'}).code,422);
@@ -31,6 +31,7 @@ test('У владельца свой питомец, проверенные да
   assert.match(go('/account').body,/Феликс/);
   assert.doesNotMatch(go('/account').body,/Приглашённые семьи|Создать заказ/);
   assert.equal(post({action:'favorite',id:'4'}).code,422);
+  assert.match(go('/profile').body,/Автоматических напоминаний/);
   assert.equal(post({action:'favorite',id:'3'}).to,'/favorites');
   assert.match(go('/profile').body,/class="ll-favorites-count">1</);
   assert.doesNotMatch(go('/profile').body,/Корм &amp; коты|name="favoriteState"/);
@@ -46,6 +47,17 @@ test('У владельца свой питомец, проверенные да
   assert.match(go('/account').body,/03.03.2027 · Вакцинация/);
   post({action:'remove',id});
   assert.equal(post({action:'toggle',id}).code,422);
+});
+test('Сохранение в избранном доступно только для связанного товара с ручной ценой',()=>{
+  for(const role of ['owner','breeder']){
+    const {snapshot,profile,go}=fixture(role);
+    const item=snapshot.products[1],save=()=>go('/profile',{action:'favorite',id:String(item.id)});
+    item.manualPrice=true;item[role]=null;item.linked=false;
+    assert.equal(save().code,422);
+    item.linked=true;
+    assert.equal(save().to,'/favorites');
+    assert.deepEqual(profile.favorites,[item.id]);
+  }
 });
 test('Заводчик делится сохранённым приглашением, действия календаря недоступны',()=>{
   const {go,profile}=fixture('breeder');
@@ -90,7 +102,17 @@ test('В кабинете каждой роли один набор действ
     assert.equal(count(/<h1>/g),1,role);
     assert.equal(count(/class="ll-home"/g),1,role);
     assert.match(body,new RegExp('data-home="'+role+'"'));
-    assert.equal(count(/class="ll-links"/g),1,role);
+    assert.equal(count(/class="ll-links"/g),Number(role!=='applicant'),role);
+    for(const path of ['/account','/team','/','/applications','/tasks','/club','/application','/purchases']){
+      assert.ok(body.split('href="'+path+'"').length<=2,role+' repeats '+path);
+    }
+    if(roles.manager(role))assert.equal(body.split('href="/profile"').length,2);
+    if(role==='applicant'){
+      assert.match(body,/href="\/application"/);
+      assert.match(body,/href="\/club"/);
+      assert.match(body,/проверит главный менеджер/);
+      assert.doesNotMatch(body,/href="\/(catalog|cart)"/);
+    }
     assert.equal(count(/class="ll-find-order"/g),Number(roles.staff(role)),role);
     assert.equal(count(/class="ll-preview-roles"/g),Number(role==='admin'),role);
     assert.equal(count(/href="\/history\/report"/g),Number(['admin','lead'].includes(role)),role);
@@ -130,9 +152,10 @@ test('Кабинет покупателя показывает одно дейс
     receiving:'Самовывоз',total:100,items:[item,{...item,pack:'1 кг'}],reorder:[{p:item,qty:1}]}];
   const page=go('/account').body;
   assert.equal(page.split('class="shop-thumb"').length,2);
-  assert.equal(page.split('value="repeatPurchase"').length,2);
+  assert.equal(page.split('href="/purchases?order=11#repeat"').length,2);
+  assert.doesNotMatch(page,/value="repeatPurchase"/);
   assert.match(page,/Самовывоз/);
   assert.doesNotMatch(page,/Сайт ·|Архив 1С/);
   profile.readOnly=true;
-  assert.doesNotMatch(go('/account').body,/repeatPurchase/);
+  assert.doesNotMatch(go('/account').body,/repeatPurchase|#repeat/);
 });

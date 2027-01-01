@@ -86,6 +86,14 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
     return ()=>{stopped=true;clearTimeout(timer);return task};
   }
   async function submit({snapshot,...ctx}){
+    // An incomplete quote belongs to the authenticated buyer's order history.
+    // It cannot enter the KM counter, bank or dispatch queue before cutover.
+    if(ctx.channel==='shop'&&ctx.record?.items?.some(l=>l.unpriced&&l.unit==null)){
+      const auth=await connect(db=>ledger.transaction(db,()=>orderWriter.authorize(db,ctx,env)));
+      if(!ctx.current()||!require('./orderChanges').prepared({health:()=>last}))
+        throw Object.assign(Error('Проверьте условия оформления заказа.'),{public:true});
+      return require('./priceOrders').save(store,{...auth,key:ctx.key,record:ctx.record});
+    }
     if(!last.enabled)throw Object.assign(Error('Приём заказов ещё не открыт. Состав и выбранные товары сохранены в форме.'),{public:true});
     const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot),
       activeDiscounts:()=>require('./discountPrice').active(store)},env));

@@ -380,6 +380,13 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
           <label>Имя и фамилия для заказа<input name="buyer_name" required maxlength="120"></label>
         </fieldset>
         <fieldset id="df-new" hidden disabled>
+          ${cfg.shadow&&html`<label>Тип клиента
+            <select name="kind" required>
+              <option value="" disabled selected>Выберите тип клиента</option>
+              <option value="breeder">Заводчик</option>
+              <option value="owner">Владелец питомца</option>
+            </select>
+          </label>`}
           ${contacts('', {}, cfg.shadow)}
           <div id="df-buyer-lookup" class="df-lookup" role="status" tabindex="-1" hidden></div>
         </fieldset>`}

@@ -74,7 +74,7 @@ async function check({desk,status,catalog,access}){
     const selector=html.match(/<select name="orderWarehouse"[^>]*>([\s\S]*?)<\/select>/)?.[1];
     const [first,second]=stores.filter(id=>selector?.includes('value="'+id+'"'));
     ensure(token&&second&&html.includes('id="df-picker-open"')&&html.includes('id="df-product"')&&
-      html.includes('id="df-filters"')&&html.includes('</span>Менеджер</a>'));
+      html.includes('id="df-filters"')&&html.includes('</span>Менеджер</span>'));
 
     const products=(name,params)=>visit(name,base+'/products?'+new URLSearchParams({
       browse:'1',sort:'popular',q:'',...params

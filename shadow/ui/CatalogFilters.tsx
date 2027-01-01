@@ -60,7 +60,7 @@ function findGroups(input: HTMLInputElement) {
   const groups = input.form!.querySelectorAll<HTMLElement>('.dc-filter-body>details');
   const term = normalize(input.value);
   for (const group of groups) group.hidden = !normalize(get(group, 'summary>span').textContent).includes(term);
-  get(input.form!, '.dc-find-empty').hidden = !Array.from(groups).some(group => !group.hidden);
+  get(input.form!, '.dc-find-empty').hidden = Array.from(groups).some(group => !group.hidden);
 }
 
 function refreshGroups(form: HTMLFormElement, doc: HTMLElement) {
@@ -118,11 +118,14 @@ function refreshGroups(form: HTMLFormElement, doc: HTMLElement) {
 }
 
 function resetFilters(form: HTMLFormElement) {
+  // A SKU search can also leave no facets. In that case preserving the
+  // query would immediately return the same empty sheet after a reset.
+  const keepQuery = !form.querySelector('.dc-filter-empty');
   for (const field of form.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select')) {
     if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = false;
     else if (field instanceof HTMLInputElement && field.type === 'range')
       field.value = field === field.parentElement!.firstElementChild ? field.min : field.max;
-    else if (field.name !== 'kind' && field.name !== 'q') field.value = '';
+    else if (field.name !== 'kind' && !(keepQuery && field.name === 'q')) field.value = '';
   }
   const q = form.querySelector<HTMLInputElement>('[name=q]');
   const qs = form.querySelector<HTMLInputElement>('[name=qs]');

@@ -5,6 +5,13 @@
 .dc-filters summary{list-style:none;cursor:pointer}
 .dc-filters summary::-webkit-details-marker{display:none}
 .dc-filter-body>details{border-top:1px solid var(--dc-line)}
+.dc-filter-empty{display:grid;justify-items:center;gap:12px;padding:28px 0 14px;text-align:center;overflow-wrap:anywhere}
+.dc-filter-empty svg{box-sizing:content-box;padding:13px;border-radius:50%;background:var(--dc-soft);color:var(--dc-accent)}
+.dc-filter-empty strong{font-size:18px}
+.dc-filter-empty div{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;min-width:0;max-width:100%}
+.dc-filter-empty span{padding:6px 12px;border-radius:16px;background:var(--dc-soft);color:var(--dc-ink);font-size:14px;font-weight:640}
+.dc-filter-empty p{margin:0;max-width:34ch;font-size:15px;line-height:1.45;color:var(--muted)}
+.dc-find-empty{display:block;margin:14px 0}
 .dc-filter-body>details[open]{padding-bottom:15px}
 .dc-filter-body>details>summary{
   display:flex;align-items:center;gap:8px;line-height:1.28;min-height:48px;padding:12px 0;
@@ -127,6 +134,8 @@ html:has(.dc-sheet[open]){overflow:hidden}
   #ll-catalog .dc-facet[data-kind=dept] .dc-check svg{width:18px}
   #ll-catalog .dc-facet[data-list] .dc-options .dc-check{min-height:44px;font-size:15px}
   #ll-catalog .dc-sheet[open]{inset:auto 0 0;width:100%;height:92vh;height:92dvh;border-radius:22px 22px 0 0;padding-top:0}
+  #ll-catalog .dc-sheet[open]:has(.dc-filter-empty){height:auto;max-height:92vh;max-height:92dvh}
+  .dc-sheet:has(.dc-filter-empty) .dc-filter-body{flex:1 1 auto}
   .dc-sheet .dc-between{padding-block:8px}
   #ll-catalog .dc-sheet .dc-check{font-size:clamp(12px,3.3vw,14px)}
   #ll-catalog .dc-sheet .dc-apply{font-size:14px;padding-inline:6px}

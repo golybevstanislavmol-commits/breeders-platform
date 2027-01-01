@@ -5,7 +5,7 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,tokenField,icon,catalogPrice,catalogSearch,catalogSuggestions}=require('./view').helpers;
+const {html,rub,tokenField,icon,emptyFilters,catalogPrice,catalogSearch,catalogSuggestions}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
@@ -120,7 +120,7 @@ function weightSlider(stops,f){
 // in the form even when the buyer is searching another page.
 const valuePage=8;
 const matchText=s=>s.toLocaleLowerCase('ru-RU').replaceAll('ё','е').trim();
-function filters(result,params,kind,stocks,buyer,draft){
+function filters(result,{params,chips},kind,stocks,buyer,draft){
   const {f,groups,stops,xml}=result;
   const managed=new Set();
   const featured=groups.some(group=>group.highlight);
@@ -190,7 +190,8 @@ function filters(result,params,kind,stocks,buyer,draft){
     <form id="dc-filters" action="/catalog" method="get">
       <div class="dc-filter-body" data-department="${selectedPath}">
       ${hidden.map(key=>params.getAll(key).map(value=>input(key,value)))}
-      ${groups.length>6&&html`<input class="dc-find-facet" type="search" autocomplete="off" placeholder="Найти характеристику" aria-label="Найти характеристику">
+      ${xml&&!sections.length&&emptyFilters({labels:chips.map(c=>c.label),hasProducts:result.total>0})}
+      ${sections.length>6&&html`<input class="dc-find-facet" type="search" autocomplete="off" placeholder="Найти характеристику" aria-label="Найти характеристику">
         <small role="status" class="dc-find-empty" hidden>Характеристик не найдено</small>`}
       ${sections}
       ${!xml&&html`<details class="dc-extra" data-key="extras" ${extraCount&&'open'}>
@@ -516,8 +517,9 @@ function listView(ctx,mode='list'){
   const {total,f}=result;
   const page=Math.min(Math.max(1,Number.parseInt(query.get('page'),10)||1),Math.max(1,Math.ceil(total/pageSize)));
   if(mode==='more')return gridPage(ctx,result,page);
-  const {params,chips,without}=stateOf(kind,query,result);
-  const panel=filters(result,params,kind,stocks,buyer,mode==='filters'?query:null);
+  const state=stateOf(kind,query,result);
+  const {params,chips,without}=state;
+  const panel=filters(result,state,kind,stocks,buyer,mode==='filters'?query:null);
   if(mode==='filters')return panel;
   const count=chips.filter(c=>c.key!=='q').length;
   const q=f.qs||f.q||'';

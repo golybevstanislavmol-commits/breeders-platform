@@ -134,7 +134,10 @@ test('Фильтры поверх каталога. Отмена, пересчё
     await button.click();
     assert.equal(await option.locator('input').isChecked(),false);
     assert.equal((await apply.innerText()).trim(),'Показать 12 товаров');
+    await dialog.locator('.dc-find-facet').fill('несуществующий параметр');
+    assert.equal(await dialog.locator('.dc-find-empty').isVisible(),true);
     await dialog.locator('.dc-find-facet').fill('бренд');
+    assert.equal(await dialog.locator('.dc-find-empty').isVisible(),false);
     await dialog.locator('[data-key="brand"]>summary').click();
     await dialog.locator('input[placeholder="Поиск по брендам"]').fill('марка 11');
     await dialog.locator(ready(12)).waitFor();
@@ -637,6 +640,54 @@ test('Бренд из умного поиска соответствует од�
     await page.locator('.dc-card').nth(1).waitFor();
     assert.equal(await page.locator('.dc-chips a').count(),0);
     assert.equal(await page.locator('.dc-search [name=q]').inputValue(),'');
+    await page.close();
+  }
+});
+
+test('Выдача без характеристик XML объясняет пустой фильтр и позволяет вернуться ко всем товарам',async t=>{
+  const open=await fixture(t);
+  const rows=[{id:1,sku:'231374',brand:'KLATZ!',name:'Корм для кошек',cents:197600,
+    xmlCatalog:{path:['Корма'],vendor:'KLATZ!',features:[['Тип корма','Сухой']]}}];
+  const excluded=['00-00000299','00-00000593'].map((sku,i)=>({
+    id:i+2,sku,brand:'Без бренда',name:'Товар '+i,unpriced:true,linked:true,xmlCatalog:null,
+    onec_ref:'ref'+i,onec_pack:'pack'+i,onec_units:1
+  }));
+  const snapshot=orderable(build({rows,excluded,source:'test',readOnly:true,expected:1},'test',1));
+  for(const [role,width] of [['owner',390],['breeder',1440]]){
+    const page=await open(snapshot,role,width);
+    const activate=el=>width<600?el.tap():el.click();
+    const toggle=page.locator('.dc-ready .dc-filter-toggle'),dialog=page.locator('#catalog-filters');
+    const cards=page.locator('.dc-grid .dc-card'),empty=dialog.locator('.dc-filter-empty');
+    for(const [key,value,total] of [['brand','Без бренда',2],['q',excluded[0].sku,1]]){
+      await page.goto(origin+'/catalog?'+new URLSearchParams({[key]:value}));
+      const original=page.url();
+      assert.equal(await cards.count(),total);
+      async function previewReset(){
+        await activate(toggle);
+        await empty.waitFor();
+        if(key==='brand')assert.match(await empty.innerText(),/Без бренда/);
+        assert.ok(await dialog.locator(ready(total)).isVisible());
+        assert.equal(await dialog.locator('.dc-facet').count(),0);
+        await activate(dialog.locator('.dc-reset'));
+        await dialog.locator(ready(3)).waitFor();
+        assert.equal(await empty.count(),0);
+        assert.ok(await dialog.locator('[data-kind=dept]').isVisible());
+        assert.ok(await dialog.locator('[data-brand]').isVisible());
+        assert.equal(await cards.count(),total);
+        assert.equal(page.url(),original);
+      }
+      await previewReset();
+      await activate(dialog.locator('.dc-close'));
+      await dialog.waitFor({state:'hidden'});
+      await previewReset();
+      await activate(dialog.locator(ready(3)));
+      await cards.nth(2).waitFor();
+      assert.equal(await cards.count(),3);
+      assert.equal(await page.locator('.dc-chips a').count(),0);
+      assert.equal(await page.locator('.dc-search [name=q]').inputValue(),'');
+      const params=new URL(page.url()).searchParams;
+      for(const field of ['brand','q','qs'])assert.equal(params.has(field),false);
+    }
     await page.close();
   }
 });

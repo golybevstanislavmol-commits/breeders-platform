@@ -46,6 +46,7 @@ const buyerOf = ({order,related}) => {
 const roles=require('./roles');
 const paths=require('./icons');
 const screens=require('./dist/server.cjs');
+const emptyFilters=props=>new Markup(screens.emptyFilters({...props,paths}));
 const catalogPrice=props=>new Markup(screens.catalogPrice(props));
 const catalogSearch=props=>new Markup(screens.catalogSearch({...props,paths}));
 const catalogSuggestions=props=>new Markup(screens.catalogSuggestions({...props,paths}));
@@ -587,7 +588,7 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,catalogPrice,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,emptyFilters,catalogPrice,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');

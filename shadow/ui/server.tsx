@@ -64,6 +64,18 @@ export function catalogSearch({ kind, q, paths }: { kind: string; q: string; pat
   </div>);
 }
 
+export function emptyFilters({ labels, hasProducts, paths }: {
+  labels: string[]; hasProducts: boolean; paths: Icons;
+}) {
+  return renderToStaticMarkup(<div className="dc-filter-empty" role="status">
+    <Icon name="sliders-horizontal" size={25} paths={paths} />
+    <strong>{hasProducts ? 'Нет доступных фильтров' : 'Товаров не найдено'}</strong>
+    {labels.length > 0 && <div>{labels.map((label, i) => <span key={i}>{label}</span>)}</div>}
+    <p>{labels.length ? 'Нажмите «Сбросить», чтобы выбрать фильтры по всему каталогу.'
+      : 'В каталоге пока нет доступных характеристик для фильтрации.'}</p>
+  </div>);
+}
+
 type CatalogPrice = {
   amount: string; perKg?: string; conditions?: string;
   sale?: { before: number; amount: string; percent: number };

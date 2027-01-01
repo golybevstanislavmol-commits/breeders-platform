@@ -174,8 +174,16 @@ async function phone(db,who,value){
   await db.query(`INSERT INTO v2.staff_contact_numbers(manager,phone) VALUES($1,$2)
     ON CONFLICT(manager) DO UPDATE SET phone=excluded.phone`,[who.id,number]);
 }
-async function board(db,who,at){
+async function board(db,who,at,employee){
   const args=visibilityArgs(who,at);
+  let person;
+  if(employee!=null){
+    check(who.role==='admin',denied,403);
+    check(/^[1-9]\d{0,9}$/.test(employee)&&Number(employee)<=2147483647,'Проверьте номер сотрудника.');
+    person=await one(db,`SELECT u.id,u.name FROM public.users u WHERE u.id=$1 AND ${eligible}`,[employee]);
+    check(person,'Сотрудник недоступен.',404);
+    args.push(person.id);
+  }
   const tasks=(await db.query(`SELECT t.*,t.due_at<$2 AS overdue,f.name,f.phone,f.city,f.kennel,f.question,
       a.manager,m.name AS owner,x.substitute,s.name AS replacement,sale.id AS purchased,sale.number,
       sale.checkout_key IS NOT NULL AS ledger,o.checkout_key,
@@ -185,7 +193,7 @@ async function board(db,who,at){
     ${visibility} ${orderMatch}
       LEFT JOIN v2.orders o ON o.checkout_key=sale.checkout_key AND ${require('./v2Receipts').ownerSQL(who)}
       LEFT JOIN public.users m ON m.id=a.manager LEFT JOIN public.users s ON s.id=x.substitute
-    WHERE ${allowed}
+    WHERE ${allowed}${person?' AND a.manager=$4':''}
     ORDER BY t.done_at DESC NULLS FIRST,t.due_at,t.application_id`,args)).rows;
   // A corrected report never changes the customer, contact log or order.
   // If a purchase is recorded later it always counts.
@@ -195,8 +203,10 @@ async function board(db,who,at){
   const covers=(await db.query(`SELECT x.*,m.name AS owner,s.name AS replacement,x.starts_at>$2 AS planned
     FROM v2.staff_absences x LEFT JOIN public.users m ON m.id=x.manager LEFT JOIN public.users s ON s.id=x.substitute
     WHERE x.ended_at IS NULL AND x.until_at>$2 AND ($3::boolean OR $1 IN (x.manager,x.substitute))
+      ${person?'AND $4 IN (x.manager,x.substitute)':''}
     ORDER BY x.starts_at`,args)).rows;
   if(!lead(who))return {tasks,personal,covers};
+  if(person)return {tasks,personal,covers,person,staff:await managers(db)};
   const intake=await one(db,`SELECT count(*)::integer AS pending,count(*) FILTER(WHERE due_at<$1)::integer AS overdue
     FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL`,[at]);
   return {tasks,personal,covers,intake,staff:await managers(db)};
@@ -235,8 +245,9 @@ function create({connect,env,store,clock=Date.now,archiveService}){
     });
   }
   const count=async session=>(await counters(session))?.taskCount??0;
-  async function handle({session,post,b,send,redirect,current=()=>true,phoneNonce}){
+  async function handle({session,post,b,send,redirect,current=()=>true,phoneNonce,employee}){
     if(!roles.staff(session?.role)||!orderScope(session)||!current())return send(403);
+    if(employee!=null&&(post||session.role!=='admin'||session.admin))return send(403);
     try{
       const data=await run(async db=>{
         let subject;
@@ -244,7 +255,7 @@ function create({connect,env,store,clock=Date.now,archiveService}){
         const who=await viewer(db,session);
         check(who?.staff&&current(),denied,403);
         const at=new Date(clock());
-        if(!post)return board(db,who,at);
+        if(!post)return board(db,who,at,employee);
         if(b.action==='cover'||b.action==='end')await assign(db,who,b,at);
         else if(b.action==='phone')await phone(db,who,b.phone);
         else if(['result','reassign','exclude','include'].includes(b.action))subject=await record(db,who,b,at);
@@ -311,13 +322,13 @@ function dashboard(tasks,open,intake){
     </details>`}
   </section>`;
 }
-function choices(staff,skip){
+function choices(staff,skip,selected){
   return html`<option value="">Выберите менеджера</option>
-    ${staff.filter(p=>p.id!==skip).map(p=>html`<option value="${p.id}">${p.name||'Сотрудник № '+p.id}</option>`)}`;
+    ${staff.filter(p=>p.id!==skip).map(p=>html`<option value="${p.id}" ${p.id===selected&&'selected'}>${p.name||'Сотрудник № '+p.id}</option>`)}`;
 }
-function coverage({staff,covers,personal},token){
+function coverage({staff,covers,personal,person},token){
   return html`<section class="st-tools">
-    ${(staff||covers.length>0)&&html`<details class="panel st-cover" ${!staff&&'open'}>
+    ${(staff||covers.length>0)&&html`<details id="coverage" class="panel st-cover" ${(!staff||!!person)&&'open'}>
       <summary>Замещение менеджеров${covers.length>0&&html` · ${covers.length}`}</summary>
       <p>На время отсутствия менеджера его задачи и обращения переходят к коллеге. После окончания срока они вернутся автоматически.</p>
       ${covers.map(c=>html`<div class="st-cover-row">
@@ -328,7 +339,7 @@ function coverage({staff,covers,personal},token){
           <button class="quiet" name="action" value="end">${c.planned?'Отменить':'Завершить'}</button>
         </form>`}</div>`)}
       ${staff&&html`<form method="post" action="/tasks" class="st-fields">${tokenField(token)}
-        <label>Кто отсутствует<select name="manager" required>${choices(staff)}</select></label>
+        <label>Кто отсутствует<select name="manager" required>${choices(staff,null,person?.id)}</select></label>
         <label>Кто заменяет<select name="substitute" required>${choices(staff)}</select></label>
         <label>С какого времени · МСК<input type="datetime-local" name="starts"><small>Пусто — с текущего момента</small></label>
         <label>До какого времени · МСК<input type="datetime-local" name="until" required></label>
@@ -402,16 +413,16 @@ function card(t,staff,token,admin=false){
   </article>`;
 }
 function page(data,session,nonce){
-  const {tasks,intake,staff}=data,open=tasks.filter(t=>!t.done_at),done=tasks.filter(t=>t.done_at);
+  const {tasks,intake,staff,person}=data,open=tasks.filter(t=>!t.done_at),done=tasks.filter(t=>t.done_at);
   return frame('Задачи',html`<div class="st-board">
-    <h1>${staff?'Задачи отдела':'Мои задачи'}</h1>
-    ${staff&&dashboard(tasks.filter(t=>!t.excluded),open,intake)}
+    <h1>${person?'Задачи · '+(person.name||'Сотрудник № '+person.id):staff?'Задачи отдела':'Мои задачи'}</h1>
+    ${person?html`<a href="/tasks">Все задачи отдела</a>`:staff&&dashboard(tasks.filter(t=>!t.excluded),open,intake)}
     ${coverage(data,session.token)}
-    <h2>Первый контакт · ${open.length}</h2>
+    <h2 id="contacts">Первый контакт · ${open.length}</h2>
     <p>Первый звонок в течение двух рабочих часов. Если клиент не отвечает, повторите звонок в следующий рабочий день. После трёх попыток задача закроется.</p>
     ${open.length?open.map(t=>card(t,staff,session.token)):html`<div class="panel">Нет открытых задач</div>`}
     ${done.length>0&&html`<details class="st-closed"><summary>Завершённые задачи · ${done.length}</summary>
       ${done.map(t=>card(t,staff,session.token,session.role==='admin'))}</details>`}
   </div>`,session.token,true,session.role,{},'tasks',phoneMask(nonce));
 }
-module.exports={install,activated,orderPlaced,activeCoverage,create};
+module.exports={install,activated,orderPlaced,activeCoverage,create,eligible};

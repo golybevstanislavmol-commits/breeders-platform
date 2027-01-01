@@ -57,6 +57,13 @@ function create(store,env,{clock=Date.now,read=work=>readOnly(env.SHADOW_SOURCE_
   return {start,current,refresh,state:()=>state,changed(){index=null},
     clientAdded:row=>committed(clientAdded,row),
     applicationApproved:row=>committed(applicationApproved,row),
+    staffChanged:(row,subjects,to)=>committed(data=>{
+      data.managers=data.managers.filter(m=>m.id!==row.id);
+      if(row.active)data.managers.push({id:row.id,name:row.name,ref:row.ref,revision:row.revision});
+      for(const subject of subjects)if(data.owners&&!data.stopped?.has(subject))
+        data.owners.set(subject,{id:to,admin:false});
+      return true;
+    }),
     assignmentChanged:(subject,id)=>committed(data=>{
       if(!data.owners||data.stopped?.has(subject))return false;
       data.owners.set(subject,{id,admin:false});

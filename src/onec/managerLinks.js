@@ -156,4 +156,4 @@ function register({app,admin,wrap,flash,inTx}){
   res.redirect(303,'/admin/users/'+uid+'#onec-manager');
  }));
 }
-module.exports={register,panel,setup,resolve,directory,matches,orderManagers,employeeId};
+module.exports={register,panel,setup,resolve,directory,byId,normalize,matches,orderManagers,employeeId};

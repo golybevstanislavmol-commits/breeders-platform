@@ -1,0 +1,37 @@
+.sa-admin { max-width:1120px; margin:0 auto 3rem; overflow-wrap:anywhere }
+.sa-admin .heading { margin:1.3rem 0 }
+.sa-admin .heading h1 { margin:0 }
+.sa-admin h2 { font-size:1.18rem }
+.sa-admin .panel { margin-top:1rem; min-width:0 }
+.sa-admin .sa-add { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; min-height:46px; padding:.65rem 1rem; background:var(--blue); color:white; border-radius:.85rem; font-weight:700; text-decoration:none }
+.sa-admin small,.sa-admin p { display:block; color:var(--muted); font-size:.88rem; margin:.5rem 0 0 }
+.sa-admin .result { color:#115642 }
+.sa-admin [role=alert] { background:#fff3e4; color:#883e0b; border-radius:.8rem; padding:.8rem 1rem }
+.sa-admin .sa-row { display:grid; grid-template-columns:1.25fr 1fr 1.1fr 9rem 20px; color:inherit; align-items:center; gap:1.2rem; padding:1.15rem .25rem; text-decoration:none; font-weight:500 }
+.sa-admin .sa-row strong,.sa-admin summary { font-weight:700; color:var(--blue) }
+.sa-admin .sa-row small { margin:0 }
+.sa-admin .sa-row:hover { background:#f5fafc }
+.sa-admin .sa-row+.sa-row,.sa-admin .sa-event+.sa-event { border-top:1px solid var(--line) }
+.sa-admin .sa-badge { background:#edf2f5; color:var(--muted); border-radius:.75rem; padding:.4rem .65rem; font-weight:650; font-size:.84rem; justify-self:start }
+.sa-admin .sa-on { color:#00664f; background:#e6f6ef }
+.sa-admin .sa-warn { color:#8a4400; background:#fff2e0 }
+.sa-admin .sa-search,.sa-admin .sa-match { display:flex; flex-wrap:wrap; align-items:center; gap:.7rem; margin-top:1rem }
+.sa-admin .sa-search input { flex:2 1 205px; margin:0 }
+.sa-admin .sa-search select { flex:1 1 175px }
+.sa-admin .sa-match { padding:.75rem 0; border-top:1px solid var(--line) }
+.sa-admin .sa-match>:first-child { flex:1 1 195px }
+.sa-admin .sa-cols,.sa-admin .sa-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem }
+.sa-admin .sa-new { max-width:40rem; margin:auto }
+.sa-admin .sa-event { padding:.8rem 0 }
+.sa-admin summary { cursor:pointer; margin:0; line-height:1.5 }
+.sa-admin .sa-danger { background:#a33329 }
+.sa-admin .sa-confirm { display:flex; gap:.5rem; align-items:center }
+.sa-admin .sa-confirm input { width:1.2rem; height:1.2rem; min-height:0; margin:0; flex-shrink:0 }
+@media(max-width:900px){
+  .sa-admin .sa-cols,.sa-admin .sa-fields { grid-template-columns:minmax(0,1fr); gap:0 }
+  .sa-admin .sa-row { grid-template-columns:minmax(0,1fr) auto; gap:.5rem; font-size:.94rem }
+  .sa-admin .sa-row>span:not(.sa-badge) { grid-column:1/-1 }
+  .sa-admin .sa-row>svg { justify-self:end }
+  .sa-admin .sa-badge { grid-row:4 }
+  .sa-admin .sa-match button,.sa-admin .sa-search button { padding-inline:.8rem }
+}

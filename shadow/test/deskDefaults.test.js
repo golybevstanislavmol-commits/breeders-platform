@@ -80,7 +80,7 @@ async function fixture(t){
     assert.ok(password);
     return {phone:'shadow.'+role,password};
   }
-  return {store,options,admin,login,issue,origin};
+  return {store,options,admin,login,issue,origin,snapshot,desk};
 }
 
 async function newOrder(user,values,extra={},status=200){
@@ -212,4 +212,35 @@ test('Прямая ссылка на настройки возвращает м�
     assert.equal(auth.status,303);
     assert.equal(auth.headers.get('location'),to);
   }
+});
+
+test('Рабочий менеджер без собственной привязки 1С не может подставить чужую из настроек или формы заказа',async t=>{
+  const defaults=require('../deskDefaults'),editor=require('../desk');
+  const {store,options,snapshot,desk}=await fixture(t);
+  const session={role:'manager',token:randomUUID(),profile:{},identity:{id:'9',role:'manager',version:'v1/9',live:true}};
+  defaults.write(store,session,moscow.orderWarehouse,moscow.order_manager);
+  const call=b=>defaults.handle({session,options,store,b,post:!!b,send:(code,body)=>({code,body}),redirect:to=>({to})});
+  assert.equal(defaults.resolve(store,session,options).manager,null);
+  for(const action of ['save','remember']){
+    assert.equal(call({action,...spb}).code,422);
+    assert.equal(call({action,orderWarehouse:spb.orderWarehouse}).code,422);
+  }
+  const form=editor.page({...options,defaults:defaults.resolve(store,session,options)},session);
+  for(const body of [form,call().body]){
+    assert.match(body,/Попросите администратора/);
+    assert.doesNotMatch(body,/Менеджер 7|Менеджер 8|name="order_manager"/);
+  }
+  const result=await editor.submit({session,store,snapshot,desk,valid:()=>true,
+    b:{key:[...session.forms.keys()][0],token:session.token,revision:'shadow',subject:'u27',...moscow,
+      method:'pickup',point:'0',payment:'qr_cash',who:'me',expected_delivery:'0',lines:JSON.stringify([product])}});
+  assert.match(result.error,/Попросите администратора/);
+  options.managers.push(manager(9,2));
+  assert.equal(defaults.resolve(store,session,options).manager.value,'9:2');
+  assert.match(call().body,/Менеджер 9/);
+  assert.equal(call({action:'save',...spb}).code,422);
+  assert.equal(call({action:'save',orderWarehouse:spb.orderWarehouse}).to,'/account');
+  assert.equal(defaults.read(store,session).manager,'9:2');
+  session.role=session.identity.role='lead';
+  assert.equal(call({action:'save',...spb}).to,'/account');
+  assert.equal(defaults.read(store,session).manager,spb.order_manager);
 });

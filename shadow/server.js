@@ -44,6 +44,17 @@ async function start(env){
   const store=openStore(file,env.SHADOW_KEY);
   const history=env.SHADOW_MODE==='mirror'?require('./historySync').create(store,env):null;
   const orders=snapshot?await require('./v2Runtime').create(env,{archiveService:history,store}):null;
+  if(snapshot&&env.V2_STAFF_IMPORT_URL&&env.V2_STAFF_IMPORT_URL!=='off'){
+    try{
+      const counts=await require('./staffImport').run(env,snapshot);
+      console.log('Staff reconciliation '+JSON.stringify(counts));
+      require('./staffImport').checkLinks(env,orders.employees)
+        .then(report=>console.log('Staff verification '+JSON.stringify(report)))
+        .catch(()=>console.error('Staff verification failed'));
+    }catch(e){
+      console.error('Staff reconciliation failed',/^[0-9A-Z]{5}$/.test(e.code)?e.code:'check configuration or source');
+    }
+  }
   const access=ownerAccess(env);
   const photos=require('./catalogImageCache').create({file:'/data/catalog-photos.sqlite'});
   const sync=synchronizer(store,env,{access,snapshot,photos});

@@ -110,7 +110,7 @@ function pager({state:{page},pages,total,size}){
   ${page<pages&&link(page+1,'Далее')}</div></nav>`;
 }
 const listKey=token=>createHash('sha256').update(token||'').digest('hex').slice(0,20);
-const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=5" nonce="${nonce}" defer></script>`;
+const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=6" nonce="${nonce}" defer></script>`;
 function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const {state:s,config,kind,clients,counts,rows,applications}=m,{role,token}=session;
  const title=clients?'Клиенты':'Заказы';

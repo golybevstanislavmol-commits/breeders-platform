@@ -104,6 +104,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       profile.reviewAccess===true&&['/applications','file-text','Новые клиенты · '+(profile.applicationCount??0),'Проверить анкеты и назначить менеджера'],
       profile.taskCount!=null&&['/tasks','clipboard-list','Задачи · '+profile.taskCount,'Первый контакт с клиентами'],
       profile.reviewAccess==null&&['/applications','clipboard-list','Заявки в клуб',labels[saved?.status]||'Проверить анкеты'],
+      admin&&profile.hasEmployees&&['/admin/staff','users','Сотрудники','Менеджеры, права доступа и привязка к 1С'],
       admin&&profile.hasLogistics&&['/admin/delivery','map-pin','Логистика','Зоны, тарифы, рейсы и самовывоз'],
       admin&&['/admin/catalog-filters','sliders-horizontal','Фильтры и характеристики','Порядок, видимость и выделение в каталоге'],
       roles.manager(role)&&['/profile','settings','Настройки заказов','Склад и менеджер 1С по умолчанию'],
@@ -111,7 +112,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       profile.hasArchive&&roles.allowed(role,'/history/report',false)&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
       admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения в заказах'],
       admin&&['/cjm','git-compare-arrows','Сверка с 1С','Заказы и интеграции'],
-      admin&&['/roles','shield-check','Управление доступом','Пароли для входа']
+      admin&&['/roles','shield-check','Тестовые кабинеты','Доступ к проверочным ролям']
     ];
   }else if(roles.shopper(role)){
     main=ownOrders(profile,snapshot,partial);

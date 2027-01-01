@@ -198,6 +198,8 @@
    }
  },true);
  window.addEventListener('pagehide',()=>{save();stop()});
+ // A direct staff-card link must take precedence over this tab's last search.
+ if(root.dataset.kind==='clients'&&location.search.startsWith('?employee='))return;
  try{
    const old=JSON.parse(sessionStorage.getItem(key));
    if(!old||old.k!==root.dataset.key||Date.now()-old.at>=1800000){

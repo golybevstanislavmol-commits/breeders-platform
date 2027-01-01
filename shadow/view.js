@@ -128,6 +128,7 @@ function login({error=false,training,catalogKind,review,resume,phoneNonce,workin
     ${resume==='/profile'&&html`<p class="catalog-destination">Настройки профиля</p>`}
     ${resume==='/preview'&&html`<p class="catalog-destination">Выбор кабинета</p>`}
     ${resume&&/^\/admin\/(delivery|checkout)/.test(resume)&&html`<p class="catalog-destination">Логистика · Зоны, тарифы, рейсы и самовывоз</p>`}
+    ${resume==='/admin/staff'&&html`<p class="catalog-destination">Сотрудники</p>`}
     ${resume==='/admin/catalog-filters'&&html`<p class="catalog-destination">Фильтры и характеристики каталога</p>`}
     ${resume==='/admin/discounts'&&html`<p class="catalog-destination">Скидки на товары</p>
       <p>Управление скидками доступно администратору и главному менеджеру.</p>`}

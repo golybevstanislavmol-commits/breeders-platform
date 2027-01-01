@@ -6,6 +6,7 @@ const {moscowDay,validDay}=require('../src/delivery/runs');
 const price=require('../public/deskPrice');
 const {normalize}=require('./deskPhone');
 const lookup=require('./deskLookup');
+const deskDefaults=require('./deskDefaults');
 const {frame,base}=require('./v2Checkout');
 
 async function optionsFor(desk){
@@ -78,16 +79,16 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
   const change=repeat?.change,d=repeat?.details;
   const assigned=change&&change.source!=='trial'&&Number(d.onec_manager_id);
   const pinned=assigned?managers.find(m=>m.id===assigned)||{name:d.managerName||'Привязка недоступна'}:
-    session.role==='manager'?own:null;
+    deskDefaults.pin(session,own);
   const working=change?change.source!=='trial'||!!repeat.pricing:!!options.working&&!changing;
   const priceEdit=change?.source==='trial'&&repeat.priceEdit===true;
-  const defaults=changing?null:options.defaults;
+  const defaults=changing||pinned?.unlinked?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
   const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,subject:repeat&&client?.subject,
-    actor:pinned?.value,change,fixed,priceEdit,prepared:options.prepared===true};
+    actor:pinned?.value,bindingError:pinned?.unlinked&&pinned.name,change,fixed,priceEdit,prepared:options.prepared===true};
   // The existing guest application posts only the buyer and the selected
   // packs. Pin the original document and phone to the server-side form.
   if(repeat&&client?.pending)entry.pendingRepeatPhone=client.phone;
@@ -224,6 +225,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
   if(entry.fixed?.point&&point.point!==entry.fixed.point)return {error:'Пункт самовывоза закреплён за заказом.'};
   if(!entry.settings&&!['qr_cash','online'].includes(b.payment))return {error:'Выберите способ оплаты.'};
   const actor=entry.actor;
+  if(entry.bindingError)return {error:entry.bindingError};
   if(actor&&b.order_manager&&b.order_manager!==actor)return {error:'Ответственный не соответствует роли менеджера.'};
   if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
   if((b.onec_comment||'').length>2000||(b.onec_delivery||'').length>2000)
@@ -336,7 +338,7 @@ async function submit(ctx){
         const order=await ctx.orders.submit({channel:'desk',session:ctx.orderAccess,buyer:result.buyer,
           record:result.record,key:entry.application?(entry.application.orderKey||entry.repeat):b.key,snapshot:ctx.snapshot});
         entry.done={url:order.path};
-        if(!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
+        if(!entry.repeat)deskDefaults.rememberOrder(store,session,result.record);
         return entry.done;
       }catch(e){
         return {error:e.public?e.message:'Не удалось подтвердить заказ. Проверьте список заказов и повторите попытку.',
@@ -364,7 +366,7 @@ async function submit(ctx){
         ...(result.record.draft&&{orderKey:randomUUID()})});
       if(!created&&entry.application)return {error:require('./deskRepeat').alreadyOrdered};
       // A submission can arrive before the first-selection request.
-      if(created&&!entry.repeat)require('./deskDefaults').rememberOrder(store,session,result.record);
+      if(created&&!entry.repeat)deskDefaults.rememberOrder(store,session,result.record);
     }
     entry.done={url:base+'/'+result.record.id};
     return entry.done;

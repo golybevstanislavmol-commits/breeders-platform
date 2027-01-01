@@ -136,7 +136,10 @@ async function handle(opts){
  if(!roles.staff(session.role))return send(403);
  const mine=kind==='orders'?assignment.orderViewer(index,session,opts.store):assignment.current(index,session);
  const personal=kind==='orders'&&roles.manager(session.role)&&!opts.teamOrders;
- const state=read(post?{...b,tab:b.pick??b.tab}:null,kind,personal?'mine':'all');
+ const {employee}=opts;
+ if(employee!=null&&(kind!=='clients'||post||session.role!=='admin'||session.admin))return send(403);
+ const criteria=employee==null?null:{filters:JSON.stringify({owner:['u'+employee]})};
+ const state=read(post?{...b,tab:b.pick??b.tab}:criteria,kind,personal?'mine':'all');
  if(!state)return send(422);
  if(!index){
   const {html,frame}=require('./view').helpers;
@@ -144,6 +147,10 @@ async function handle(opts){
  }
  const people=kind==='clients'&&require('./clients').directory(index);
  const model=select({kind,index,people,session,state,trials:opts.trials,mine});
+ if(employee!=null&&!model.choices.owner.has('u'+employee)){
+   const manager=index.managers?.get(Number(employee));
+   model.choices.owner.set('u'+employee,manager?.name||'Сотрудник № '+employee);
+ }
  if(post&&b.preview==='count')return send(200,JSON.stringify({total:model.total}),'application/json');
  const buyers=new Map();
  if(people&&clientFor&&model.rows.length){

@@ -392,4 +392,15 @@ function create(env,{clock=Date.now}={}){
   }
   return {refresh};
 }
-module.exports={create};
+// Reuse the same bounded GET reader for the admin's employee lookup. The
+// browser never controls the entity, fields, ordering or OData filter.
+function readStaff(env,id){
+  const get=reader(env);
+  const query=(entity,fields,...args)=>{
+    check(entity==='Catalog_Пользователи');
+    return get(entity,fields.join(','),...args);
+  };
+  const links=require('../src/onec/managerLinks');
+  return id===undefined?links.directory(query):links.byId(id,query);
+}
+module.exports={create,readStaff};

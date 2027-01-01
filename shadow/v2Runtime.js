@@ -45,6 +45,7 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
       await onecApi.install(db);
       await bankApi.install(db);
       await ledger.installChanges(db);
+      await require('./staffRecords').install(db);
       await registrationSms.prune(db);
     });
     await report(db);
@@ -114,6 +115,7 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
   const intake=require('./clientIntake').create({connect,env,archiveService,sms});
   const tasks=require('./staffTasks').create({connect,env,archiveService,store});
   const smsAccess=sms.enabled&&require('./smsAccess').create({connect,env,archiveService,sms});
-  return {intake,sms,smsAccess,tasks,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
+  const employees=require('./staffAdmin').create({connect,env,store,archiveService});
+  return {intake,sms,smsAccess,tasks,employees,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
 }
 module.exports={create};

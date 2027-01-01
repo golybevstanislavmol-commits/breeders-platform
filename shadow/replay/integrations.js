@@ -230,23 +230,22 @@ function schedule(report,reader,cache,clock){
  delete report.jobs;
  return pending;
 }
-// Use the same identity-matched, age-limited generation as the storefront.
-// The imported stock snapshot can be years older than the current registers.
-// Neither a stale import nor a change across snapshots proves a stock error.
+// Compare only observed amounts from the last storefront snapshot. Zero
+// used for supply when a warehouse has no data is not an observed change.
 function withAvailability(report,snapshot,availability,warehouses){
  const result=report?.integrations;
  if(!result?.stockSample?.size)return report;
  const live=availability?.stocks,changes=[];
  const stock={...result.cards.E12,alerts:[],ids:[],checked:0,review:0,sampled:result.stockSample.size,
-   latest:availability?.at,fresh:0,missing:0,changed:0};
+   latest:availability?.at,fresh:0,partial:0,missing:0,invalidCopy:0,changed:0};
  const products=new Map(snapshot?.products?.map(p=>[p.id,p]));
  for(const [id,copy] of result.stockSample){
    if(Number.isFinite(copy.at))stock.catalogAt=Math.max(stock.catalogAt||0,copy.at);
    if(!copy.valid)add(stock,'invalidCopy');
    const map=live?.get(id);
-   const known=map&&Object.keys(map);
+   const known=map&&Object.keys(map).filter(store=>!availability.hasStock||availability.hasStock(id,store));
    if(!known?.length){stock.missing++;continue}
-   const partial=warehouses?.some(w=>!Object.hasOwn(map,w.id));
+   const partial=warehouses?.some(w=>!known.includes(w.id));
    if(partial)add(stock,'partial');
    mark(stock,copy.order,partial);
    stock.fresh++;

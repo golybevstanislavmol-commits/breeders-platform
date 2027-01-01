@@ -25,7 +25,7 @@ function refresher({read,registers,stores,clock=Date.now,cache,warehouseKeys=sto
     }catch{cacheError=true}
   }
   async function restore(){
-    if(restored)return;
+    if(published||restored&&!fallback)return;
     restored=true;
     try{
       const saved=cache?.get(slot);
@@ -130,6 +130,13 @@ function refresher({read,registers,stores,clock=Date.now,cache,warehouseKeys=sto
       const same=keys?.get(p.id)===key(p.item,p.variant,p.unit,p.factor);
       matched.set(p.id,same?stocks.get(p.id):zeroStock);
     }
+    // A visible product may not yet have a confirmed package identity.
+    for(const p of snapshot.products)if(!matched.has(p.id))matched.set(p.id,zeroStock);
+    function hasStock(id,store){
+      if(matched.get(id)===zeroStock)return false;
+      const state=active?.balances.get(id)?.get(store);
+      return !!state&&!state.stale&&state.store_stock?.[store]!=null;
+    }
     // Resolve only the packs of an open product. Keep the stock count and
     // the lots on the same generation, even during a background refresh.
     function dates(ids,store){
@@ -145,7 +152,7 @@ function refresher({read,registers,stores,clock=Date.now,cache,warehouseKeys=sto
       }
       return result;
     }
-    return {stocks:matched,at,expiryDates:dates};
+    return {stocks:matched,at,expiryDates:dates,hasStock};
   }
   function overlay(rows,store){
     const active=published;

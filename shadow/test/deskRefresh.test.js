@@ -34,7 +34,11 @@ test('Один полный снимок для двух форм и обеих 
   assert.equal(h.coverage.products,2);
   assert.equal(h.coverage.unpricedWithStock,1);
   const snapshot=report(p,z);
-  const {stocks}=feed.availability(snapshot);
+  const {stocks,hasStock}=feed.availability(snapshot);
+  assert.equal(hasStock(1,'СПБ'),true);
+  const unlinked=feed.availability(report({...p,linked:false},z));
+  assert.deepEqual(unlinked.stocks.get(1),{Варшавка:0,СПБ:0});
+  assert.equal(unlinked.hasStock(1,'СПБ'),false);
   assert.deepEqual(stocks.get(1),{Варшавка:1,СПБ:0});
   assert.deepEqual(stocks.get(2),{Варшавка:3,СПБ:0});
   assert.equal(feed.availability(report(p,{...z,onec_units:2})).stocks.get(2).Варшавка,0);
@@ -135,4 +139,28 @@ test('Зашифрованный снимок переживает переза�
     assert.equal(line.available,0);
     assert.deepEqual(line.lots,[]);
   }
+});
+
+test('Восстановление повторяется в фоне после отказа базы, пропуски отличаются от подтверждённого нуля',async()=>{
+  const {p,z}=setup(),products=[p,z],snapshot=report(p,z);
+  const balances=new Map([batch(p,14),batch(z,8)]);
+  balances.get(z.id).delete('СПБ');
+  let calls=0;
+  const feed=refresher({stores,read:async()=>({products}),fallback:async()=>{
+    if(++calls===1)throw Error('offline');
+    return {products,balances,time:1000};
+  },registers:{load:async()=>{throw Error('HTTP403')}}});
+  await feed.update();
+  const waiting=feed.availability(snapshot);
+  assert.equal(waiting.stocks.get(p.id).Варшавка,0);
+  assert.equal(waiting.hasStock(p.id,'Варшавка'),false);
+  assert.equal(calls,1);
+  await feed.update();
+  const restored=feed.availability(snapshot);
+  assert.equal(restored.stocks.get(p.id).Варшавка,14);
+  assert.equal(restored.hasStock(p.id,'СПБ'),true);
+  assert.equal(restored.stocks.get(z.id).СПБ,0);
+  assert.equal(restored.hasStock(z.id,'СПБ'),false);
+  await feed.update();
+  assert.equal(calls,2);
 });

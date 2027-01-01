@@ -140,5 +140,17 @@ test('Остатки E12 используют опубликованный сн�
  assert.equal(read(live).cards.E12.partial,1);
  assert.equal(read(null).cards.E12.fresh,0);
  assert.equal(read(null).cards.E12.missing,2);
+ // The storefront fills missing pairs with zero. Only a measured zero counts.
+ live.stocks.set(8,{Варшавка:0,Краснодар:0});
+ const incomplete=read({...live,hasStock:(id,store)=>id===7&&store==='Краснодар'});
+ assert.equal(incomplete.cards.E12.fresh,1);
+ assert.equal(incomplete.cards.E12.missing,1);
+ assert.equal(incomplete.cards.E12.partial,1);
+ assert.equal(incomplete.cards.E12.review,1);
+ assert.deepEqual(incomplete.changes,[]);
+ const zero=read({...live,hasStock:id=>id===7});
+ assert.deepEqual(zero.changes,current.changes);
+ assert.equal(zero.cards.E12.partial,0);
+ assert.equal(zero.cards.E12.checked,1);
  assert.equal(card.review,0);
 });

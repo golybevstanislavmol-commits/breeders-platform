@@ -7,6 +7,7 @@ const fs=require('node:fs');
 const views=require('./view');
 const acting=require('./acting');
 const roles=require('./roles.mts');
+const {isProfilePath,profileSection}=require('./profilePages.mts');
 const discountAdmin=require('./discountAdmin');
 const discountPrice=require('./discountPrice.mts');
 const catalogPreferences=require('./catalogPreferences');
@@ -27,7 +28,7 @@ const brandAssets=new Map([
   ['/shopCheckout.js',{type:'text/javascript',body:ui.read('checkout')}],
   ['/cartClient.js',{type:'text/javascript',body:ui.read('cart')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:ui.read('filters')}],
-  ['/invitationClient.js',{type:'text/javascript',body:ui.read('sharing')}],
+  ['/invitationClient.js',{type:'text/javascript',body:require('./applicationChoices').asset('sharing')}],
   ['/shopCityClient.js',{type:'text/javascript',body:ui.read('shopHeader')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
@@ -317,7 +318,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const isJson=shipping&&path!=='/admin/checkout';
     const b=post&&!site?await form(req,reviewNames?128*1024:shipping?(isJson?4*1024*1024:128*1024):adminFilters&&session?.role==='admin'?256*1024:
       desk&&(path===v2.base+'/new'||path===v2.base+'/edit-draft')?512*1024:checkout&&path.startsWith(v2.base+'/create/')?65536:
-      path===discountAdmin.path?512*1024:path==='/application'?16384:8192,isJson):null;
+      path===discountAdmin.path?512*1024:(path==='/application'||path==='/profile')?24576:8192,isJson):null;
     if(post&&!site&&!b)return send(400);
     const catalogRole=value=>value==='breeder'||value==='owner'?value:null;
     const favoritesPage=!training&&!post&&path==='/favorites';
@@ -499,7 +500,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       return send(200,loginPage(false,null,path==='/history/review'?'admin':null,path));
     if(!training&&!post&&!session&&(path==='/preview'||adminFilters))return send(200,loginPage(false,null,'admin',path));
     if(!session&&link)return send(200,loginPage(false,null,link));
-    if(!training&&!session&&!post&&(path==='/profile'||path==='/clients'||favoritesPage))return send(200,loginPage(false,null,null,path));
+    if(!training&&!session&&!post&&(isProfilePath(path)||path==='/clients'||favoritesPage))return send(200,loginPage(false,null,null,path));
     if(!session&&desk&&!training&&!post&&(roles.shortcuts.test(path)||path.startsWith(v2.base+'/new?'))){
       const resume=repeats.oldPath(path);
       return resume?send(200,loginPage(false,'manager',null,resume)):send(400);
@@ -518,7 +519,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       const resume=!training&&review==='admin'&&(logistics?.matches(b.resume)||b.resume==='/admin/staff'||b.resume==='/preview'||b.resume===catalogPreferences.path||history&&b.resume==='/history/review')?b.resume:
         !training&&history&&b.resume==='/history/report'?b.resume:
         !dest&&!training&&b.resume===invitePath?invitePath:
-        !dest&&!training&&['/profile','/favorites','/app/site','/clients',discountAdmin.path].includes(b.resume)?b.resume:
+        !dest&&!training&&(isProfilePath(b.resume)||['/favorites','/app/site','/clients',discountAdmin.path].includes(b.resume))?b.resume:
         dest==='manager'&&b.resume&&(b.resume===v2.base||b.resume.startsWith(v2.base+'/new?'))?repeats.oldPath(b.resume):null;
       const name=b.phone?.trim();
       // Keep the identifier in this no-store response only. Never pass the
@@ -542,7 +543,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(intake&&identity.live&&identity.role==='applicant')return enter(identity,resume===invitePath?invitePath:'/application');
       if(logistics?.matches(resume)||resume==='/admin/staff'||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
       if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:'/account');
-      if(['/history/report','/profile','/favorites','/app/site','/clients',discountAdmin.path].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
+      if(isProfilePath(resume)||['/history/report','/favorites','/app/site','/clients',discountAdmin.path].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
       return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
@@ -825,7 +826,10 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         const stored=!session.customer&&store.profiles.get(personalKey);
         return stored?.version===personalVersion?stored.data:profile.personal;
       };
-      const addressPage=path==='/checkout'||path==='/profile'&&(!post||b.action!=='favorite');
+      const section=profileSection(path,post?b?.action??'':undefined);
+      if(isProfilePath(path)&&!section)return send(403);
+      const addressPage=path==='/checkout'||section==='addresses';
+      const notificationPage=path==='/checkout'||section==='notifications';
       const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
       // Keep ownership and display state request-local. Concurrent catalogue
       // requests cannot replace the list used to authorise a repeat.
@@ -843,7 +847,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(orderAccess)customerData.purchases.push(...require('./priceOrders').purchases(store,registered,role,requestCatalog));
       }
       let notification;
-      if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
+      if(roles.shopper(role)&&notificationPage||role==='applicant'&&path==='/application'){
         try{
           notification=await require('./notificationContact.mts').open({
             session,profiles:store.profiles,personalKey,personalVersion,liveAccess,current});
@@ -900,8 +904,10 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           current:()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current()),
           snapshot:editor?requestCatalog??pricedCatalog():undefined});
       }
-      const changed=(to,snapshot)=>catalogAction?send(200,require('./storefront').action({
-        snapshot,profile,role,token:t,id:b.id,detail:req.headers['x-ll-detail']==='1'
+      const detailAction=catalogAction&&req.headers['x-ll-detail']==='1';
+      const changed=(to,snapshot,availability)=>catalogAction?send(200,require('./storefront').action({
+        snapshot,profile,role,token:t,id:b.id,detail:detailAction,
+        availability:detailAction&&path==='/profile'?desk?.availability?.(snapshot):availability
       }).content):redirect(to);
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
@@ -915,7 +921,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(index!==history?.current())return send(409);
         return saved?send(200,saved.rendered):send(404);
       }
-      if(['/account','/club','/profile'].includes(path)||roles.shopPaths.has(path)){
+      if(['/account','/club'].includes(path)||section||roles.shopPaths.has(path)){
         res.setHeader('Referrer-Policy','no-referrer');
         productPhotos=true;
       }
@@ -930,11 +936,11 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         return require('./deskDefaults').handle({session,options,store,post,b,send,redirect});
       }
       let cityNonce;
-      if(roles.shopper(role)&&(['/account','/profile'].includes(path)||roles.shopPaths.has(path))){
+      if(roles.shopper(role)&&(path==='/account'||section||roles.shopPaths.has(path))){
         res.setHeader('Content-Security-Policy',res.getHeader('Content-Security-Policy')+"; connect-src 'self'");
         cityNonce=scriptNonce();
       }
-      if(['/account','/profile','/club'].includes(path)){
+      if(section||path==='/account'||path==='/club'){
         // Removing a destination from checkout uses the same profile action.
         // Keep the current order key and all unrelated fields in the browser.
         const inline=post&&path==='/profile'&&b.checkoutKey!==undefined;
@@ -972,9 +978,15 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(!stillOpen())return send(403);
         // Apply the verified directory title only to the breeder's empty field.
         // A pet owner stores the pet's name in this same form field.
-        if(role==='breeder'&&addressOwner?.kennel&&!profile.personal.name&&
-          (path==='/account'||path==='/profile'))
-          profile.personal.name=require('./kennelName.mts').enteredNames({name:addressOwner.kennel},'name');
+        if(role==='breeder'&&addressOwner&&(path==='/account'||path==='/profile')){
+          const data=profile.personal;
+          if(!data.name&&addressOwner.kennel)
+            data.name=require('./kennelName.mts').enteredNames({name:addressOwner.kennel},'name');
+          if(!data.kennelBreeds&&!data.breed&&addressOwner.breeds){
+            data.breed=addressOwner.breeds;
+            data.kennelBreeds=addressOwner.kennelBreeds;
+          }
+        }
         const saveTitles=post&&path==='/profile'&&b.action==='save'&&role==='breeder'&&
           store.withProfile&&session.identity.live&&registered&&orderAccess&&!session.admin&&!session.customer;
         const display=saveTitles?{...profile,personal:{...profile.personal}}:customerProfile();
@@ -983,13 +995,13 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           orderViewer:staffAccount&&require('./staffAssignment').orderViewer(staffIndex,session,store),
           redirect:async to=>{
             if(saveTitles){
-              const {name,breed}=display.personal;
+              const {name,breed,kennelBreeds,legacyBreedNote}=display.personal;
               try{
                 const saved=await require('./kennelImport.mts').editTitles(store,history,session.identity,registered,
-                  name,current,()=>savePersonal({...latestPersonal(),name,breed}));
+                  name,current,()=>savePersonal({...latestPersonal(),name,breed,kennelBreeds,legacyBreedNote}));
                 if(!saved||!current())return send(403);
-              }catch{return send(503,'Не удалось сохранить названия питомников. Повторите попытку.','text/plain')}
-            }else if(post&&path==='/profile')savePersonal(profile.personal);
+              }catch{return send(503,'Не удалось сохранить питомники и породы. Повторите попытку.','text/plain')}
+            }else if(post&&section&&section!=='notifications')savePersonal(profile.personal);
             if(inline){
               review.addressVersion=profile.personal.addressVersion;
               return send(200,JSON.stringify({addressVersion:review.addressVersion}),'application/json');
@@ -1005,11 +1017,11 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(query){
           query.set('kind',kind);
         }else if(roles.shopPaths.has(path)){
-          const snapshot=pricedCatalog();
+          const snapshot=pricedCatalog(),availability=snapshot&&desk?.availability?.(snapshot);
           if(customerData)profile.shop??={kind,lines:new Map(),history:[],sequence:0};
           return require('./shop').handle({session:customerProfile(),orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,purchaseRef,partial,
-            availability:snapshot&&desk?.availability?.(snapshot),checkout,desk,sid,send,
-            redirect:to=>changed(to,snapshot),current,storage,cartUpdate,catalogAction,rememberAddress,notification})
+            availability,checkout,desk,sid,send,
+            redirect:to=>changed(to,snapshot,availability),current,storage,cartUpdate,catalogAction,rememberAddress,notification})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
       }

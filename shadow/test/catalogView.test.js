@@ -140,6 +140,25 @@ const availability={at:'2026-12-29T03:17:00Z',stocks:new Map([
   [999,{Варшавка:12345678}]
 ])};
 
+test('Шоубокс · только полные группы по выбранному складу, без округления и выдуманного остатка',()=>{
+  const {stockQuantity}=require('../catalogView.mts');
+  assert.deepEqual(stockQuantity(1153,24),{quantity:'1\u00a0153 шт.',available:true,box:{quantity:'48 шоубоксов',available:true}});
+  assert.deepEqual(stockQuantity(23,24).box,{quantity:'0 шоубоксов',available:false});
+  assert.deepEqual(stockQuantity(null,24),{quantity:null,available:false});
+  assert.equal(stockQuantity(0,24).box.quantity,'0 шоубоксов');
+  assert.equal(stockQuantity(24,24).box.quantity,'1 шоубокс');
+  assert.equal(stockQuantity(48,24).box.quantity,'2 шоубокса');
+  assert.equal(stockQuantity(264,24).box.quantity,'11 шоубоксов');
+  assert.equal(stockQuantity(1153).box,undefined);
+  const data={...snapshot,products:[{...rows[2],boxSize:24}]};
+  for(const role of ['admin','lead','manager']){
+    const html=catalog({snapshot:data,availability,role,profile:{role},token:'test',query:new URLSearchParams('id=13')});
+    assert.match(html,/<dt>Москва<\/dt>\s*<dd class="dc-in">42 шт\.<\/dd>/);
+    assert.match(html,/<dt>СПб<\/dt>\s*<dd[^>]*>0 шт\.<\/dd>/);
+    assert.doesNotMatch(html,/data-unit=|шоубокс/iu);
+  }
+});
+
 test('Остаток города берётся из собственной строки склада, без замены общим наличием',()=>{
   const {balanceFor}=require('../catalogView.mts');
   const {stocks}=availability;

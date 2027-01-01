@@ -108,3 +108,33 @@ test('Не предлагать на проверку чужую доставк�
     'Питомник: <tag>', 'Питомник: secret@example.com', 'Питомник: https://example.org',
     'Питомник: Лотос, Анна', null, {}, 3]) assert.deepEqual(reviewTitles(note), [], String(note));
 });
+
+test('Питомники объединяются с породами своих строк. Одинаковые породы в разных питомниках допустимы', () => {
+  const {enteredKennels, savedBreeds} = require('../kennelName.mts');
+  const input = {name:'Лунный свет', breed:'Мейн-кун, мейн кун', kennelExtra1:'Север',
+    kennelBreeds1:'Бигль, Мейн-кун', kennelExtra2:'лунныйсвет', kennelBreeds2:'Сибирская, Мейн-кун'};
+  const result = enteredKennels(input, 'name');
+  const rows = [{name:'Лунный свет',breeds:'Мейн-кун, Сибирская'}, {name:'Север',breeds:'Бигль, Мейн-кун'}];
+  assert.deepEqual(result, {name:'Лунный свет; Север',breed:'Мейн-кун, Сибирская, Бигль',
+    kennelBreeds:rows,unassignedBreeds:''});
+  assert.deepEqual(savedBreeds('Север; Лунный свет', result.breed, rows).kennelBreeds, [rows[1],rows[0]]);
+  for(const bad of [{kennelBreeds1:'<script>'},{kennelBreeds1:[]},{kennelBreeds3:'Бигль'},
+    {kennelBreeds38:'Бигль'},{kennelExtra1:' '},{kennelBreeds1:'Т'.repeat(81)}]){
+    assert.equal(enteredKennels({...input,...bad}, 'name'), undefined);
+  }
+});
+
+test('Старый общий список пород у нескольких питомников сохраняется до уточнения', () => {
+  const {enteredKennels, savedBreeds} = require('../kennelName.mts');
+  const name = 'Лунный свет; Север', breed='Мейн-кун, Пудель';
+  assert.deepEqual(savedBreeds('Север',breed).kennelBreeds, [{name:'Север',breeds:breed}]);
+  const empty = [{name:'Лунный свет',breeds:''},{name:'Север',breeds:''}];
+  assert.deepEqual(savedBreeds(name,breed), {kennelBreeds:empty, unassignedBreeds:breed});
+  assert.deepEqual(enteredKennels({name,breed},'name'), {name,breed,kennelBreeds:empty,unassignedBreeds:breed});
+  const partial = enteredKennels({name:'Лунный свет',breed:'мейн кун',kennelExtra1:'Север',kennelBreeds1:''},'name',breed);
+  assert.equal(partial.unassignedBreeds,'Пудель');
+  assert.equal(savedBreeds(partial.name,partial.breed,partial.kennelBreeds).unassignedBreeds,'Пудель');
+  const last = enteredKennels({name:'Север',breed:''},'name',partial.unassignedBreeds);
+  assert.equal(savedBreeds(last.name,last.breed,last.kennelBreeds).unassignedBreeds,'Пудель');
+  assert.equal(enteredKennels({name:'Север',breed:'Пудель'},'name',last.unassignedBreeds).unassignedBreeds,'');
+});

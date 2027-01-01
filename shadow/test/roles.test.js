@@ -42,7 +42,7 @@ test('Шесть изолированных логинов. Доступы вы�
       cookie:res.headers.get('set-cookie')?.split(';')[0]};
   };
   const links=(await visit('/roles',200)).body;
-  for(const destination of ['/','/login','/profile','/catalog','/manager/v2-orders','/manager/orders/new?team=1']){
+  for(const destination of ['/','/login','/profile','/profile/addresses','/profile/notifications','/catalog','/manager/v2-orders','/manager/orders/new?team=1']){
     const {body}=await visit(destination,200);
     assert.match(body,/<input(?=[^>]*name="phone")[^>]*data-phone="login"/);
     assert.match(body,/<script src="\/deskPhone\.js\?v=\d+" nonce="[\w-]+" defer><\/script>/);
@@ -103,6 +103,19 @@ test('Шесть изолированных логинов. Доступы вы�
     const orderWarehouse=role==='owner'?'СПБ':'Краснодар';
     const change={token,orderWarehouse,returnTo:'/catalog?kind='+role+'&q=XYZ&sort=cheap&page=3'};
     assert.equal(account.includes('action="/shop-city"'),roles.shopper(role));
+    for(const [path,action,other] of [['/profile/addresses','address-cancel','notification-email'],
+      ['/profile/notifications','notification-email','address-cancel']]){
+      if(!roles.shopper(role)){
+        await check(path,403);
+        await check(path,403,{token,action});
+      }else{
+        const {body}=await check(path,200);
+        assert.ok(body.includes('name="returnTo" value="'+path+'"'),path);
+        await check(path,403,{token:'wrong',action});
+        await check(path,403,{token,action:'save',name:'Чужая форма'});
+        await check(path,403,{token,action:other});
+      }
+    }
     await check('/shop-city',403);
     if(!roles.shopper(role))await check('/shop-city',403,change);
     else{
@@ -116,6 +129,9 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.ok((await check('/catalog?id=5',200)).body.includes('>5 шт.</dd>'));
       const changed=await check('/shop-city',303,change);
       assert.equal(changed.to,'/catalog?kind='+role+'&q=XYZ&sort=cheap');
+      for(const returnTo of ['/profile/addresses','/profile/notifications'])
+        assert.equal((await check('/shop-city',303,{...change,returnTo})).to,returnTo);
+      await check('/shop-city',422,{...change,returnTo:'/profile/addresses/other'});
       const qty=role==='owner'?0:3;
       const result=(await check(changed.to,200)).body;
       assert.match(result,/src="\/catalogClient\.js\?v=\d+"/);

@@ -1,3 +1,4 @@
+import { isProfilePath } from '../profilePages.mts';
 import { enter } from './motion';
 import { formBody } from './formBody';
 import { useLayoutEffect } from 'react';
@@ -57,7 +58,7 @@ async function updateCity(picker: HTMLFormElement, profile: boolean, kennel: boo
 export function useShopCity(root: HTMLElement) {
   useCitySelection(root);
   const kennel = document.body.classList.contains('ll-kennel');
-  const profile = location.pathname === '/profile' || kennel;
+  const profile = isProfilePath(location.pathname) || kennel;
   const picker = root.querySelector<HTMLFormElement>('form.shop-city');
   const { mutate, data, isPending, isError } = useMutation({
     mutationFn: () => updateCity(picker!, profile, kennel),

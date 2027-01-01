@@ -426,8 +426,10 @@ test('Формы магазина и отдела → штатный расчё�
     await assert.rejects(intake.submit({...data,correction:pending.id,consent:'no'},applicant),{status:422});
     await assert.rejects(intake.submit({...data,correction:pending.id,consentVersion:'old'},applicant),{status:409});
     assert.equal(await countConsents(),1);
-    await intake.submit({...data,correction:pending.id,breeds:'Бигль, корги'},applicant);
-    const {id,verified_at}=(await intake.profile(applicant)).application;
+    const kennelBreeds=[{name:data.kennel,breeds:'Бигль, корги'},{name:'Север',breeds:'Мопс'}];
+    await intake.submit({...data,correction:pending.id,kennel:data.kennel+'; Север',kennelBreeds,breeds:'Бигль, корги, Мопс'},applicant);
+    const {id,verified_at,kennelBreeds:saved}=(await intake.profile(applicant)).application;
+    assert.deepEqual(saved,kennelBreeds);
     assert.deepEqual(verified_at,verified);
     assert.notEqual(id,pending.id);
     const correction=await consent(id);
@@ -446,9 +448,9 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal((await auth.login(data.phone,data.password)).customerId,before.id);
     assert.equal((await one('SELECT count(*)::int n FROM v2.first_contacts WHERE subject=$1',[subject])).n,1);
     assert.equal(await countConsents(),2);
-    assert.ok(history.current().users.has(before.id));
+    assert.deepEqual(history.current().users.get(before.id).kennelBreeds,kennelBreeds);
     await history.refresh();
-    assert.ok(history.current().users.has(before.id));
+    assert.deepEqual(history.current().users.get(before.id).kennelBreeds,kennelBreeds);
     const result=await desk.buyers.clients({q:data.phone,full:data.phone,ids:[]});
     assert.equal(result.items.length,1);
     assert.equal(result.items[0].subject,subject);

@@ -92,5 +92,12 @@ export function quantity(n: number, one: string, few: string, many: string) {
   const form = plural.select(n);
   return units.format(n) + ' ' + ((form === 'one' ? one : form === 'few' ? few : many) || many);
 }
+// One warehouse balance serves both views. Loose pieces never make a full box.
+export function stockQuantity(count: number | null, box?: number) {
+  const pieces = { quantity: count === null ? null : units.format(count) + ' шт.', available: count !== null && count > 0 };
+  if (count === null || !box || !Number.isSafeInteger(box) || box < 2) return pieces;
+  const full = Math.floor(count / box);
+  return { ...pieces, box: { quantity: quantity(full, 'шоубокс', 'шоубокса', 'шоубоксов'), available: full > 0 } };
+}
 export const productCount = (n: number) => quantity(n, 'товар', 'товара', 'товаров');
 export const countText = (n: number) => quantity(n, 'упаковка', 'упаковки', 'упаковок');

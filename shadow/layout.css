@@ -62,7 +62,8 @@
  .ll-home-columns>aside{border-left:1px solid var(--line);padding-left:clamp(18px,1.9vw,30px)}
  .ll-page .cab-team h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
  .ll-page .ll-dash,.ll-page .cab-application{max-width:900px;gap:20px}
- .ll-page .ll-dash:has(#records){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:1120px;gap:16px 36px}
+ .ll-page .ll-profile:not(:has(#records)){max-width:720px}
+ .ll-page .ll-dash:has(#records){display:grid;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));max-width:1120px;gap:16px 36px}
  .ll-page .ll-dash:has(#records)>:not(form,#records){grid-column:1/-1}
  .ll-page .ll-dash #records .panel{margin-top:15px}
  .ll-page .ll-dash:has(.ll-hero){max-width:960px;display:grid;grid-template-columns:1fr 1fr;align-items:center;column-gap:36px}

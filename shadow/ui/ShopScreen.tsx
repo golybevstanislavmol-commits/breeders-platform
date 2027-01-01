@@ -51,7 +51,7 @@ export function AddressBook({ token, addressVersion, path, fields, list, canAdd,
       <button name="action" value={a.id ? 'address-save' : 'address-create'}>Сохранить адрес</button>{cancel}
     </div>
   </form>;
-  return <section className="ll-addresses" id="street"><h2>Мои адреса</h2>
+  return <section className="ll-addresses" id="street">
     {error && <p role="alert">{error}</p>}
     {remove ? <form className="panel" method="post" action={path}>
       {hidden(remove.id)}

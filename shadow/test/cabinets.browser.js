@@ -51,6 +51,13 @@ test('Шесть кабинетов через «Войти как» и возв
       assert.equal(await home.locator('.ll-find-order').count(),Number(roles.staff(role)));
       assert.equal(await by('.ll-preview-bar').count(),Number(role!=='admin'));
       await fits();
+      if(!roles.shopper(role)){
+        for(const path of ['/profile/addresses','/profile/notifications']){
+          assert.equal(await home.locator('a[href="'+path+'"]').count(),0);
+          const response=await page.request.get(path,{maxRedirects:0});
+          assert.equal(response.status(),403,role+' '+path);
+        }
+      }
       if(roles.staff(role)){
         await page.goto('/orders/7');
         assert.equal(await by('.order-card .products li').count(),1);
@@ -61,11 +68,26 @@ test('Шесть кабинетов через «Войти как» и возв
           assert.equal(await by('form[action="/roles"]').count(),5);
         }
       }else if(roles.shopper(role)){
-        await navigate('.ll-links a[href="/profile"]');
-        assert.equal(await by('form[action="/profile"] [name=name]').count(),1);
-        assert.equal(await by('#notifications [name=email]').count(),1);
-        assert.equal(await by('#records [name=day]').count(),Number(role==='owner'));
-        assert.equal(await by('#street').count(),1);
+        for(const [path,title,section] of [
+          ['/profile',role==='owner'?'Мой питомец':'Мой питомник','#records'],
+          ['/profile/addresses','Мои адреса','#street'],
+          ['/profile/notifications','Уведомления','#notifications']
+        ]){
+          await navigate('.ll-links a[href="'+path+'"]');
+          assert.equal(new URL(page.url()).pathname,path);
+          assert.equal(await by('main h1').innerText(),title);
+          assert.equal(await by('#street,#notifications,#records').count(),1);
+          assert.equal(await by(section).count(),1);
+          assert.equal(await by('form[action="/profile"] [name=name]').count(),Number(section==='#records'));
+          assert.equal(await by('#records [name=day]').count(),Number(role==='owner'&&section==='#records'));
+          assert.equal(await by('#notifications [name=email]').count(),Number(section==='#notifications'));
+          assert.equal((await by('.ll-dash a[href="/account"]').innerText()).trim(),'В кабинет');
+          await fits();
+          await navigate('.ll-dash a[href="/account"]');
+          await home.waitFor();
+        }
+        await navigate('.ll-links a[href="/profile#records"]');
+        await by('#records [name=title]').waitFor();
       }else{
         assert.equal(await by('a[href="/catalog"]').count(),0);
         await navigate('.ll-welcome a[href="/application"]');

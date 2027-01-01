@@ -23,11 +23,15 @@ async function fixture(t,role,group=false){
   }));
   if(group)Object.assign(rows[2],{external_id:'6541',sku:'231251',brand:'KLATZ!',pack:'75 г',
     cents:2300,name:'Влажный корм для стерилизованных кошек с курицей в соусе'});
+  if(group)rows.push({...rows[2],id:4,external_id:'4472',sku:'5657150',brand:'ZILLII',pack:'85 г',
+    name:'Корм для котят',onec_ref:randomUUID(),onec_pack:randomUUID()});
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
   const warehouses=[{id:'Варшавка',name:'Москва'}];
   const stocks=new Map(rows.map(p=>[p.id,{Варшавка:22}]));
+  if(group)stocks.set(4,{Варшавка:1153,СПБ:2399});
   const server=web({store,catalog:()=>snapshot,status:()=>({}),
-    desk:{warehouses,availability:()=>({stocks,at:snapshot.at})},
+    desk:{warehouses,availability:()=>({stocks,at:snapshot.at,
+      expiryDates:()=>new Map([[4,['2031-04-05']]])})},
     access:{login:async(user,pw)=>user==='admin'&&pw==='local'?{id:'admin',epoch:'1'}:null,
       current:async()=>true}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -57,7 +61,7 @@ async function fixture(t,role,group=false){
     assert.equal(r.status(),303);
     return context.newPage();
   }
-  return {origin,login,errors,press:button=>mobile?button.tap():button.click()};
+  return {origin,login,errors,stocks,press:button=>mobile?button.tap():button.click()};
 }
 
 async function held(page,url,first,during){
@@ -280,12 +284,32 @@ test('Устаревший ответ карточки не затирает к�
 });
 
 for(const role of ['owner','breeder'])test('Шоубокс только на странице товара, несколько групп с остатком · '+role,async t=>{
-  const {origin,login,errors,press}=await fixture(t,role,true);
+  const {origin,login,errors,press,stocks}=await fixture(t,role,true);
   const page=await login();
+  await page.goto(origin+'/catalog?kind='+role+'&id=4');
+  const stock=page.locator('.dc-detail .dc-stock dd');
+  const quantity=async()=> (await stock.innerText()).replaceAll('\u00a0',' ');
+  const unit=n=>page.locator('.dc-detail [data-unit="'+n+'"]');
+  const network=[];
+  const track=r=>{if(['xhr','fetch'].includes(r.resourceType()))network.push(r.url())};
+  page.on('request',track);
+  assert.equal(await quantity(),'1 153 шт.');
+  await press(unit(24));
+  assert.equal(await quantity(),'48 шоубоксов');
+  await press(unit(1));
+  assert.equal(await quantity(),'1 153 шт.');
+  await press(unit(24));
+  page.off('request',track);
+  assert.deepEqual(network,[]);
+  stocks.set(4,{Варшавка:73,СПБ:2399});
+  await writes(page,['/profile'],()=>press(page.locator('.dc-detail .dc-favorite button')));
+  assert.equal(await quantity(),'3 шоубокса');
+  assert.equal(await page.locator('.dc-detail .dc-expiry time').getAttribute('datetime'),'2031-04-05');
+  await writes(page,['/profile'],()=>press(page.locator('.dc-detail .dc-favorite button')));
   await page.goto(origin+'/catalog');
+  assert.equal(await page.locator('[data-item="4"] .dc-stock dd').innerText(),'73 шт.');
   assert.equal(await page.locator('.dc-units').count(),0);
   await press(page.locator('[data-item="3"] h2 a'));
-  const unit=n=>page.locator('.dc-detail [data-unit="'+n+'"]');
   const step=action=>page.locator('.dc-detail .dc-step [value="'+action+'"]');
   const change=action=>writes(page,['/cart'],()=>press(step(action)));
   await unit(28).waitFor();
@@ -297,8 +321,13 @@ for(const role of ['owner','breeder'])test('Шоубокс только на с�
   assert.equal(await page.locator('.dc-detail [name=box]').inputValue(),'28');
   assert.equal(await page.locator('.dc-detail .dc-favorite [name=box]').count(),0);
   assert.match(await page.locator('.dc-detail .dc-cost strong').textContent(),/644/);
+  assert.equal(await quantity(),'0 шоубоксов');
+  assert.equal(await stock.getAttribute('class'),'');
+  stocks.set(3,{Варшавка:29});
   await writes(page,['/cart/add'],()=>press(page.locator('.dc-detail .dc-add button')));
   await summary(page,28,644);
+  assert.equal(await quantity(),'1 шоубокс');
+  assert.equal(await stock.getAttribute('class'),'dc-in');
   await change('more');
   await summary(page,56,1288);
   assert.equal(await current(),true);
@@ -307,6 +336,7 @@ for(const role of ['owner','breeder'])test('Шоубокс только на с�
   await writes(page,['/profile'],()=>press(page.locator('.dc-detail .dc-favorite button')));
   assert.equal(await unit(28).getAttribute('aria-pressed'),'true');
   await press(unit(1));
+  assert.equal(await quantity(),'29 шт.');
   assert.equal(await page.locator('.dc-detail [name=box]').count(),0);
   assert.equal(await current(),true);
   await change('more');

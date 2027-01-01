@@ -3,6 +3,7 @@ const {html,phoneMask,time,accountScreen,reactScreen}=require('./view').helpers;
 const {repeatRef}=require('./deskRepeat');
 const {summary,feed,amountOf}=require('./cabinets');
 const roles=require('./roles.mts');
+const {profilePages,profileTitle}=require('./profilePages.mts');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
 const {productUrl,thumbProps}=require('./catalogView.mts');
@@ -81,12 +82,12 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
     const next=data.entries.find(e=>!e.done);
     shortcut=[
       !owner&&profile.hasSites&&['/app/site','house','Сайты питомников','Сайты, животные, помёты и заявки'],
-      ['/profile',owner?'paw-print':'settings',owner?'Мой питомец':'Профиль заводчика',
-        [data.name,data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
+      [profilePages.details,'paw-print',profileTitle(owner,data.name),
+        [data.name,(owner||!data.name?.includes(';'))&&data.breed,data.city].filter(Boolean).join(' · ')||(owner?'Добавить питомца':'Добавить питомник')],
       owner?['/profile#records','calendar-days','Календарь ухода',next?next.day.split('-').reverse().join('.')+' · '+next.title:'Добавить событие']:
         ['/profile#records','users','Приглашённые семьи','Сохранено приглашений · '+data.entries.length],
-      ['/profile#street','map-pin','Мои адреса','Адреса доставки'],
-      ['/profile#notifications','settings','Уведомления','Email для заказов']
+      [profilePages.addresses,'map-pin','Мои адреса','Адреса доставки'],
+      [profilePages.notifications,'settings','Уведомления','Email для заказов']
     ];
   }else{
     const sessionOnly=applicationBox?.sessionOnly;

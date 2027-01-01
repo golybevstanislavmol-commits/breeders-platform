@@ -1,5 +1,6 @@
 'use strict';
 
+const {isProfilePath}=require('./profilePages.mts');
 const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
 const known=stores.map(id=>({id,name:warehouseLabel(id)}));
@@ -46,7 +47,8 @@ function change({profile,b,save,send,redirect}){
     query.delete('page');
     next='/catalog?'+query.toString();
     if(next.length>3500)return send(422);
-  }else if(!(profile.role==='breeder'&&next==='/app/site')&&!['/catalog','/favorites','/cart','/checkout','/profile','/account','/purchases'].includes(next)&&
+  }else if(!(profile.role==='breeder'&&next==='/app/site')&&!isProfilePath(next)&&
+    !['/catalog','/favorites','/cart','/checkout','/account','/purchases'].includes(next)&&
     !require('./customerHistory').refFromPath(next)&&
     !/^\/v2\/orders\/[a-f0-9-]{36}$/.test(next))return send(422);
   if(profile.shop?.busy)return send(409,'Дождитесь завершения оформления заказа.','text/plain');

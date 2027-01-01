@@ -87,7 +87,7 @@ function team({store,status,session,send,index,partial,trials:records}){
 
 const kinds={breeder:'Заводчик',owner:'Владелец'};
 const pets={cat:'Кошки',dog:'Собаки',both:'Кошки и собаки'};
-const {enteredNames,extraTitle}=require('./kennelName.mts');
+const {enteredNames,enteredKennels,savedBreeds,extraTitle,extraBreeds}=require('./kennelName.mts');
 const fields=['city','kennel','breeds'];
 const clarifications={general:'Проверьте данные анкеты.',city:'Уточните город.',breeds:'Уточните породы питомцев.',pet:'Проверьте вид питомца.',kennel:'Уточните название питомника.'};
 // Textareas post CRLF while the directory stores single-line notes.
@@ -97,7 +97,8 @@ const invalidNote=v=>v.length>500||/[\p{Cc}\p{Cf}]/u.test(v);
 // notification email nor any credentials belong in a review or role preview.
 function profileData(row,live){
   const {id,status,kind,city,kennel,breeds,reviewer}=row;
-  return {id,status,kind,city,kennel,breeds,kindTitle:kinds[kind],petTitle:pets[row.pet],
+  return {id,status,kind,city,kennel,breeds,...kind==='breeder'&&savedBreeds(kennel,breeds,row.kennelBreeds),
+    kindTitle:kinds[kind],petTitle:pets[row.pet],
     reviewer:reviewer&&roles.title(reviewer),verified:!!row.verified_at,
     comment:row.comment||clarifications[row.reason]||clarifications.general,
     ...live&&{name:row.name,phone:row.phone,question:row.question}};
@@ -205,6 +206,17 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
   data.city=choices.shortText(input.city);
   data.kennel=data.kind==='owner'?'':enteredNames(input,'kennel');
   data.breeds=choices.breeds(input.breeds);
+  if(data.kind==='breeder'){
+    const prior=editable?savedBreeds(submitted.kennel,submitted.breeds,submitted.kennelBreeds):null;
+    if(post){
+      const submittedFields=enteredKennels(input,'kennel',prior?.unassignedBreeds);
+      data.breeds=submittedFields?.breed||'';
+      if(submittedFields){
+        data.kennelBreeds=submittedFields.kennelBreeds;
+        data.unassignedBreeds=submittedFields.unassignedBreeds;
+      }
+    }else if(prior)Object.assign(data,prior);
+  }
   if(post){
     if(!submit&&b.action==='reset'&&Object.keys(b).every(k=>['action','token'].includes(k))){
       delete session.intended;
@@ -213,7 +225,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
     }
     const extra=submit?['consent','consentVersion','question',...(!lockedName?['name']:[]),...(anonymous?['phone','password']:[])]:[];
     if(b.action!=='submit'||fixed&&b.kind!==fixed||
-      Object.keys(b).some(k=>!extraTitle.test(k)&&!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
+      Object.keys(b).some(k=>!extraTitle.test(k)&&!extraBreeds.test(k)&&!['action','token','kind','pet','email','correction',...fields,...extra].includes(k)))return send(422);
     if((editable||Object.hasOwn(b,'correction'))&&(!editable||b.correction!==submitted.id))
       return send(409,'Анкета уже изменилась. Обновите страницу.','text/plain');
     if(submitted&&!editable)return redirect('/application');

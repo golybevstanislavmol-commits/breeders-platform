@@ -6,7 +6,7 @@
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
 const {html,rub,reactScreen,catalogSearch,catalogSuggestions}=require('./view').helpers;
-const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView.mts');
+const {balanceFor,stockQuantity,gallery,cover,productName,description,productCount}=require('./catalogView.mts');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos.mts');
 const {detailFeatures}=require('./catalogSearch');
@@ -199,12 +199,13 @@ function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId})
     })
   });
 }
-function stock(p,stocks,warehouse,expiry){
+const buyerWarehouse=profile=>profile?.warehouses?.find(w=>w.id===profile.orderWarehouse)||null;
+function stock(p,stocks,warehouse,expiry,actions){
   if(warehouse===null)return {message:'Выберите город, чтобы увидеть остаток',dates:[],single:false,supply:false};
   const balance=balanceFor(stocks,p,warehouse?.id);
   const {state}=balance,counts=warehouse?[balance.count]:balance.counts;
   return {single:!!warehouse,supply:!!counts&&state==='no',
-    rows:counts?.map((n,i)=>({city:warehouse?.name||storeNames[i],quantity:n==null?null:units.format(n)+' шт.',available:n>0})),
+    rows:counts?.map((n,i)=>({city:warehouse?.name||storeNames[i],...stockQuantity(n,actions.purchase?.options?.[1].unit)})),
     message:state==='no'?'Под обеспечение':state==='unknown'?'Наличие уточняется':!counts?'В наличии':undefined,
     dates:expiry?.filter(({dates})=>dates.get(p.id)?.length).map(({name,dates})=>({name,days:dates.get(p.id)}))||[]};
 }
@@ -267,7 +268,7 @@ function products(ctx,preferSaved=false){
         brandLink:brand?{href:categoryUrl(kind,brand),label:brand.label,logo:require('./catalogBrandLogos').logoFor(brand.label)}:undefined,
         sku:[detail&&packs.length===1&&item.pack,item.sku&&'Арт. '+item.sku,detail&&item.barcode&&'Штрихкод '+item.barcode].filter(Boolean).join(' · '),
         price:detail&&priceOf(item)?controls.amount:undefined,offers:detail&&controls.sale?promotions(item):undefined,
-        stock:stock(item,stocks,ctx.warehouse,ctx.expiry),actions:controls,
+        stock:stock(item,stocks,ctx.warehouse,ctx.expiry,controls),actions:controls,
         attributes:detail?detailRows(snapshot,item):[],description:detail?description(item):undefined};
     })};
   };
@@ -279,13 +280,33 @@ function badgeData(profile,snapshot){
   const counts=shop.counts(profile,snapshot);
   return html` data-cart-count="${counts.cart}" data-cart-total="${counts.total}" data-favorites-count="${counts.favorites}"`;
 }
-function action({snapshot,profile,role,token,id,detail=false}){
+function action({snapshot,profile,role,token,id,detail=false,availability}){
   if(!shopper(role)||profile?.role!==role||!token)return html``;
   const ctx={snapshot,profile,kind:role,token,buyer:true,readOnly:profile.readOnly,detail,priceOf:priceFor(role,snapshot)};
   const p=snapshot?.products.find(item=>String(item.id)===id);
+  const actions=p&&productActions(ctx)(p);
+  if(p&&detail){
+    const warehouse=buyerWarehouse(profile);
+    const expiry=detailExpiry({...ctx,warehouseId:warehouse?.id},[p],availability);
+    actions.stock=stock(p,availability?.stocks,warehouse,expiry,actions);
+  }
   return html`<div data-dc-fragment="action" data-warehouse="${profile.orderWarehouse}"${badgeData(profile,snapshot)}>
-    ${p&&reactScreen('catalogAction',{actions:productActions(ctx)(p),offers:detail&&ctx.priceOf(p)?promotions(p):undefined})}
+    ${p&&reactScreen('catalogAction',{actions,offers:detail&&ctx.priceOf(p)?promotions(p):undefined})}
   </div>`;
+}
+function detailExpiry(ctx,packs,availability){
+  const expiry=[];
+  if(packs.length&&availability?.expiryDates&&(ctx.buyer||staff(ctx.role))){
+    const ids=packs.map(item=>item.id);
+    // Fetch all pack sizes together. A URL filter can never override a buyer's city.
+    const selected=ctx.buyer?ctx.warehouseId:ctx.query.get('stock');
+    const single=ctx.buyer||stores.includes(selected);
+    for(const [i,id] of stores.entries()){
+      if(single&&selected!==id)continue;
+      expiry.push({name:ctx.buyer?'':storeNames[i],dates:availability.expiryDates(ids,id)});
+    }
+  }
+  return expiry;
 }
 function detailView(ctx,availability){
   const {snapshot,kind,query}=ctx;
@@ -295,17 +316,7 @@ function detailView(ctx,availability){
   const saved=ctx.buyer&&params.get('from')==='favorites';
   const grouped=p&&+p.variant_group>0;
   const packs=grouped?snapshot.products.filter(x=>x.variant_group===p.variant_group).sort(C.byPack):p?[p]:[];
-  const expiry=[];
-  if(packs.length&&availability?.expiryDates&&(ctx.buyer||staff(ctx.role))){
-    const ids=packs.map(item=>item.id);
-    // Fetch all pack sizes together. A URL filter can never override a buyer's city.
-    const selected=ctx.buyer?ctx.warehouseId:query.get('stock');
-    const single=ctx.buyer||stores.includes(selected);
-    for(const [i,id] of stores.entries()){
-      if(single&&selected!==id)continue;
-      expiry.push({name:ctx.buyer?'':storeNames[i],dates:availability.expiryDates(ids,id)});
-    }
-  }
+  const expiry=detailExpiry(ctx,packs,availability);
   const {productNavigation}=require('./catalogSearch');
   const navigation=new Map(packs.map(item=>[item.id,productNavigation(snapshot,item)]));
   const filtered=[...params.keys()].some(k=>k!=='kind'&&k!=='from');
@@ -377,7 +388,7 @@ function render({snapshot,query=new URLSearchParams(),profile,token,role,availab
   query=new URLSearchParams(query);
   query.delete('flag');
   query.set('kind',kind);
-  const warehouse=buyer?(profile?.warehouses?.find(w=>w.id===profile.orderWarehouse)||null):undefined;
+  const warehouse=buyer?buyerWarehouse(profile):undefined;
   const warehouseId=buyer?(warehouse?.id||''):undefined;
   if(buyer&&query.getAll('stock').some(v=>stores.includes(v)))query.delete('stock');
   const returnParams=new URLSearchParams(query);

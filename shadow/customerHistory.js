@@ -95,7 +95,7 @@ function actions(session,order,snapshot,mode='card'){
     return customerHistory({screen:'missing',skipped,href:replacementPath(session.role,brands,order.reorder)});
   }
   return customerHistory({screen:'repeat',token:session.token,kind:session.role,identity:repeatIdentity(order),
-    plan:plan&&{count:plan.count,total:plan.total,pending:plan.pending.map(repeatItem),skipped,
+    plan:plan&&{pending:plan.pending.map(repeatItem),skipped,
       amount:plan.amount,priced:plan.priced,hasCart:plan.hasCart}});
 }
 function items(order,snapshot){

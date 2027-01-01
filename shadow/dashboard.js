@@ -2,34 +2,54 @@
 const {randomUUID}=require('node:crypto');
 const {html,frame,reactScreen}=require('./view').helpers;
 const roles=require('./roles.mts');
+const {profilePages,profileTitle,profileSection,isProfilePath}=require('./profilePages.mts');
 const shop=require('./shop');
 const addresses=require('./shopAddresses.mts');
 const mail=require('./notificationEmail.mts');
+const {enteredKennels,savedBreeds}=require('./kennelName.mts');
 
 function club({token,role},submitted){
   return frame('Клуб ЛигаЛап',reactScreen('clubPage',{token,submitted:!!submitted}),token,false,role);
 }
 const {orderable}=require('./catalogPrice.mts');
 const customerProduct=(snapshot,id,role)=>snapshot?.products?.some(p=>p.id===id&&orderable(snapshot,p,role));
-function settings(profile,data,snapshot,cityNonce,error,addressState,contact){
-  const owner=profile.role==='owner',title=owner?'Мой питомец':data.name?.includes(';')?'Мои питомники':'Мой питомник';
-  const body=reactScreen('profileSettings',{
-    title,owner,token:profile.token,acting:!!profile.actingCustomer,error,
-    name:data.name||'',breed:data.breed||'',addresses:addresses.sectionProps(profile,addressState),
-    revision:contact?.revision||'none',emailError:contact?.error,email:mail.fieldProps(contact?.email),
+function settings(section,profile,data,snapshot,cityNonce,error,addressState,contact){
+  const owner=profile.role==='owner';
+  const page=section==='addresses'?{
+    title:'Мои адреса',addresses:addresses.sectionProps(profile,addressState)
+  }:section==='notifications'?{
+    title:'Уведомления',revision:contact.revision,emailError:contact.error,email:mail.fieldProps(contact.email)
+  }:{
+    title:profileTitle(owner,data.name),
+    owner,name:data.name||'',breed:data.breed||'',error,
+    ...!owner&&savedBreeds(data.name,data.breed,data.kennelBreeds),
+    legacyBreedNote:data.legacyBreedNote,
     entries:data.entries.map(({id,title,day,done})=>({id,title,done,day:owner?day.split('-').reverse().join('.'):undefined}))
-  });
-  const script=!owner&&cityNonce&&require('./uiAssets').entry('/invitationClient.js',cityNonce);
-  return frame(title,html`${body}${script}`,profile.token,false,profile.role,shop.navigation(profile,snapshot,'/profile',cityNonce));
+  };
+  const body=reactScreen('profileSettings',{...page,section,token:profile.token,acting:!!profile.actingCustomer});
+  const script=section==='details'&&!owner&&cityNonce&&require('./uiAssets').entry('/invitationClient.js',cityNonce);
+  return frame(page.title,html`${body}${script}`,profile.token,false,profile.role,
+    shop.navigation(profile,snapshot,profilePages[section],cityNonce),'account');
 }
 const text=v=>typeof v==='string'&&v.trim().length<=80&&!/[<>\x00-\x1f]/.test(v)?v.trim():'';
 function update({profile,data,snapshot,b}){
   const owner=profile.role==='owner';
   if(b.action==='save'){
-    const name=owner?text(b.name):require('./kennelName.mts').enteredNames(b,'name');
-    if(!name)return null;
-    data.name=name;
-    data.breed=text(b.breed);
+    if(owner){
+      const name=text(b.name);
+      if(!name)return null;
+      data.name=name;
+      data.breed=text(b.breed);
+    }else{
+      const old=savedBreeds(data.name,data.breed,data.kennelBreeds);
+      const fields=enteredKennels(b,'name',old.unassignedBreeds);
+      if(!fields)return null;
+      if(old.unassignedBreeds&&!require('./applicationRules.mts').breeds(old.unassignedBreeds))
+        data.legacyBreedNote=old.unassignedBreeds;
+      data.name=fields.name;
+      data.breed=fields.breed;
+      data.kennelBreeds=fields.kennelBreeds;
+    }
     return '/account';
   }
   if(b.action==='favorite'&&typeof b.id==='string'&&/^[1-9]\d{0,9}$/.test(b.id)&&Number(b.id)<=2147483647){
@@ -67,12 +87,12 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
     profile.intended=b.kind;
     return redirect('/application');
   }
-  if(path==='/profile'){
-    const data=profile.personal;
-    if(!data)return send(403);
-    if(!post||b.action!=='favorite')addresses.seed(data);
-    const contact={email:notification?.get(),revision:notification?.revision()};
-    const render=(error,addressState)=>settings(profile,data,snapshot,cityNonce,error,addressState,contact);
+  if(isProfilePath(path)){
+    const data=profile.personal,section=profileSection(path,post?b.action??'':undefined);
+    if(!data||!section||!roles.shopper(role))return send(403);
+    if(section==='addresses')addresses.seed(data);
+    const contact=section==='notifications'&&{email:notification?.get(),revision:notification?.revision()||'none'};
+    const render=(error,addressState)=>settings(section,profile,data,snapshot,cityNonce,error,addressState,contact);
     if(post){
       if(b.action==='notification-email'){
         if(!notification||typeof b.email!=='string'||!b.revision)return send(400);
@@ -86,7 +106,7 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
           contact.error='Email изменился в другой вкладке. Проверьте адрес и сохраните ещё раз.';
           return send(409,render());
         }
-        return redirect('/profile#notifications');
+        return redirect(profilePages.notifications);
       }
       if(b.action?.startsWith('address-')){
         const state=addresses.update(data,b);
@@ -95,9 +115,8 @@ function show({path,profile,post,b,store,snapshot,applicationBox,send,redirect,i
       }
       const next=update({profile,data,snapshot,b});
       if(!next){
-        addresses.seed(data);
         if(b.action==='save'&&role==='breeder')
-          return send(422,render('Укажите названия питомников. До 80 символов в каждом, до 150 в сумме с разделителями.'));
+          return send(422,render('Проверьте названия питомников и породы. До 80 символов в названии, до 150 во всём списке питомников и до 1 000 в списке пород.'));
         return send(422,render('Проверьте поля и наличие товара. Можно сохранить до 100 записей.'));
       }
       profile.favorites=data.favorites;

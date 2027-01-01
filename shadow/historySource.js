@@ -62,7 +62,8 @@ const directory=`SELECT id,phone,display_name AS name,city,kennel,disposition,su
   FROM public.archive_contacts WHERE NOT suspect AND disposition IN ('customer','pending')`;
 // V1's role='breeder' includes owners. Order context is only a hint for a
 // preview, never an approval. An empty order history is a valid profile.
-const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,u.desk_guest AS guest,u.desk_contact_id AS cid,
+const profiles=mode=>`SELECT u.id,u.phone,u.name,u.kennel,u.city,
+    ${mode.breeds?'u.breeds,':''}u.desk_guest AS guest,u.desk_contact_id AS cid,
     u.access_epoch AS epoch,u.staff_epoch,u.source='iam' AS registered_iam,v.verified,k.mixed,
     ${mode.iam?`CASE WHEN m.user_id IS NULL THEN k.kind ELSE m.kind END AS kind,
       m.status AS membership,m.user_id IS NOT NULL AS applied,m.has_approved,m.revision,m.active_epoch`:
@@ -188,6 +189,10 @@ function clientAdded(data,r,positions){
   initialOwner(data,r.id,r.manager);
   return true;
 }
+function breederFields(row){
+  if(row.kind!=='breeder'||!row.breeds)return {};
+  return {breeds:row.breeds,kennelBreeds:row.kennel_breeds};
+}
 function applicationApproved(data,r,positions){
   if(r?.status!=='approved'||!Number.isInteger(r.user_id)||!Number.isInteger(r.epoch)||
      !['owner','breeder'].includes(r.kind)||data.blockedPhones?.has(r.phone))return false;
@@ -200,7 +205,7 @@ function applicationApproved(data,r,positions){
        u&&(!u.guest||u.phone!==r.phone||match!==subject)||
        match&&match!==subject&&(!contact||match!=='c'+contact.id||contact.suspect||
          !['pending','customer'].includes(contact.disposition)||data.stopped?.has(match)))return false;
-    const card={id:r.user_id,name:clean(r.name),phone:r.phone,city:clean(r.city),kennel:clean(r.kennel),
+    const card={id:r.user_id,...breederFields(r),name:clean(r.name),phone:r.phone,city:clean(r.city),kennel:clean(r.kennel),
       membership:'approved',approved:true,role:r.kind,epoch:r.epoch,verified:[],guest:false,blocked:false,
       applicationApproved:true,convertedGuest:match===subject,confirmedMatch:!!match,
       ...(match&&match!==subject&&{matchedContact:match})};
@@ -215,7 +220,7 @@ function applicationApproved(data,r,positions){
   if(!u?.applicationVersion||u.applicationVersion!==r.identity_version||
       u.guest||u.approved||r.phone!==u.phone||r.epoch!==u.epoch||
       u.membership&&u.role!==r.kind)return false;
-  data.customers[position]={...u,name:clean(r.name)||u.name,city:clean(r.city)||u.city,kennel:u.kennel||clean(r.kennel),
+  data.customers[position]={...u,...breederFields(r),name:clean(r.name)||u.name,city:clean(r.city)||u.city,kennel:u.kennel||clean(r.kennel),
     membership:'approved',approved:true,blocked:false,role:r.kind,applicationVersion:null,applicationApproved:true};
   initialOwner(data,u.id,r.manager||r.reviewer_id);
   return true;
@@ -238,6 +243,11 @@ async function readHistory(read){
         AND attname='manager' AND NOT attisdropped AND has_column_privilege(attrelid,attnum,'SELECT')) AS owners,
       EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.users'::regclass
         AND attname='home_closed_at' AND NOT attisdropped) AS closed,
+      EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.users'::regclass
+        AND attname='breeds' AND NOT attisdropped AND has_column_privilege(attrelid,attnum,'SELECT')) AS breeds,
+      CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
+        THEN EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('v2.client_applications')
+          AND attname='kennel_breeds' AND NOT attisdropped) END AS mapped_breeds,
       (SELECT count(*)::int FROM public.archive_exclusions) AS excluded`);
     if(mode.ro!=='on'||mode.isolation!=='repeatable read')throw Error('source_mode');
     const orders=[],customers=[],managers=[],contacts=new Map(),blockedRefs=new Set(),blockedPhones=new Set();
@@ -274,7 +284,7 @@ async function readHistory(read){
       // membership revision. A fresh decision voids the old approval.
       const decision=r.applied?[r.kind,r.membership,r.revision,r.active_epoch].join('/'):'new';
       const legacy=(mode.iam||mode.legacy)&&!r.guest&&!r.applied&&!r.registered_iam;
-      customers.push({id:r.id,phone,name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
+      customers.push({id:r.id,phone,...!r.guest&&breederFields(r),name:clean(r.name),kennel:clean(r.kennel),city:clean(r.city),
         guest:r.guest,contactId:r.cid,verified,role:legacy?legacyBuyerRole(r.kind):r.kind,
         ...(legacy&&!r.kind&&{legacyFallback:true,roleConflict:!!r.mixed}),
         ...(canApprove&&{applicationVersion:['v1',r.id,r.epoch,r.staff_epoch,'applicant',decision].join('/')}),
@@ -290,7 +300,7 @@ async function readHistory(read){
         coalesce((SELECT nullif(trim(c.kennel),'') FROM v2.client_accounts c
           WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind
             AND a.identity_version='signup/'||c.id||'/'||c.epoch),a.kennel,'') AS kennel,status,reviewer_id,
-        manager,subject,match_subject,verified_at FROM v2.client_applications a
+        manager,subject,match_subject,verified_at,a.breeds${mode.mapped_breeds?',a.kennel_breeds':''} FROM v2.client_applications a
         WHERE user_id IS NOT NULL AND status='approved' AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
           SELECT FROM v2.client_accounts c WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind))
         ORDER BY decided_at DESC`,r=>applicationApproved(people,r,positions));

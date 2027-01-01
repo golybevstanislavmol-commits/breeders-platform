@@ -1,15 +1,11 @@
 import { Fragment } from 'react';
 import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { Icon, type Icons } from './Icon';
-import { CatalogControls, type ControlProps } from './CatalogControls';
+import { Availability, CatalogControls, type ControlProps, type Stock } from './CatalogControls';
 
 type Photo = { src: string; srcset: string; original: string };
 type Offer = { title: string; coverage?: string; period: string };
 type Link = { label: string; href: string };
-type Stock = {
-  single: boolean; rows?: { city: string; quantity: string | null; available: boolean }[];
-  message?: string; supply: boolean; dates: { name?: string; days: string[] }[];
-};
 type Pack = {
   id: number; label: string; pack?: string; price?: string; href: string;
   title: string; name: string; brand?: string; brandLink?: Link & { logo?: string };
@@ -51,24 +47,6 @@ function Pictures({ pack: p, paths, detail }: PaneProps) {
   </div>;
 }
 
-function Availability({ stock }: { stock: Stock }) {
-  return <div className="dc-stock">
-    {stock.rows && <dl aria-label={stock.single ? 'Наличие в городе' : 'Остатки по складам'}>
-      {stock.rows.map(({ city, available, quantity }) => <Fragment key={city}>
-        <dt>{city}</dt><dd className={available ? 'dc-in' : ''}>{quantity ?? <span aria-label="Нет данных">—</span>}</dd>
-      </Fragment>)}
-    </dl>}
-    {stock.message && <small className={stock.supply ? 'dc-supply' : undefined}>{stock.message}</small>}
-    {stock.dates.length > 0 && <section className="dc-expiry"><h2>Сроки годности</h2>
-      {stock.dates.map(({ name, days }, i) => <div key={i}>
-        {name && <b>{name}</b>}
-        {days.map(day => <Fragment key={day}><time dateTime={day}>{'до ' + day.split('-').reverse().join('.')}</time>{' '}</Fragment>)}
-      </div>)}
-      <small>Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.</small>
-    </section>}
-  </div>;
-}
-
 function Promotions({ offers = [] }: { offers?: Offer[] | undefined }) {
   return offers.map(({ title, coverage, period }, i) => <div key={i} className="dc-promotion">
     <b>{title}</b>{coverage && <span>{coverage}</span>}<span>{period}</span>
@@ -98,8 +76,8 @@ export function Card({ product: p, paths, detail = false }: { product: Product; 
       {detail ? <h1 tabIndex={-1}>{pack.title}</h1> :
         <h2><a href={pack.href} data-dc-link="">{pack.brand && <><b>{pack.brand}</b>{' '}</>}{pack.name}</a></h2>}
       <div className="dc-sku">{pack.sku}<Promotions offers={pack.offers} /></div>
-      <Availability stock={pack.stock} />
-      <CatalogControls {...pack.actions} />
+      {!detail && <Availability stock={pack.stock} />}
+      <CatalogControls {...pack.actions} {...(detail && { stock: pack.stock })} />
       {detail && <Description pack={pack} />}
     </div>)}
     {p.packs.length > 1 ? <div className="dc-packs" role="group" aria-label="Фасовка">

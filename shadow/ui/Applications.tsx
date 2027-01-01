@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { KennelNames } from './KennelNames';
+import type { KennelBreeds } from '../kennelName.mts';
 import { ApplicationPicker } from './ApplicationPicker';
 import { Icon, type Icons } from './Icon';
 import { ClubConsent, EmailField, type Consent, type EmailFieldProps } from './Legal';
@@ -9,6 +10,7 @@ type Labels = Record<string, string>;
 type Profile = {
   id: string; name?: string; phone?: string; kind: string; kindTitle: string; petTitle: string;
   city?: string; kennel?: string; breeds?: string; reviewer?: string; question?: string;
+  kennelBreeds?: KennelBreeds[]; unassignedBreeds?: string;
   verified: boolean; status: 'pending' | 'approved' | 'clarify' | 'rejected'; comment: string;
 };
 type Request = Profile & {
@@ -21,13 +23,22 @@ type Page = Signed & { paths: Icons };
 
 function ProfileDetails({ row, audience }: { row: Profile; audience: 'applicant' | 'staff' | 'preview' }) {
   const live = audience !== 'preview';
+  const breeds = row.kennelBreeds?.[0]?.breeds ?? (row.unassignedBreeds ? '' : row.breeds);
   return <><dl>
     {audience === 'applicant' && <><dt>Имя</dt><dd>{row.name}</dd></>}
     {live && row.phone && <><dt>Телефон</dt><dd><a href={'tel:' + row.phone}>{row.phone}</a></dd></>}
     <dt>Роль</dt><dd>{row.kindTitle}</dd><dt>Питомцы</dt><dd>{row.petTitle}</dd>
     {row.city && <><dt>Город</dt><dd>{row.city}</dd></>}
-    {row.kennel && <><dt>{row.kennel.includes(';') ? 'Питомники' : 'Питомник'}</dt><dd>{row.kennel}</dd></>}
-    {row.breeds && <><dt>Породы</dt><dd>{row.breeds}</dd></>}
+    {row.kennelBreeds && row.kennelBreeds.length > 1 ? <>
+      <dt>Питомники</dt>
+      <dd><ul className="cab-kennels">{row.kennelBreeds.map(entry => <li key={entry.name}>
+        <strong>{entry.name}</strong>{entry.breeds && <span>{entry.breeds}</span>}
+      </li>)}</ul></dd>
+    </> : <>
+      {row.kennel && <><dt>{row.kennel.includes(';') ? 'Питомники' : 'Питомник'}</dt><dd>{row.kennel}</dd></>}
+      {breeds && <><dt>Породы</dt><dd>{breeds}</dd></>}
+    </>}
+    {row.unassignedBreeds && <><dt>Породы без привязки</dt><dd>{row.unassignedBreeds}</dd></>}
     {row.reviewer && <><dt>Решение принял</dt><dd>{row.reviewer}</dd></>}
   </dl>{live && row.question && <p className="cab-question"><strong>Комментарий</strong>{row.question}</p>}</>;
 }
@@ -166,7 +177,7 @@ function Choice({ name, title, options, current }: {
 }
 
 type Editor = Signed & {
-  data: { city: string; kennel: string; pet: string; breeds: string; kind: string };
+  data: { city: string; kennel: string; pet: string; breeds: string; kind: string; kennelBreeds?: KennelBreeds[]; unassignedBreeds?: string };
   kinds: Labels; pets: Labels; fixed?: string; correction?: string; editing: boolean;
   error?: string; name: string; phone: string; lockedName: boolean; verifiedPhone: boolean; anonymous: boolean;
   email: EmailFieldProps; question: string; consent?: Consent; submitLabel: string;
@@ -191,17 +202,13 @@ function ApplicationForm({ data, kinds, pets, fixed, token, correction, editing,
       <input type="password" name="password" autoComplete="new-password" minLength={8} maxLength={72} required={!verifiedPhone} />
       <small>{verifiedPhone ? 'Необязательно. Можно входить по СМС.' : 'От 8 символов. После регистрации вы сможете войти по телефону и паролю.'}</small>
     </label>}
-    {fixed !== 'owner' && <KennelNames field="kennel" initial={data.kennel} />}
     <div className="cab-picker">
       <label id="city-label" htmlFor="application-city">Город</label>
       <div data-application-picker=""><ApplicationPicker name="city" initial={data.city || ''} entries={[]} /></div>
     </div>
     <Choice name="pet" title="Питомцы" options={pets} current={data.pet} />
-    <div className="cab-picker">
-      <label id="breeds-label" htmlFor="application-breeds">Породы</label>
-      <small id="breeds-hint">Можно указать несколько пород или добавить свою</small>
-      <div data-application-picker=""><ApplicationPicker name="breeds" initial={data.breeds || ''} entries={[]} /></div>
-    </div>
+    <KennelNames field={fixed === 'owner' ? 'owner' : 'kennel'} initial={data.kennel}
+      breeds={data.breeds || ''} kennelBreeds={data.kennelBreeds} unassignedBreeds={data.unassignedBreeds} />
     <EmailField {...email} />
     {consent && <>
       <label>Комментарий <small>Необязательно</small><textarea name="question" rows={2} maxLength={500} defaultValue={question} /></label>

@@ -6,6 +6,7 @@ const {build}=require('../catalog');
 const {show}=require('../dashboard');
 const {handle,last,size}=require('../shop');
 const {html,catalog}=require('../view');
+const repeatSummary=/Доступно для повтора|Товары в корзине после повтора|Доставку рассчитаем при оформлении/;
 
 function fixture(role='owner'){
   const row={id:11,sku:'T-11',name:'Сухой корм',brand:'Клуб',pack:'3 кг',cents:127050,
@@ -72,7 +73,12 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
       // This old draft has no package identity and cannot be transferred safely.
       assert.match(body,/Нет доступных товаров для повтора/);
       assert.doesNotMatch(body,/>Повторить заказ</);
-    }else assert.equal((body.match(/>Повторить заказ</g)||[]).length,1);
+    }else{
+      assert.equal((body.match(/>Повторить заказ</g)||[]).length,1);
+      assert.match(body,/Перенесём доступные товары в корзину по текущим ценам/);
+      assert.doesNotMatch(body,repeatSummary);
+      assert.doesNotMatch(body,/shop-repeat-plan/);
+    }
   }
   assert.ok(!all.includes(row.onec_ref));
   assert.equal(last(session).number,100);
@@ -99,6 +105,7 @@ test('Клиент видит только свои поля, текст из и
   assert.doesNotMatch(list,/Менеджер только для сотрудников|Действие для менеджера|<b>Статус|<дом>|name="ref"/);
   const {body:card}=await go('/purchases',null,doc.ref);
   assert.match(card,/shop-repeat-missing[\s\S]*&lt;img src=&quot;x&quot;&gt; · Арт. А&amp;Б/);
+  assert.doesNotMatch(card,repeatSummary);
   assert.doesNotMatch(card,/<img src="x">/);
   assert.equal(card.split('name="ref" value="a3"').length-1,1);
 });
@@ -218,7 +225,7 @@ test('CJM 27. Смешанный повтор показывает итог до
   const list=await open('/purchases');
   assert.match(list.body,/href="\/purchases\?order=a3#repeat"/);
   const preview=(await open('/purchases',null,doc.ref)).body;
-  assert.match(preview,/Доступно для повтора · 3 из 3/);
+  assert.doesNotMatch(preview,repeatSummary);
   assert.match(preview,/Сумма позиций с ценой \(2\) · 5\s541 ₽/);
   assert.match(preview,/Добавим без цены · 1[\s\S]*34100028[\s\S]*Цену уточнит менеджер/);
   assert.doesNotMatch(preview,/Не перенесём в корзину/);
@@ -255,7 +262,7 @@ test('Повтор только без цены не подставляет ст
     const open=(path,b,ref)=>go(path,b,ref,{snapshot});
     doc.reorder=[{p:{id:13,sku:bag.sku,pack:bag.pack,manualPrice:true},name:bag.name,qty:2,price:8017}];
     const card=(await open('/purchases',null,doc.ref)).body;
-    assert.match(card,/Доступно для повтора · 1 из 1/);
+    assert.doesNotMatch(card,repeatSummary);
     assert.match(card,/Добавим без цены · 1/);
     assert.doesNotMatch(card,/8\s017 ₽|\b0 ₽|нет доступных/i);
     assert.equal((await open('/cart/add',{id:'13'})).status,409);

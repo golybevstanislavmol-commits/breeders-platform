@@ -224,6 +224,8 @@ test('Покупатели V2 в браузере',async t=>{
     const city=applicant.locator('#application-city'),breeds=applicant.locator('#application-breeds');
     try {
       await applicant.goto('/application',{waitUntil:'commit'});
+      await applicant.locator('[name=kind][value=breeder]').check();
+      await applicant.locator('[name=kennel]').fill('Северный луч');
       await applicant.locator('[name=pet][value=dog]').check();
       await breeds.fill('бигл');
       await city.fill('моск');
@@ -241,6 +243,19 @@ test('Покупатели V2 в браузере',async t=>{
     const submitted=()=>breeds.evaluate(el=>new FormData(el.form).getAll('breeds'));
     assert.deepEqual(await submitted(),['Бигль, Мопс, Пудель, Моя порода']);
     await applicant.locator('[aria-label="Удалить породу Мопс"]').click();
+    assert.deepEqual(await submitted(),['Бигль, Пудель, Моя порода']);
+    assert.equal(await applicant.locator('[name=kennel]').inputValue(),'Северный луч');
+    await applicant.getByRole('button',{name:'Добавить название'}).click();
+    await applicant.locator('[name=kennelExtra1]').fill('Южный ветер');
+    await applicant.locator('[name=kennelBreeds1][role=combobox]').fill('Мопс, Бигль');
+    const extra=()=>breeds.evaluate(el=>{
+      const data=new FormData(el.form);
+      return [data.get('kennelExtra1'),data.get('kennelBreeds1')];
+    });
+    await applicant.locator('[name=kind][value=owner]').check();
+    assert.deepEqual(await extra(),[null,null]);
+    await applicant.locator('[name=kind][value=breeder]').check();
+    assert.deepEqual(await extra(),['Южный ветер','Мопс, Бигль']);
     assert.deepEqual(await submitted(),['Бигль, Пудель, Моя порода']);
     const tel=applicant.locator('input[name=phone]');
     await tel.fill('89991234567');
@@ -345,6 +360,12 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(await remove(custom).count(),0);
     await addCustom();
     assert.equal(await remove('Бигль').count(),1);
+    const kennels=[{name:input.kennel,breeds:'Бигль, '+custom},{name:'Северный луч',breeds:'Мопс, Пудель'}];
+    if(kind==='breeder'){
+      await select(form.getByRole('button',{name:'Добавить название'}));
+      await form.locator('[name=kennelExtra1]').fill(kennels[1].name);
+      await form.locator('[name=kennelBreeds1][role=combobox]').fill(kennels[1].breeds);
+    }
     const agree=form.locator('[name=consent]');
     assert.equal(await agree.isChecked(),false);
     assert.equal(await form.evaluate(f=>f.checkValidity()),false);
@@ -400,10 +421,12 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(sms.length,sent+1);
     assert.equal(await otp.count(),0);
     assert.match(await applicant.locator('body').innerText(),/Телефон подтверждён/);
-    const pending=await one(`SELECT a.city,a.breeds FROM v2.client_applications a JOIN v2.client_accounts c
+    const pending=await one(`SELECT a.city,a.breeds,a.kennel_breeds FROM v2.client_applications a JOIN v2.client_accounts c
       ON c.id=a.user_id AND c.phone=a.phone WHERE a.phone=$1 AND a.verified_at IS NOT NULL
       AND a.status='pending'`,[customer]);
-    assert.deepEqual(pending,{city:'Москва',breeds:'Бигль, '+custom});
+    assert.equal(pending.city,'Москва');
+    assert.equal(pending.breeds,kind==='breeder'?kennels.map(row=>row.breeds).join(', '):kennels[0].breeds);
+    if(kind==='breeder')assert.deepEqual(pending.kennel_breeds,kennels);
     await fits(applicant);
     assert.equal((await applicant.goto('/catalog')).status(),403);
     assert.equal((await applicant.goto('/cart')).status(),403);
@@ -412,6 +435,11 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(await city.inputValue(),'Москва');
     await remove('Бигль').waitFor();
     await remove(custom).waitFor();
+    if(kind==='breeder'){
+      assert.equal(await form.locator('[name=kennelExtra1]').inputValue(),kennels[1].name);
+      await remove('Мопс').waitFor();
+      await remove('Пудель').waitFor();
+    }
     await fits(applicant);
 
     await login(manager,phone(2),password);
@@ -421,7 +449,12 @@ test('Покупатели V2 в браузере',async t=>{
     await navigate(lead,'.ll-home a[href="/applications"]');
     const request=lead.locator('.cab-request').filter({hasText:name});
     assert.ok((await request.innerText()).includes(input.question));
-    assert.ok((await request.innerText()).includes(pending.breeds));
+    if(kind==='breeder'){
+      for(const row of kennels){
+        const entry=request.getByRole('listitem').filter({hasText:row.name});
+        assert.ok((await entry.innerText()).includes(row.breeds));
+      }
+    }else assert.ok((await request.innerText()).includes(pending.breeds));
     assert.ok(!(await request.innerText()).includes(email));
     assert.equal(await request.locator('[name=phoneCode]').count(),0);
     await request.locator('select[name=manager]').selectOption(String(assigned));
@@ -458,8 +491,17 @@ test('Покупатели V2 в браузере',async t=>{
     await login(buyer,customer,secret);
     const advisor=buyer.locator('.ll-home aside');
     assert.match(await advisor.innerText(),mobile?/Сотрудник отдела/:/Руководитель отдела/);
-    await navigate(buyer,'.ll-home a[href="/profile#notifications"]');
+    await navigate(buyer,'.ll-home a[href="/profile/notifications"]');
     assert.equal(await buyer.locator('#notifications [name=email]').inputValue(),email);
+    if(kind==='breeder'){
+      assert.equal((await buyer.goto('/profile')).status(),200);
+      const saved=await buyer.locator('[name=kennelBreeds1][role=combobox]').evaluate(el=>{
+        const fields=new FormData(el.form);
+        return [{name:fields.get('name'),breeds:fields.get('breed')},
+          {name:fields.get('kennelExtra1'),breeds:fields.get('kennelBreeds1')}];
+      });
+      assert.deepEqual(saved,kennels);
+    }
     assert.equal((await buyer.goto('/catalog')).status(),200);
     assert.ok((await buyer.locator('.dc-sku').first().innerText()).includes(product.sku));
     await fits(buyer);

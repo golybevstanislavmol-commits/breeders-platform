@@ -1,3 +1,4 @@
+import { isProfilePath } from './profilePages.mts';
 // The six shadow principals are independent of source accounts and preview links.
 // Only the verified source owner may administer accounts in this mirror.
 const roles=Object.freeze({
@@ -39,7 +40,7 @@ function allowed(role: unknown, path: string, post: boolean, query?: URLSearchPa
   if(path==='/club')return role==='applicant';
   if(path==='/favorites')return !post&&shopper(role);
   if(/^\/app\/site(?:[/?]|$)/.test(path))return role==='breeder';
-  if(path==='/profile')return shopper(role)||manager(role);
+  if(isProfilePath(path))return shopper(role)||path==='/profile'&&manager(role);
   if(['/shop-city','/checkout/addresses/suggest','/checkout/quote'].includes(path))return post&&shopper(role);
   if(!post&&path==='/')return true;
   if(query)return !post&&(staff(role)||shopper(role)&&

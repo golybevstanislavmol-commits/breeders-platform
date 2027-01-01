@@ -77,6 +77,33 @@ test('Заводчик делится сохранённым приглашен�
   assert.equal(profile.personal.entries.length,0);
 });
 
+test('У владельца и заводчика личные данные, адреса и уведомления открываются по отдельности',()=>{
+  for(const role of ['owner','breeder']){
+    const {go}=fixture(role);
+    const page=path=>{
+      const {code,body}=go(path);
+      assert.equal(code,200,path);
+      const main=body.match(/<main\b[^]*?<\/main>/)?.[0];
+      assert.ok(main?.includes('href="/account"'),path);
+      assert.equal(main.match(/<h1\b/g)?.length,1,path);
+      return main;
+    };
+    const personal=page('/profile');
+    assert.ok(personal.includes(role==='owner'?'Мой питомец':'Мой питомник'));
+    assert.match(personal,/id="records"/);
+    assert.doesNotMatch(personal,/id="(?:street|notifications)"|name="(?:email|addressVersion)"/);
+    const addresses=page('/profile/addresses');
+    assert.match(addresses,/id="street"/);
+    assert.match(addresses,/action="\/profile\/addresses"/);
+    assert.doesNotMatch(addresses,/id="(?:notifications|records)"|name="(?:email|breed)"|invitationClient/);
+    const mail=page('/profile/notifications');
+    assert.match(mail,/id="notifications"/);
+    assert.match(mail,/action="\/profile\/notifications"/);
+    assert.match(mail,/name="email"/);
+    assert.doesNotMatch(mail,/id="(?:street|records)"|name="(?:addressVersion|breed)"|invitationClient/);
+  }
+});
+
 function account(role){
   const {profile}=fixture(role);
   profile.hasArchive=true;
@@ -140,7 +167,9 @@ test('В кабинете каждой роли один набор действ
     assert.equal(count(/href="\/history\/report"/g),Number(['admin','lead'].includes(role)),role);
     assert.equal(count(/href="\/orders\/42#invoice"/g),Number(role==='admin'),role);
     assert.equal(count(/href="\/history\/review"/g),Number(role==='admin'),role);
-    assert.equal(count(/href="\/profile#street"/g),Number(roles.shopper(role)),role);
+    assert.doesNotMatch(body,/href="\/profile#(?:street|notifications)"/);
+    for(const path of ['/profile/addresses','/profile/notifications','/profile#records'])
+      assert.equal(body.split('href="'+path+'"').length-1,Number(roles.shopper(role)),role+' '+path);
     assert.equal(count(/href="\/favorites"/g),Number(roles.shopper(role)),role);
     assert.equal(roles.allowed(role,'/favorites',false,new URLSearchParams()),roles.shopper(role));
     assert.equal(roles.allowed(role,'/favorites',true),false);
@@ -180,4 +209,24 @@ test('Кабинет покупателя показывает одно дейс
   assert.doesNotMatch(page,/Сайт ·|Архив 1С/);
   profile.readOnly=true;
   assert.doesNotMatch(go('/account').body,/repeatPurchase|#repeat/);
+});
+
+test('Общий список пород не копируется всем питомникам и сохраняется до уточнения',()=>{
+  const {profile,go}=fixture('breeder');
+  const data=profile.personal;
+  Object.assign(data,{name:'Лотос; Заря',breed:'Мопс, Бигль'});
+  assert.match(go('/profile').body,/прежнего списка. Мопс, Бигль/);
+  const post={action:'save',name:'Заря',breed:'Бигль',kennelExtra1:'Лотос',kennelBreeds1:''};
+  assert.equal(go('/profile',post).to,'/account');
+  assert.match(go('/profile').body,/прежнего списка. Мопс</);
+  const first=structuredClone(data);
+  assert.equal(go('/profile',{...post,kennelBreeds1:'<script>'}).code,422);
+  assert.deepEqual(data,first);
+  assert.equal(go('/profile',{...post,kennelBreeds1:'Мопс'}).to,'/account');
+  assert.doesNotMatch(go('/profile').body,/прежнего списка/);
+  assert.deepEqual(data.kennelBreeds,[{name:'Заря',breeds:'Бигль'},{name:'Лотос',breeds:'Мопс'}]);
+  assert.match(go('/account').body,/Мои питомники/);
+  assert.equal(go('/profile',{action:'save',name:'Лотос',breed:''}).to,'/account');
+  assert.equal(data.breed,'');
+  assert.doesNotMatch(go('/profile').body,/value="[^"]*(?:Бигль|Мопс|Заря)|прежнего списка/);
 });

@@ -1,3 +1,4 @@
+import { profilePages } from './profilePages.mts';
 import { randomUUID } from 'node:crypto';
 import { ADDR_FIELDS } from '../src/checkoutFields.js';
 import labels from '../src/services/clientLabels.js';
@@ -21,7 +22,7 @@ type Destination =
   | { address: BookAddress; save: true; id: string | null };
 type Result = { to?: string; error?: string; form?: Form; remove?: SavedAddress };
 
-const path = '/profile#street';
+const path = profilePages.addresses;
 const deliveryFields = ADDR_FIELDS as [keyof DeliveryAddress, string, number][];
 const fields: [Field, string, number][] = [
   ['label', 'Название адреса', 40], ...deliveryFields, ['note', 'Комментарий к адресу', 300]

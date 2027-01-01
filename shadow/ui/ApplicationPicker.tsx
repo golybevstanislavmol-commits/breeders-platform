@@ -2,15 +2,18 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from '
 import { breeds, key, limit, suggest, type Item, type Pet } from '../applicationRules.mts';
 
 type Choice = { name: string; type?: Pet | undefined; custom?: boolean };
-export type FieldName = 'city' | 'breeds';
-type Field = { name: FieldName; initial: string; entries: Item[] };
+export type FieldName = 'city' | 'breeds' | 'breed' | `kennelBreeds${number}`;
+type Field = { name: FieldName; initial: string; entries: Item[]; required?: boolean; disabled?: boolean };
+export function pickerId(name: FieldName) {
+  return name === 'breed' ? name : 'application-' + name;
+}
 function combine(chosen: string[], value: string) {
   return breeds([...chosen, value.trim()].filter(Boolean).join(', '));
 }
 const invalidBreeds = 'Укажите породы через запятую. От 2 до 80 символов в названии, до ' + limit + ' во всём списке.';
 
-export function ApplicationPicker({ name, initial, entries }: Field) {
-  const multiple = name === 'breeds';
+export function ApplicationPicker({ name, initial, entries, required = true, disabled = false }: Field) {
+  const multiple = name !== 'city';
   const listId = name + '-options';
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -58,14 +61,14 @@ export function ApplicationPicker({ name, initial, entries }: Field) {
     if (!multiple || !ready) return;
     const field = input.current!;
     const form = field.form!;
-    field.setCustomValidity(combined ? '' : invalidBreeds);
+    field.setCustomValidity(combined || (!required && !query && !chosen.length) ? '' : invalidBreeds);
     // Include a last typed breed when the applicant submits without Enter.
     function serialize(event: FormDataEvent) {
-      event.formData.set(name, combine(chosen, field.value));
+      if (!field.disabled) event.formData.set(name, combine(chosen, field.value));
     }
     form.addEventListener('formdata', serialize);
     return () => form.removeEventListener('formdata', serialize);
-  }, [chosen, combined, multiple, name, ready]);
+  }, [chosen, combined, multiple, name, query, ready, required]);
 
   useLayoutEffect(() => {
     const position = focusAfterRemoval.current;
@@ -130,7 +133,7 @@ export function ApplicationPicker({ name, initial, entries }: Field) {
           setChosen(chosen.filter((_, index) => index !== i));
         }}>{breed}</button>)}
     </div>}
-    <input ref={input} id={'application-' + name} name={name} required={!chosen.length}
+    <input ref={input} id={pickerId(name)} name={name} disabled={disabled} required={required && !chosen.length}
       minLength={multiple && ready ? undefined : 2} maxLength={multiple ? limit : 80}
       autoComplete="off" aria-describedby={multiple ? 'breeds-hint' : undefined}
       placeholder={multiple ? ready ? 'Начните вводить породу' : 'Бигль, корги' : 'Начните вводить город'}

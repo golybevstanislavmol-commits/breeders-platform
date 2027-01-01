@@ -1,3 +1,4 @@
+import { profilePages } from '../profilePages.mts';
 import type { ReactNode } from 'react';
 
 // Only these display fields cross into the renderer. Passwords, codes,
@@ -23,7 +24,8 @@ export type AccessProps = LoginProps | SignedForm & (
 
 const destinations = new Map([
   ['/application?kind=owner', 'Приглашение в ЛигаЛап · Войдите, чтобы открыть анкету владельца питомца. Если у вас уже есть роль, откроется ваш кабинет.'],
-  ['/favorites', 'Избранное'], ['/clients', 'Клиенты'], ['/profile', 'Настройки профиля'],
+  ['/favorites', 'Избранное'], ['/clients', 'Клиенты'], [profilePages.details, 'Настройки профиля'],
+  [profilePages.addresses, 'Мои адреса'], [profilePages.notifications, 'Уведомления'],
   ['/preview', 'Выбор кабинета'], ['/admin/staff', 'Сотрудники'],
   ['/admin/catalog-filters', 'Фильтры и характеристики каталога'], ['/admin/discounts', 'Скидки на товары'],
   ['/history/review', 'Связать заказы с клиентами'], ['/history/report', 'Продажи по менеджерам']

@@ -17,7 +17,7 @@ const changed='Данные заявки изменились. Обновите 
 const renew='Вернитесь к анкете и подтвердите согласие на обработку персональных данных в текущей редакции.';
 const clean=(v,n)=>typeof v==='string'&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v)?v.trim():'';
 const pendingCount="SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL";
-const fields='id,phone,name,city,kennel,kind,pet,breeds,status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
+const fields='id,phone,name,city,kennel,kind,pet,breeds,kennel_breeds AS "kennelBreeds",status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
 
 async function install(db){
   await db.query(`CREATE TABLE IF NOT EXISTS v2.desk_clients(
@@ -42,6 +42,7 @@ async function install(db){
     manager integer, due_at timestamptz, comment text, question text, match_subject text,
     reviewer_id integer, reviewer text, reason text, decided_at timestamptz, subject text,
     CHECK((user_id IS NULL)=(identity_version IS NULL) AND (user_id IS NULL)=(epoch IS NULL)));
+    ALTER TABLE v2.client_applications ADD COLUMN IF NOT EXISTS kennel_breeds jsonb;
     ALTER TABLE v2.client_applications DROP COLUMN IF EXISTS phone_code, DROP COLUMN IF EXISTS attempts;
     CREATE UNIQUE INDEX IF NOT EXISTS applications_identity ON v2.client_applications(user_id,identity_version) WHERE status='approved';
     CREATE UNIQUE INDEX IF NOT EXISTS applications_pending_phone ON v2.client_applications(phone)
@@ -164,7 +165,8 @@ function create({connect,env,archiveService,sms}){
     const email=require('./notificationEmail.mts').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');
-    const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500),consent};
+    const kennelBreeds=kind==='breeder'?require('./kennelName.mts').savedBreeds(kennel,breeds,data.kennelBreeds).kennelBreeds:null;
+    const form={kind,pet,name,phone,city,kennel,breeds,kennelBreeds,email,question:clean(data.question,500),consent};
     if(!session){
       const verified=context?.verifiedPhone===phone;
       check(verified&&!data.password||typeof data.password==='string'&&data.password.trim().length>=8&&Buffer.byteLength(data.password)<=72,
@@ -236,20 +238,20 @@ function create({connect,env,archiveService,sms}){
     const {phone,name,city,kennel,kind,breeds,pet,email,question,correction}=form;
     const id=randomUUID(),due=calendar.deadline(new Date(),calendar.policy());
     const params=[id,u.id,u.access_epoch,identity.version,phone,name,city,kennel,kind,breeds,pet,email,
-      verifiedAt,due,question];
+      verifiedAt,due,question,form.kennelBreeds?JSON.stringify(form.kennelBreeds):null];
     if(correction){
       await db.query('UPDATE v2.client_accounts SET city=$2,kennel=$3 WHERE id=$1',[u.id,city,kennel]);
       // Changing the revision invalidates every previously opened review.
       const updated=await db.query(`UPDATE v2.client_applications SET id=$1,verified_at=$13,due_at=$14,
-        name=$6,city=$7,kennel=$8,kind=$9,breeds=$10,pet=$11,email=$12,question=$15,
+        name=$6,city=$7,kennel=$8,kind=$9,breeds=$10,pet=$11,email=$12,question=$15,kennel_breeds=$16,
         reviewer=NULL,reviewer_id=NULL,decided_at=NULL,comment=NULL,status='pending'
-        WHERE user_id=$2 AND epoch=$3 AND identity_version=$4 AND phone=$5 AND id=$16 AND status IN ('pending','clarify')`,
+        WHERE user_id=$2 AND epoch=$3 AND identity_version=$4 AND phone=$5 AND id=$17 AND status IN ('pending','clarify')`,
         [...params,correction]);
       check(updated.rowCount===1,changed);
     }else{
       await db.query(`INSERT INTO v2.client_applications
-        (id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email,verified_at,due_at,question)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,params);
+        (id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email,verified_at,due_at,question,kennel_breeds)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,params);
     }
     await recordConsent(db,id,form.consent,correction?'correction':'submit',correction);
     return {identity};
@@ -325,7 +327,7 @@ function create({connect,env,archiveService,sms}){
       const subject='u'+row.user_id;
       const decision=await one(db,`UPDATE v2.client_applications SET status='approved',reviewer_id=$2,reviewer=$3,
         manager=$4,decided_at=clock_timestamp(),subject=$5,match_subject=$6
-        WHERE id=$1 RETURNING user_id,epoch,identity_version,name,phone,kind,kennel,city,status,manager,reviewer_id,subject,match_subject,verified_at`,
+        WHERE id=$1 RETURNING user_id,epoch,identity_version,name,phone,kind,kennel,breeds,kennel_breeds,city,status,manager,reviewer_id,subject,match_subject,verified_at`,
         [id,who.id,who.role,manager,subject,match?.subject]);
       await require('./staffTasks').activated(db,{subject,manager,actor:who.id,applicationId:id});
       return {subject,decision};

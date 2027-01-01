@@ -1,3 +1,4 @@
+import { profilePages } from '../profilePages.mts';
 import { useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
@@ -9,6 +10,15 @@ function Workspace() {
   useLayoutEffect(() => {
     const lifetime = new AbortController();
     const { signal } = lifetime;
+    // Fragments in older bookmarks never reach the HTTP router.
+    if (location.pathname === profilePages.details && document.querySelector('[data-profile-details]')) {
+      const follow = () => {
+        if (location.hash === '#street') location.replace(profilePages.addresses);
+        if (location.hash === '#notifications') location.replace(profilePages.notifications);
+      };
+      follow();
+      window.addEventListener('hashchange', follow, { signal });
+    }
     const nav = (window as Window & { navigation?: EventTarget }).navigation;
     let delay: number, timeout: number;
     function stop() {

@@ -1,6 +1,6 @@
 import names from '../src/services/clientLabels.js';
 import { labels, patterns } from '../src/onec/commentStats.js';
-import { shortText } from './applicationRules.mts';
+import { breeds as parseBreeds, key as breedKey, shortText } from './applicationRules.mts';
 import breeds from './applicationBreeds.js';
 import cities from './applicationCities.js';
 
@@ -40,10 +40,11 @@ export function kennelName(value: unknown): string {
 
 // Keep different names, including shared prefixes. Prefer the spaced
 // spelling and ё for names which differ only in typography.
+const nameKey = (value: string) => names.searchKey(value).replaceAll(' ', '');
 function distinct(values: readonly string[]) {
   const found = new Map<string, string>();
   for (const value of values) {
-    const key = names.searchKey(value).replaceAll(' ', '');
+    const key = nameKey(value);
     const prior = found.get(key);
     if (!prior || value.length > prior.length ||
         (value.length === prior.length && /ё/iu.test(value) && !/ё/iu.test(prior))) found.set(key, value);
@@ -72,28 +73,91 @@ export function commentKennels(value: unknown): string[] {
 }
 
 export const extraTitle = /^kennelExtra(?:[1-9]|[12]\d|3[0-7])$/;
+export const extraBreeds = /^kennelBreeds(?:[1-9]|[12]\d|3[0-7])$/;
 export const limit = 150;
+export type KennelBreeds = { name: string; breeds: string };
 
 // Explicitly entered names do not go through the free-text order parser.
 // Accept the original semicolon-separated API as well as the extra rows.
-export function enteredNames(form: Record<string, unknown>, first: 'name' | 'kennel') {
+type Form = Record<string, unknown>;
+type First = 'name' | 'kennel';
+
+function inputRows(form: Form, first: First) {
   const extra = Object.keys(form).filter(k => k.startsWith('kennelExtra'));
-  if (extra.some(k => !extraTitle.test(k))) return '';
-  const rows = [first, ...extra.sort((a, b) => Number(a.slice(11)) - Number(b.slice(11)))];
-  const titles: string[] = [];
-  for (const field of rows) {
+  if (extra.some(k => !extraTitle.test(k))) return;
+  const rows = [];
+  for (const field of [first, ...extra.sort((a, b) => Number(a.slice(11)) - Number(b.slice(11)))]) {
     const value = form[field];
-    if (typeof value !== 'string' || value.length > limit || /[<>\p{Cc}\p{Cf}]/u.test(value)) return '';
+    if (typeof value !== 'string' || value.length > limit || /[<>\p{Cc}\p{Cf}]/u.test(value)) return;
+    const titles: string[] = [];
     for (const part of value.split(';')) {
       const raw = part.trim().replace(/ +/g, ' ');
       if (!raw) continue;
       const title = first === 'kennel' ? shortText(raw) : raw;
-      if (!title || title.length > 80) return '';
+      if (!title || title.length > 80) return;
       titles.push(title);
     }
+    rows.push({ suffix: field.slice(11), titles: distinct(titles) });
   }
-  const result = distinct(titles).join('; ');
-  return result.length <= limit ? result : '';
+  const titles = distinct(rows.flatMap(row => row.titles));
+  const name = titles.join('; ');
+  if (name && name.length <= limit) return { name, titles, rows };
+}
+
+export function enteredNames(form: Form, first: First) {
+  return inputRows(form, first)?.name ?? '';
+}
+
+function remainder(value: string, rows: KennelBreeds[]) {
+  const used = new Set(rows.flatMap(row => row.breeds.split(', ').map(breedKey)));
+  return value.split(', ').filter(breed => !used.has(breedKey(breed))).join(', ');
+}
+
+// The legacy list has no ownership information. It can only be inferred for
+// one title. Once a mapping exists, never infer ownership from array position.
+export function savedBreeds(name = '', value = '', saved?: KennelBreeds[] | null) {
+  const titles = distinct(name.split(';').map(n => n.trim()).filter(Boolean));
+  const all = parseBreeds(value);
+  const byName = new Map((saved ?? []).map(row => [nameKey(row.name), row.breeds]));
+  const kennelBreeds = titles.map(title => ({
+    name: title, breeds: !saved && titles.length === 1 ? all : byName.get(nameKey(title)) ?? ''
+  }));
+  return { kennelBreeds, unassignedBreeds: all ? remainder(all, kennelBreeds) : value };
+}
+
+// Couple each field with its own title before merging duplicate names.
+// A previously opened single-list form can still submit several titles.
+export function enteredKennels(form: Form, first: First, unassigned = '') {
+  const input = inputRows(form, first);
+  if (!input) return;
+  const extra = Object.keys(form).filter(k => k.startsWith('kennelBreeds'));
+  if (extra.some(k => !extraBreeds.test(k) || !Object.hasOwn(form, 'kennelExtra' + k.slice(12)))) return;
+  const main = first === 'name' ? 'breed' : 'breeds';
+  const lists = new Map<string, string>();
+  const pending: string[] = [];
+  for (const { suffix, titles } of input.rows) {
+    const raw = form[suffix ? 'kennelBreeds' + suffix : main] ?? '';
+    if (typeof raw !== 'string') return;
+    if (!raw.trim()) continue;
+    const value = parseBreeds(raw);
+    if (!value || !titles.length) return;
+    if (titles.length > 1 || (!extra.length && input.titles.length > 1)) {
+      pending.push(value);
+      continue;
+    }
+    const key = nameKey(titles[0]!);
+    const joined = parseBreeds([lists.get(key), value].filter(Boolean).join(', '));
+    if (!joined) return;
+    lists.set(key, joined);
+  }
+  const kennelBreeds = input.titles.map(name => ({ name, breeds: lists.get(nameKey(name)) ?? '' }));
+  // Old free-text notes may contain punctuation unsupported by the picker.
+  // Preserve them separately so they cannot block editing the whole profile.
+  const remaining = remainder([parseBreeds(unassigned), ...pending].filter(Boolean).join(', '), kennelBreeds);
+  const combined = [...lists.values(), remaining].filter(Boolean).join(', ');
+  const breed = parseBreeds(combined);
+  if (combined && !breed) return;
+  return { name: input.name, breed, kennelBreeds, unassignedBreeds: remaining };
 }
 
 export function historicalNames(values: readonly string[]) {

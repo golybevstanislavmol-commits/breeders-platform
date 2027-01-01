@@ -1,4 +1,6 @@
+import { profilePages } from '../profilePages.mts';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { KennelBreeds } from '../kennelName.mts';
 import { KennelNames } from './KennelNames';
 import { Icon, type Icons } from './Icon';
 import { EmailField, type EmailFieldProps } from './Legal';
@@ -30,11 +32,14 @@ export function clubPage({ token, submitted, paths }: { token: string; submitted
 }
 
 type Entry = { id: string; title: string; day?: string; done: boolean };
-type Profile = {
-  title: string; token: string; owner: boolean; acting: boolean; error?: string;
-  name: string; breed: string; entries: Entry[]; addresses: Book;
-  revision: string; emailError?: string; email: EmailFieldProps;
+type Details = {
+  section: 'details'; owner: boolean; error?: string; name: string; breed: string;
+  kennelBreeds?: KennelBreeds[]; unassignedBreeds?: string; legacyBreedNote?: string; entries: Entry[];
 };
+type Profile = { title: string; token: string; acting: boolean; paths: Icons } & (
+  Details | { section: 'addresses'; addresses: Book } |
+  { section: 'notifications'; revision: string; emailError?: string; email: EmailFieldProps }
+);
 
 function Invitation({ entry, kennel }: { entry: Entry; kennel: string }) {
   const sender = kennel ? 'Питомник «' + kennel + '» приглашает' : 'Приглашаем';
@@ -52,25 +57,18 @@ function ProfileField({ label, name, value, optional }: { label: string; name: s
   return <label>{label}<input id={name} name={name} defaultValue={value} maxLength={80} required={!optional} /></label>;
 }
 
-export function profileSettings({ title, token, owner, acting, error, name, breed, addresses, revision, emailError, email, entries }: Profile) {
-  return renderToStaticMarkup(<div className="ll-dash"><h1>{title}</h1>
-    {acting && <p className="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>}
+function ProfileDetails({ owner, error, name, breed, kennelBreeds = [], unassignedBreeds = '', legacyBreedNote, entries, token }: Details & { token: string }) {
+  return <>
     {error && <p role="alert">{error}</p>}
-    <form className="panel" method="post" action="/profile"><Token value={token} />
-      {owner ? <ProfileField name="name" label="Кличка" value={name} /> :
-        <KennelNames field="name" initial={name} />}
-      <ProfileField name="breed" label="Порода" value={breed} optional />
+    <form className="panel" method="post" action={profilePages.details}><Token value={token} />
+      {owner ? <>
+        <ProfileField name="name" label="Кличка" value={name} />
+        <ProfileField name="breed" label="Порода" value={breed} optional />
+      </> : <KennelNames field="name" initial={name} breeds={breed} kennelBreeds={kennelBreeds}
+        unassignedBreeds={unassignedBreeds} />}
+      {!owner && legacyBreedNote && <small>Прежняя запись о породах · {legacyBreedNote}</small>}
       <button name="action" value="save">Сохранить</button>
     </form>
-    <AddressBook {...addresses} />
-    <section className="ll-notifications" id="notifications"><h2>Уведомления</h2>
-      <form className="panel" method="post" action="/profile#notifications"><Token value={token} />
-        <input type="hidden" name="revision" value={revision} />
-        {emailError && <p role="alert">{emailError}</p>}
-        <EmailField {...email} />
-        <button name="action" value="notification-email">Сохранить email</button>
-      </form>
-    </section>
     <section id="records"><h2>{owner ? 'Календарь ухода' : 'Приглашённые семьи'}</h2>
       {owner ? <p>События видны в кабинете. Автоматических напоминаний по СМС и email нет.</p> :
         <p>Сохраните приглашение и поделитесь им с семьёй. ЛигаЛап не отправляет сообщения автоматически.</p>}
@@ -86,5 +84,23 @@ export function profileSettings({ title, token, owner, acting, error, name, bree
         <button name="action" value="add">{owner ? 'Добавить событие' : 'Сохранить приглашение'}</button>
       </form>
     </section>
+  </>;
+}
+
+export function profileSettings(props: Profile) {
+  const { title, token, acting, paths, section } = props;
+  return renderToStaticMarkup(<div className="ll-dash ll-profile" data-profile-details={section === 'details' ? '' : undefined}>
+    <a className="ll-profile-back" href="/account"><Icon paths={paths} name="arrow-left" size={18} />В кабинет</a>
+    <h1>{title}</h1>
+    {acting && <p className="ll-hint">Изменения профиля, избранного, корзины и черновики заказов сохраняются до выхода из этого кабинета. Клиент их не увидит.</p>}
+    {props.section === 'addresses' ? <AddressBook {...props.addresses} /> :
+      props.section === 'notifications' ? <section className="ll-notifications" id="notifications">
+        <form className="panel" method="post" action={profilePages.notifications}><Token value={token} />
+          <input type="hidden" name="revision" value={props.revision} />
+          {props.emailError && <p role="alert">{props.emailError}</p>}
+          <EmailField {...props.email} />
+          <button name="action" value="notification-email">Сохранить email</button>
+        </form>
+      </section> : <ProfileDetails {...props} />}
   </div>);
 }

@@ -5,6 +5,7 @@ const {issuedPassword}=require('./probeFields');
 const http=require('node:http');
 const {once}=require('node:events');
 const {randomBytes}=require('node:crypto');
+const {profilePages}=require('./profilePages.mts');
 const {loginName}=require('./roles.mts');
 const {rub}=require('./view').helpers;
 const {countText,balanceFor}=require('./catalogView.mts');
@@ -182,10 +183,10 @@ async function check({desk,status,catalog}){
       const delivery={city,street:'Тестовая, 1',flat:'41',entrance:'2',floor:'7',intercom:'11К'};
       const version=html=>html.match(/name="addressVersion" value="([^"]+)"/)?.[1];
       const email=kind+(mobile?'+mobile':'+desktop')+'@example.invalid';
-      const profile=await visit('address-book','/profile');
-      ensure(version(profile)&&profile.includes('Мои адреса')&&profile.includes('name="email"'));
-      await visit('add-address','/profile',{token,action:'address-create',addressVersion:version(profile),
-        label:'Проверка',...delivery},'/profile#street');
+      const profile=await visit('address-book',profilePages.addresses);
+      ensure(version(profile)&&profile.includes('Мои адреса')&&!profile.includes('name="email"'));
+      await visit('add-address',profilePages.addresses,{token,action:'address-create',addressVersion:version(profile),
+        label:'Проверка',...delivery},profilePages.addresses);
       const review=await visit('checkout','/checkout');
       const form=review.match(/<form\b[^>]*\bdata-shop\b[^>]*>[\s\S]*?<\/form>/)?.[0];
       const addressId=form?.match(/data-edit-address="([^"]+)"/)?.[1];
@@ -193,7 +194,7 @@ async function check({desk,status,catalog}){
       ensure(addressId&&version(form)&&form.includes('data-address-book')&&selected?.length===1&&
         selected[0].includes('value="'+addressId+'"')&&form.includes('name="addr" value="new"')&&
         form.includes('id="df-address-editor" hidden')&&form.includes('name="addr_label"')&&form.includes('name="addr_note"')&&
-        form.includes('data-address-cancel')&&form.includes('data-address-delete')&&!form.includes('href="/profile#street"')&&
+        form.includes('data-address-cancel')&&form.includes('data-address-delete')&&!form.includes('href="'+profilePages.addresses+'"')&&
         Object.entries(delivery).every(([k,v])=>
           form.split('name="'+k+'"')[1]?.split('>')[0].includes('value="'+v+'"')));
       const checkoutKey=html=>html.match(/name="key" value="([^"]+)"/)?.[1];
@@ -208,21 +209,22 @@ async function check({desk,status,catalog}){
         addr:addressId,addressVersion:version(form),
         ...(mobile&&{addr_edit:'1',addr_label:'Проверка',addr_note:'У ворот',flat:'42'})};
       await visit('confirm','/checkout',{token,kind,key:orderKey,...shipping,email,payment:'qr_cash'},'/purchases');
-      const saved=await visit('saved-contact','/profile');
+      const contact=await visit('saved-contact',profilePages.notifications);
+      const saved=await visit('saved-address',profilePages.addresses);
       const rows=saved.split('class="panel ll-address"').slice(1);
       ensure(rows.length===1&&rows[0].includes('name="id" value="'+addressId+'"')&&
         rows[0].includes('кв. / офис '+(mobile?'42':'41'))&&
-        saved.includes('value="'+email+'"')&&!saved.includes(delivery.intercom));
+        contact.includes('value="'+email+'"')&&!version(contact)&&!saved.includes(delivery.intercom));
       const args={token,id:addressId,addressVersion:version(saved)};
-      const editing=await visit('edit-address','/profile',{...args,action:'address-edit'});
+      const editing=await visit('edit-address',profilePages.addresses,{...args,action:'address-edit'});
       ensure(editing.includes('value="'+delivery.intercom+'"'));
-      await visit('save-address','/profile',{...args,action:'address-save',...delivery,flat:'43'},'/profile#street');
-      const edited=await visit('changed-address','/profile');
+      await visit('save-address',profilePages.addresses,{...args,action:'address-save',...delivery,flat:'43'},profilePages.addresses);
+      const edited=await visit('changed-address',profilePages.addresses);
       ensure(edited.includes('кв. / офис 43'));
       const remove={...args,addressVersion:version(edited)};
       if(mobile){
-        ensure((await visit('confirm-deletion','/profile',{...remove,action:'address-confirm'})).includes('Удалить адрес?'));
-        await visit('delete-address','/profile',{...remove,action:'address-delete'},'/profile#street');
+        ensure((await visit('confirm-deletion',profilePages.addresses,{...remove,action:'address-confirm'})).includes('Удалить адрес?'));
+        await visit('delete-address',profilePages.addresses,{...remove,action:'address-delete'},profilePages.addresses);
       }
       const list=await visit('orders','/purchases');
       ensure(list.includes('href="/purchases?order=t1">Черновик заказа № 1</a>')&&list.includes('>Не отправлен</span>'));
@@ -246,7 +248,7 @@ async function check({desk,status,catalog}){
           {...remove,action:'address-delete',checkoutKey:checkoutKey(again)},null,{accept:'application/json'}));
         ensure(removed.addressVersion&&removed.addressVersion!==remove.addressVersion);
       }
-      ensure(!(await visit('empty-addresses','/profile')).includes(delivery.street));
+      ensure(!(await visit('empty-addresses',profilePages.addresses)).includes(delivery.street));
       const update={'x-ll-cart':'update'};
       const adjusted=await visit('adjusted','/cart',{...fields,action:'less',qty:quantity,expected:quantity},null,update);
       cart(adjusted,quantity-1);

@@ -85,7 +85,7 @@ export function staffOrderRow(props: ComponentProps<typeof StaffOrderRow>) {
 
 type RepeatIdentity = { ref: string } | { id: number; key: string };
 type RepeatPlan = {
-  count: number; total: number; amount: string | null; priced: number;
+  amount: string | null; priced: number;
   pending: string[]; skipped: string[]; hasCart: boolean;
 };
 type HistoryProps = { paths: Icons } & (
@@ -116,16 +116,14 @@ function Missing({ items }: { items: string[] }) {
 }
 
 function RepeatPreview({ plan }: { plan: RepeatPlan }) {
+  if (!plan.pending.length && plan.amount && !plan.hasCart && !plan.skipped.length) return null;
   return <div className="shop-repeat-plan">
-    Доступно для повтора · {plan.count} из {plan.total}
     {plan.pending.length ? <>
       {plan.amount && <strong>Сумма позиций с ценой ({plan.priced}) · {plan.amount}</strong>}
       <div className="shop-repeat-pending">Добавим без цены · {plan.pending.length}
         <ItemNames items={plan.pending} />Цену уточнит менеджер.
       </div>
-    </> : <strong>{plan.amount
-      ? <>Товары в корзине после повтора · {plan.amount}. Доставку рассчитаем при оформлении.</>
-      : 'Сумму нужно проверить в корзине'}</strong>}
+    </> : !plan.amount && <strong>Сумму нужно проверить в корзине</strong>}
     {plan.hasCart && <small>Для одинаковой фасовки оставим большее количество. Остальные товары в корзине сохранятся.</small>}
     <Missing items={plan.skipped} />
   </div>;

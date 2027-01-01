@@ -38,7 +38,8 @@ test('Мои адреса · объединение истории и редак
     assert.match(await list.innerText(),/Майкоп/);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     await act('address-edit');
-    const editor=page.locator('#street .ll-address-edit');
+    const editor=page.locator('#street .ll-address-edit').filter({has:page.locator('button[value=address-save]')});
+    await editor.waitFor();
     for(const [key,expected] of Object.entries({flat:'23',entrance:'2',floor:'6'}))
       assert.equal(await editor.locator('[name="'+key+'"]').inputValue(),expected);
     await editor.locator('[name=flat]').fill('24');

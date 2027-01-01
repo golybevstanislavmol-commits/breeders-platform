@@ -31,7 +31,7 @@ function fixture(t,rows){
     SHADOW_PICKUP_WAREHOUSES:JSON.stringify({[store]:warehouse})});
   return {
     read:async(ids,date='')=>(await desk.inventory({ids,store,date})).items,
-    save:(items,date='',snapshot)=>desk.validate({items,orderWarehouse:store,date,snapshot})
+    save:(items,date='',snapshot,priceEdit=false)=>desk.validate({items,orderWarehouse:store,date,snapshot,priceEdit})
   };
 }
 
@@ -84,6 +84,11 @@ test('Фасовки без серий расходуют один запас. �
     assert.equal(display.stockUnknown,true);
     assert.equal(display.store_stock?.[store],undefined);
     assert.match((await f.save([line(id)])).error,/Нет свежих данных/);
+    const pricing=await f.save([line(id)],'',undefined,true);
+    assert.equal(pricing.items[0].stockUnknown,true);
+    assert.equal(pricing.items[0].shortage,undefined);
+    const manual={...line(id),seriesChoice:[{key:'1'.repeat(32),packs:1}]};
+    assert.ok((await f.save([manual],'',undefined,true)).error);
   }
   assert.equal((await f.save([line(6)])).items[0].shortage,1);
 });

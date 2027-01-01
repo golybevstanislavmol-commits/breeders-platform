@@ -335,7 +335,7 @@ function form({ base, token, key, cfg, client, managers, actorId, repeat = null,
     <noscript>Для редактирования включите JavaScript в браузере.</noscript>
   </div>`}
   <form class="df" method="post" action="${base}${edit ? '/' + edit.id + '/edit' : '/new'}" autocomplete="off" data-base="${base}"
-    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'} ${isDraftOnly(cfg)&&'data-draft-only'} ${changing&&'data-trial-edit'}
+    ${edit && 'inert'} ${cfg.shadow&&'data-shadow'} ${isDraftOnly(cfg)&&'data-draft-only'} ${changing&&'data-trial-edit'} ${cfg.shadow?.priceEdit&&'data-price-edit'}
     ${changing&&html`data-kennel="${previous.kennel}"`}
     data-delivery="${(dynamic||cfg.shadow&&!cfg.shadow.settings) ? '' : deliveryPrice(cfg, 'courier', 0)}" data-free="${dynamic ? '' : cfg.free_from}"
     data-client="${JSON.stringify(clientForForm(client) || null)}" data-stores="${JSON.stringify(stores)}">

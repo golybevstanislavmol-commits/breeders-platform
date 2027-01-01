@@ -256,7 +256,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
         previousPrice:previousPrice??(price!==p.price?price:undefined)};
     });
   }
-  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,pricing:!!r.shopPricing,change,profileSubject,lines,details,total:r.total,restoreLines}};
+  return {client:card,repeat:{id,href,editVersion:change?.version??r.version??1,pricing:!!r.shopPricing,priceEdit:require('./priceOrders').pending(r),change,profileSubject,lines,details,total:r.total,restoreLines}};
 }
 
 async function load({store,desk,snapshot,session,id,key,archiveService,orderAccess,orders}){

@@ -59,7 +59,9 @@ async function start(env){
     if(transfer)require('./v2Import').run(env,transfer)
       .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())));
-    const mirror=sync.start(),inventory=desk?.start(),archive=history?.start(),exchange=orders?.start();
+    const mirror=sync.start(),inventory=desk?.start(({stage,last,phase,requests,success,fresh,coverage})=>{
+      console.log('Inventory refresh '+JSON.stringify({stage,last,phase,requests,success,fresh,products:coverage?.products}));
+    }),archive=history?.start(),exchange=orders?.start();
     const stopCheck=history&&snapshot&&require('./historyProbe').onReady(history,status,
       env.V2_ORDER_MODE==='prepared'?server.checkChanges:null,
       env.V2_ORDER_MODE==='prepared'?{store,catalog:sync.catalog,cache:photos}:null);

@@ -133,6 +133,13 @@ async function revise(ctx,{change,record,buyer}){
     if(require('./priceOrders').pending(s.record)&&s.record.items.some(old=>old.unit==null&&
         !record.items.some(l=>l.id===old.id&&l.sku===old.sku&&l.pack===old.pack&&l.packKey===old.packKey)))
       return {error:'Назначьте цену всем позициям исходного заказа.'};
+    if(record.items.some(l=>l.stockUnknown)){
+      const original=s.record.items;
+      const unchanged=original.length===record.items.length&&original.every(old=>record.items.some(l=>
+        l.id===old.id&&l.qty===old.qty&&l.sku===old.sku&&l.pack===old.pack&&l.packKey===old.packKey&&!l.seriesChoice));
+      if(!require('./priceOrders').pending(s.record)||!unchanged||d.orderWarehouse!==before.orderWarehouse)
+        return {error:'Пока остатки не проверены, можно назначить цены без изменения склада, состава и серий.'};
+    }
     record.shopPricing=s.record.shopPricing;
     record.phone=buyer.phone;
     record.buyer=buyer.name;

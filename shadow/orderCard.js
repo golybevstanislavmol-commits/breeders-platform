@@ -58,7 +58,7 @@ function render(p,{title,kind,staff=false,admin=false,prior,snapshot,items=[],ac
   const handling=staff&&pairs([['Склад',p.warehouse],[p.ownerOnly?'Ответственный за клиента':'Менеджер 1С',p.manager],...processing]);
   const buyer=staff&&pairs([['Покупатель',p.name],['Питомник',p.kennel&&p.kennel!==p.name?p.kennel:null],['Телефон',p.phone],...customer]);
   const deliveryFields=pairs([[destination,p.address],[p.requested?'Желаемая дата · на согласовании':'Дата получения',day(p.due)],...delivery]);
-  const total=p.pendingPrice?'Товары с ценой':p.provisional?'Итого без доставки':'Итого';
+  const total=p.pendingPrice?(p.total?'Товары с ценой':'Итого'):p.provisional?'Итого без доставки':'Итого';
   const shipping=p.provisional?'Не согласована. Уточнит менеджер':fee==null?null:fee?rub(fee):'Бесплатно';
   return html`<article class="order-card">
     <a class="back" href="${staff?'/':'/purchases'}">← Все заказы</a>
@@ -89,7 +89,7 @@ function render(p,{title,kind,staff=false,admin=false,prior,snapshot,items=[],ac
 function purchase(order,{actions,title,kind}){
   return render({...order,method:order.method||order.receiving,status:order.statusLabel,
     payLabel:order.payLabel||order.payMethod||order.payment},{
-    title,kind,actions,items:order.items,fee:order.fee,
+    title,kind,below:actions,items:order.items,fee:order.fee,
     goods:order.fee!=null&&order.total!=null?order.total-order.fee:null});
 }
 module.exports={render,purchase,products,pairs,repeat};

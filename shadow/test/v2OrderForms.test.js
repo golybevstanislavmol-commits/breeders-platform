@@ -138,12 +138,19 @@ test('Формы магазина и отдела → штатный расчё�
       assert.equal(load()[0].pendingPrice,true);
       assert.equal(load()[0].items[0].unit,null);
       assert.match((await go('/purchases',null,'q'+key)).body,/Менеджер назначит цену/);
-      const ctx={...staff,desk,snapshot,orders:pendingOrders,store,sid:randomUUID(),checkout:engine,valid:()=>true};
+      const priceDesk={...desk,async validate(data){
+        assert.equal(data.priceEdit,true);
+        const v=await desk.validate(data);
+        if(id===5)v.items[0].stockUnknown=true;
+        return v;
+      }};
+      const ctx={...staff,desk:priceDesk,snapshot,orders:pendingOrders,store,sid:randomUUID(),checkout:engine,valid:()=>true};
       const state=await changes.load(ctx,key);
       assert.equal(state.canPay,false);assert.equal(state.canEdit,true);
       const data=await require('../deskRepeat').editRecord({...ctx,record:state.record,change:changes.descriptor(state)});
       assert.ok(data);assert.equal(data.repeat.lines[0].p.manualPrice,true);
       const markup=editor.page(await editor.optionsFor(desk),staff.session,data.client,data.repeat);
+      assert.match(markup,/data-price-edit/);
       assert.doesNotMatch(markup,/data-draft-only|Черновик заказа|Заказ сохранится как черновик/);
       const editKey=markup.match(/name="key" value="([^"]+)"/)[1];
       const lines=data.repeat.lines.map(({p,qty})=>({id:p.id,price:p.price,sku:p.sku,qty,...(p.manualPrice&&{customPrice:'8017,35'})}));
@@ -154,6 +161,8 @@ test('Формы магазина и отдела → штатный расчё�
       assert.equal(store.staffTrials('manager').filter(pricing.pending).length,0);
       const [updated]=load();
       assert.equal(updated.pendingPrice,false);
+      assert.equal(!!store.trial(key).items[0].stockUnknown,id===5);
+      if(id===5)assert.equal(store.trial(key).items[0].shortage,undefined);
       assert.equal(updated.total,801735+(id===4?30015:0));
       assert.equal(updated.orderNote,post.comment);
       assert.equal(updated.statusLabel,'Цена согласована');

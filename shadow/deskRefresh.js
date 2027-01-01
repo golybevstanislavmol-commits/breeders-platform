@@ -70,10 +70,11 @@ function refresher({read,registers,stores,clock=Date.now}){
     if(!job)job=refresh().catch(()=>{stage+='-error'}).finally(()=>{job=null});
     return job;
   }
-  function start(){
+  function start(report){
     async function tick(){
       const started=clock();
       await update();
+      if(report)report(health());
       if(!stopped)timer=setTimeout(tick,Math.max(10000,period-(clock()-started))).unref();
     }
     tick();

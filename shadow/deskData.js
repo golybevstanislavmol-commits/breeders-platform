@@ -182,7 +182,7 @@ function linesOf(data){
 
 // As on the legacy desk, only explicit choices allocate lots. Automatic
 // suggestions may be stale or in shortage; they are not a reservation.
-function checkChoices(lines,rows){
+function checkChoices(lines,rows,priceEdit=false){
   const used=new Map(),items=[];
   for(const {id,sku,qty,seriesChoice:choice,manualRemainder} of lines){
     const row=rows.get(id);
@@ -190,7 +190,8 @@ function checkChoices(lines,rows){
     const item={id,sku:row.sku,qty};
     items.push(item);
     if(choice==null){
-      if(row.stockUnknown)return {error:'Нет свежих данных по складу. Обновите остатки и повторите оформление.'};
+      if(row.stockUnknown&&priceEdit)item.stockUnknown=true;
+      else if(row.stockUnknown)return {error:'Нет свежих данных по складу. Обновите остатки и повторите оформление.'};
       continue;
     }
     if(!validChoice(choice))return {error:'Проверьте выбранные серии.'};
@@ -220,7 +221,7 @@ function checkChoices(lines,rows){
   }
   // Compute automatic shortages only after every explicit assignment was
   // validated. Do not trust a client-supplied shortage, or reserve any stock.
-  const cart=new Map(items.map(line=>[line.id,{...line,p:rows.get(line.id)}]));
+  const cart=new Map(items.filter(line=>!line.stockUnknown).map(line=>[line.id,{...line,p:rows.get(line.id)}]));
   const plan=planRows(cart,rows);
   for(const line of items){
     const n=plan.get(line.id)?.shortage;
@@ -297,7 +298,7 @@ function createDesk(env,archiveService,intake=false){
     });
     if(checked.error)return checked;
     const rows=available(checked.rows,orderWarehouse,date,feed);
-    const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])));
+    const result=checkChoices(lines,new Map(rows.items.map(p=>[p.id,p])),data.priceEdit===true);
     return result.error?result:{orderWarehouse,manager:checked.manager,items:result.items};
   }
   async function diagnostics(){

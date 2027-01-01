@@ -99,7 +99,7 @@ function draftReceipt(order,role,token,edit,index,snapshot){
     ${role==='admin'&&d.routingNotice&&html`<p role="status">${d.routingNotice} Подразделение не подтверждено.</p>`}`;
   const body=card.render({...p,address:d.address||p.address},{
     title:order.shopPricing?'Заказ № '+require('./priceOrders').number(order):'Черновик заказа сохранён',staff:true,admin:role==='admin',snapshot,actions,notices,edit:!hidden&&edit,token,unavailable:hidden,
-    items:order.items.map(i=>({...i,seriesText:d.orderWarehouse&&
+    items:order.items.map(i=>({...i,seriesText:i.stockUnknown?'Остаток не проверен':d.orderWarehouse&&
       (i.seriesChoice?.map(l=>l.label+' × '+l.packs).join(', ')||'Автоподбор серий')})),
     delivery:[['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
       ['Связь',require('../src/services/v2/ship').contactsList[d.contact]],['Время',d.interval],

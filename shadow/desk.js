@@ -80,13 +80,14 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
   const pinned=assigned?managers.find(m=>m.id===assigned)||{name:d.managerName||'Привязка недоступна'}:
     session.role==='manager'?own:null;
   const working=change?change.source!=='trial'||!!repeat.pricing:!!options.working&&!changing;
+  const priceEdit=change?.source==='trial'&&repeat.priceEdit===true;
   const defaults=changing?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat.details.onec_manager_id:defaults?.manager?.id??own?.id);
   const fixed=change&&{profileSubject:repeat.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,subject:repeat&&client?.subject,
-    actor:pinned?.value,change,fixed,prepared:options.prepared===true};
+    actor:pinned?.value,change,fixed,priceEdit,prepared:options.prepared===true};
   // The existing guest application posts only the buyer and the selected
   // packs. Pin the original document and phone to the server-side form.
   if(repeat&&client?.pending)entry.pendingRepeatPhone=client.phone;
@@ -96,7 +97,7 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value);
   session.forms.set(key,entry);
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,working,pinned,changing,autosave,defaults,remember:defaults?.first&&!repeat},
+    shadow:{...options,working,pinned,changing,priceEdit,autosave,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
   return frame(html`<div class="desk-title" data-filter-highlights="${(options.filterHighlights||[]).join(' ')}"><h1 class="h1">${changing?'Изменить заказ':'Новый заказ'}</h1>
@@ -147,7 +148,7 @@ function compose(snapshot,b,draft,discounts,kind){
   if(!Number.isSafeInteger(expectedCents)||expectedCents>=1e14)return {error:'Проверьте итоговую сумму.'};
   return {items,fields,expectedCents,overrides};
 }
-async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,discounts}){
+async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,discounts,orderAccess,orders}){
   const entry=session.forms.get(b.key);
   const source=b.repeat_id??(entry.pendingRepeatPhone?entry.repeat:'');
   if((entry.repeat||'')!==source||entry.repeat&&b.subject!==entry.subject)
@@ -239,7 +240,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     if((b[k]||'').length>max)return {error:'Проверьте длину полей адреса.'};
     fields[k]=(b[k]||'').trim();
   }
-  const verified=await desk.validate({snapshot,orderWarehouse:b.orderWarehouse,order_manager:actor||b.order_manager,date,items,pickup:point||undefined});
+  // Only price edits of the existing Shadow order can leave stock unresolved.
+  // The form version, buyer, permission and original lines are rechecked on save.
+  const priceEdit=entry.priceEdit&&require('./orderChanges').access({session,orderAccess,orders});
+  const verified=await desk.validate({snapshot,priceEdit,orderWarehouse:b.orderWarehouse,order_manager:actor||b.order_manager,date,items,pickup:point||undefined});
   if(verified.error)return verified;
   const terms=desk.terms?await desk.terms.validate(b,expectedCents/100,entry):null;
   if(terms?.error)return terms;
@@ -261,7 +265,8 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     return !p||p.qty!==l.qty||(p.sku||'')!==(l.sku||'');
   }))return {error:'Состав изменился. Обновите товары.'};
   for(const line of record.items){
-    const {seriesChoice:choice,shortage}=checked.get(line.id);
+    const {seriesChoice:choice,shortage,stockUnknown}=checked.get(line.id);
+    if(stockUnknown){line.stockUnknown=true;delete line.shortage}
     const rate=overrides.find(r=>r.id===line.id);
     if(rate){
       if(line.unit!==rate.to)return {error:'Проверьте цену товара.'};

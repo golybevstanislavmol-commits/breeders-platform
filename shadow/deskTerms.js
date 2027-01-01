@@ -103,7 +103,7 @@ function create(source,env){
       const data=await source(read);
       const address=b.method==='courier'&&addressValid(b)&&data.settings.delivery?.enabled?await geo.locate(b,data.zones):null;
       const t=terms(data,b,goods,entry,address);
-      if(t.error||entry.customer||!onec)return t;
+      if(t.error||entry.customer||entry.priceEdit||!onec)return t;
       const details={method:b.method};
       const error=await routing.apply(details,{orderWarehouse:b.orderWarehouse},{},directory,config);
       if(error)t.routingNotice=error;

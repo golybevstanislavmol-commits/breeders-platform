@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const bcrypt=require('bcryptjs');
-const {ownerAccess}=require('../access');
+const {ownerAccess}=require('../access.mts');
 const env={SHADOW_SOURCE_URL:'dummy',SHADOW_PHONE:'8 (900) 000-00-10',SHADOW_PASSWORD:'bootstrap-only'};
 test('Вход принимает маску, но незавершённый код страны не попадает в поиск аккаунта',async()=>{
   const hash=bcrypt.hashSync('fixture',4);

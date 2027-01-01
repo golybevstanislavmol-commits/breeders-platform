@@ -3,7 +3,7 @@
 // source passwords. No invitation is sent. Re-check on every request.
 const {randomUUID,randomBytes,createHash,timingSafeEqual}=require('node:crypto');
 const {stamp}=require('./history');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {reactScreen,frame}=require('./view').helpers;
 const hash=s=>createHash('sha256').update(s).digest();
 const member=/^customer\.([1-9]\d{0,9})$/;

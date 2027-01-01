@@ -62,7 +62,7 @@ async function run({buyer,sessionID,body,attempt,token,desk,shopper}){
   // V2 must see an invalid field, never a guessed or truncated phone number.
   const other=!desk&&!shopper&&body?.recipient?.trim()==='other';
   if(other){
-    const tel=require('../deskPhone').normalize(body.recipientPhone,true);
+    const tel=require('../phoneRules.mts').normalize(body.recipientPhone,true);
     const safe=tel&&require('../../src/services/v2/ship').phone(tel)===tel;
     req.body={...body,recipientPhone:safe?tel:''};
   }
@@ -146,7 +146,7 @@ async function handle(job){
     if(job.desk&&job.buyer.id===null){
       const fresh=job.buyer.fresh===true;
       const id=fresh?2147483643:2147483644;
-      const invalid=fresh?job.buyer.contactId!=null||!require('../roles').shopper(job.buyer.kind):
+      const invalid=fresh?job.buyer.contactId!=null||!require('../roles.mts').shopper(job.buyer.kind):
         !Number.isSafeInteger(job.buyer.contactId)||job.buyer.contactId<1;
       if(invalid||await one(db,'SELECT 1 FROM users WHERE id=$1',[id]))throw Error('desk_contact');
       job.buyer={...job.buyer,id};

@@ -146,7 +146,7 @@ async function persisted(t){
   t.after(()=>store.close());
   const ctx=await fixture(),sid=secret(),origin='https://shadow.invalid';
   let now=Date.now();
-  const start=()=>require('../sessions').create({storage:store.sessions,clock:()=>now});
+  const start=()=>require('../sessions.mts').create({storage:store.sessions,clock:()=>now});
   Object.assign(ctx.session,{origin,expires:now+3*86400000});
   const sessions=start();
   sessions.set(sid,ctx.session);

@@ -838,7 +838,7 @@ test('Точки под фото и отдельная строка цены з�
   for(const role of ['owner','breeder','manager','lead','admin'])for(const width of [390,1440]){
     const yellow=role==='owner'||role==='lead';
     const offer={...sale,flag:yellow?'yellow':'red'};
-    const page=await open(require('../discountPrice').project(snapshot,[offer],role),role,width);
+    const page=await open(require('../discountPrice.mts').project(snapshot,[offer],role),role,width);
     if(!yellow)await page.goto(origin+'/catalog?flag=yellow');
     async function check(row,mode){
       const label=[role,width,mode,row.sku].join(' · ');

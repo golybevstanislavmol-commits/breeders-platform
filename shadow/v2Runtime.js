@@ -64,7 +64,7 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
     await report(db);
     if(last.confirmed){
       await require('./priceOrders').reconcile(db,store);
-      if(store?.summary)await require('./savedCart').reconcile(db,store);
+      if(store?.summary)await require('./savedCart.mts').reconcile(db,store);
     }
   });
   async function cycle(){
@@ -143,7 +143,7 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
     }
     if(!last.enabled)throw Object.assign(Error('Приём заказов ещё не открыт. Состав и выбранные товары сохранены в форме.'),{public:true});
     const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot),
-      activeDiscounts:()=>require('./discountPrice').active(store)},env));
+      activeDiscounts:()=>require('./discountPrice.mts').active(store)},env));
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
   const staffHistory=(scope,index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);

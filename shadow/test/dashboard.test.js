@@ -94,7 +94,7 @@ function account(role){
 }
 
 test('Для всех ролей выход доступен только в кабинете, шапка без подписи роли',()=>{
-  const roles=require('../roles');
+  const roles=require('../roles.mts');
   for(const role of roles.names){
     const {profile,render}=account(role);
     const body=render();
@@ -116,7 +116,7 @@ test('Для всех ролей выход доступен только в к�
 });
 
 test('В кабинете каждой роли один набор действий и заказов для любой ширины',()=>{
-  const roles=require('../roles');
+  const roles=require('../roles.mts');
   for(const role of roles.names){
     const {render}=account(role);
     const body=render();

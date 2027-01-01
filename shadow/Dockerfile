@@ -15,11 +15,12 @@ WORKDIR /srv
 COPY shadow/package.json shadow/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
 COPY src ./src
+COPY scripts/archive-addresses.js ./scripts/archive-addresses.js
 COPY public ./public
 WORKDIR /srv/shadow
 COPY shadow/replay ./replay
 COPY shadow/brand ./brand
 COPY shadow/*.js shadow/*.mts shadow/*.css shadow/desktopPets.webp ./
 COPY --from=ui /srv/shadow/dist ./dist
-RUN node -e "require('./server');require('./v2Checkout').checkout().close()"
+RUN node -e "require('./server');require('./addressImport.mts');require('./v2Checkout').checkout().close()"
 CMD ["node", "server.js"]

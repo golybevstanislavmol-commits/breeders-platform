@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {cover,photos,imgSrc}=require('../catalogPhotos');
+const {cover,photos,imgSrc}=require('../catalogPhotos.mts');
 const root='https://trade.kotmatros.ru/wa-data/public/shop/products/';
 const cdn=root.replace('trade.','cdn.');
 const path='17/67/106717/images/228946/228946.';

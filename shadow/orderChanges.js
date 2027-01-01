@@ -2,12 +2,12 @@
 // One staff command surface. Imported copies and private trials stay in the
 // encrypted local store. Only a verified V2 order can reach the V2 writer.
 const {createHash}=require('node:crypto');
-const {decide,alternatives}=require('./orderActions');
+const {decide,alternatives}=require('./orderActions.mts');
 const {configure}=require('../src/paymentSettings');
 const {amounts}=require('./amount.mts');
 const {ref}=require('../src/onec/identity');
 const {base,buyerOf}=require('./v2Checkout');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {eligibility}=require('./siteEligibility');
 const refs=/^(?:site-([1-9]\d{0,14})|(v2-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}))$/;
 const identifier=({source,id})=>({site:'site-',ledger:'v2-',trial:''})[source]+id;

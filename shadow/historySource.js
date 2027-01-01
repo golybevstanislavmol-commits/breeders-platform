@@ -2,8 +2,8 @@
 
 // The caller passes the existing source.readOnly wrapper. A complete generation
 // comes from one MVCC snapshot. Nothing here opens a connection or stores a cache.
-const {normalize}=require('./access');
-const {legacyKindSQL,legacyBuyerRole}=require('./roles');
+const {normalize}=require('./access.mts');
+const {legacyKindSQL,legacyBuyerRole}=require('./roles.mts');
 const {guid}=require('../src/onec/identity');
 const {labels}=require('../src/onec/commentStats');
 const {staleSql,status:paymentStatus}=require('../src/utPaymentView');

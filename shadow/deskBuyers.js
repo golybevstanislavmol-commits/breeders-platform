@@ -2,12 +2,13 @@
 
 // Search, policy and address checks share a snapshot. Only the independent
 // V2 database has a local extension of the imported customer directory.
-const {normalize}=require('./access');
-const {phoneSearch}=require('./deskPhone');
-const {legacyBuyerRole,legacyKindSQL}=require('./roles');
+const {normalize}=require('./access.mts');
+const {phoneSearch}=require('./phoneRules.mts');
+const {legacyBuyerRole,legacyKindSQL}=require('./roles.mts');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
+const {addressParts:parts,addressKey,uniqueAddresses,seed}=require('./shopAddresses.mts');
 const {alternateBuyer}=require('../src/department');
 const {activeStatusSql}=require('../src/services/archiveStatus');
 const clean=v=>typeof v==='string'?v.trim():'';
@@ -150,19 +151,6 @@ async function select(db,subject,archiveService,prefix){
   return rows.length===1?profile(rows[0],archiveService):null;
 }
 
-// The first (newest) delivery wins, including an intentionally empty door
-// code. Changing only the code does not create a second address.
-const parts=ADDR_FIELDS.map(([k])=>k).filter(k=>k!=='intercom');
-const addressKey=a=>JSON.stringify(parts.map(k=>labels.searchKey(String(a[k]??''))));
-function uniqueAddresses(items){
-  const seen=new Set();
-  return items.filter(a=>{
-    const key=addressKey(a);
-    if(seen.has(key))return false;
-    seen.add(key);
-    return true;
-  });
-}
 const dayKey=a=>a.day?.split('.').reverse().join('')||'';
 
 // For self-service V1 orders the storefront's current book remains
@@ -190,7 +178,13 @@ function deliveries(present,scope){
     FROM selected p JOIN public.orders o ON o.user_id=p.uid
     WHERE ${goodStatus} AND o.cancel_request_id IS NULL AND (${origin})
     ${v2}
-  ), deliveries AS (
+  ), ${eligibleDeliveries()}`;
+}
+
+// The one-time customer import and interactive lookups enforce the same
+// recipient and phone checks, including orders placed by a member of staff.
+function eligibleDeliveries(){
+  return `deliveries AS (
     SELECT *,CASE d->>'method' WHEN 'courier' THEN d->'addr' WHEN 'delivery' THEN d END AS a
     FROM history
     WHERE coalesce(d->>'for_other','false')='false' AND coalesce(d->>'recipientOther','false')='false'
@@ -342,7 +336,7 @@ function create(source,archiveService,intake=false){
       const book={checked:rows.length,loaded:0,matched:0,withCode:0};
       for(const entry of rows){
         const data={};
-        require('./shopAddresses').seed(data,await personalAddresses(db,entry.id,entry.phone));
+        seed(data,await personalAddresses(db,entry.id,entry.phone));
         if(data.addresses.length)book.loaded++;
         const found=data.addresses.find(a=>addressKey(a)===addressKey(entry));
         if(found)book.matched++;
@@ -370,4 +364,4 @@ function create(source,archiveService,intake=false){
   };
 }
 
-module.exports={create,uniqueAddresses,addressKey,phoneUsed};
+module.exports={create,uniqueAddresses,addressKey,phoneUsed,eligibleDeliveries,deliveryFields};

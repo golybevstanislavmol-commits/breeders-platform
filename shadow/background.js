@@ -44,7 +44,7 @@ function acceptance({server,sync,history,desk,status,access,store}){
       accounts:async()=>{
         const result=await require('./roleChecks').check({desk,store,snapshot,status:state,
           checkout:require('./v2Checkout').checkout(),index:history.current()});
-        const names=require('./roles').names;
+        const names=require('./roles.mts').names;
         const missing=names.filter(role=>!result[role+'Account']);
         return {roles:names.length,accounts:names.length-missing.length,missing,
           login:result.roleLogin,acting:result.previewRoles,exit:result.previewExit};
@@ -78,6 +78,9 @@ function start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,
     const {previous,current}=require('./onecRead').metrics();
     console.log('V2 read counters '+JSON.stringify(previous||current));
   }),history?.start(),orders?.start());
+  if(snapshot&&history&&store.withProfile&&env.SHADOW_MODE==='mirror'&&
+     env.RAILWAY_SERVICE_NAME==='ll-shadow'&&env.RAILWAY_GIT_BRANCH==='integration/ll-v2')
+    stop.push(require('./addressImport.mts').start(store,history,status));
   if(history&&snapshot)stop.push(require('./historyProbe').onReady(history,status,
     prepared?server.checkChanges:null,prepared?{store,catalog:sync.catalog,cache:photos}:null));
   if(prepared&&server.preflight)stop.push(acceptance({server,sync,history,desk,status,access,store}));

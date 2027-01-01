@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
-const {create,reconcile}=require('../savedCart');
+const {create,reconcile}=require('../savedCart.mts');
 
 test('Перезапуск после фиксации заказа очищает только купленную ревизию своего покупателя',async t=>{
   const db=await require('../v2Memory').openMemory();

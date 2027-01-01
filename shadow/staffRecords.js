@@ -4,7 +4,7 @@
 const {lock}=require('../src/services/v2/crm');
 const {stop}=require('../src/services/v2/crmCalendar');
 const {normalizeLogin}=require('../src/department');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const {nextId}=require('./clientIntake');
 const {phoneUsed}=require('./deskBuyers');
 const {ref}=require('../src/onec/identity');

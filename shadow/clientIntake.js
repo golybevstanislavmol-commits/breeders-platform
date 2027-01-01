@@ -3,10 +3,10 @@
 // The V2 directory extends the imported snapshot without writing to it.
 // Staff customers have no credentials and cannot sign in with a phone.
 const {randomUUID}=require('node:crypto');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const access=require('./liveAccess');
 const calendar=require('../src/services/v2/crmCalendar');
-const {shopper}=require('./roles');
+const {shopper}=require('./roles.mts');
 const {ref}=require('../src/onec/identity');
 const {versions,currentConsent}=require('./privacy');
 const one=async(db,sql,args)=>(await db.query(sql,args)).rows[0];
@@ -161,7 +161,7 @@ function create({connect,env,archiveService,sms}){
     const choices=require('./applicationChoices');
     const name=clean(data.name,120),phone=normalize(data.phone),city=choices.shortText(data.city),
       kennel=kind==='breeder'?choices.shortText(data.kennel):'',breeds=choices.breeds(data.breeds);
-    const email=require('./notificationEmail').parse(data.email);
+    const email=require('./notificationEmail.mts').parse(data.email);
     check(shopper(kind)&&['cat','dog','both'].includes(pet)&&phone&&name&&city&&breeds&&
       (kind!=='breeder'||kennel)&&email!==null,'Проверьте поля заявки.');
     const form={kind,pet,name,phone,city,kennel,breeds,email,question:clean(data.question,500),consent};

@@ -50,7 +50,7 @@ function validate(spec,row,open,review){
   // Only aggregate counts of issued review logins and unexpired sessions.
   // Validity is independently rechecked on each login and subsequent request.
   if(name==='shadow_profiles'&&data?.hash){
-    if(require('./roles').loginName(row.name))review.roleKeys++;
+    if(require('./roles.mts').loginName(row.name))review.roleKeys++;
     if(/^history\/access\/[1-9]\d*$/.test(row.name))review.customerKeys++;
   }
   if(name==='shadow_sessions'&&row.expires>Date.now()&&!data?.admin){

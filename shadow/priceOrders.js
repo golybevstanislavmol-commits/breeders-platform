@@ -1,7 +1,7 @@
 'use strict';
 // The encrypted order keeps its original checkout key until the last price
 // is set. Only a real checkout accepted after activation may enter the ledger.
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const {createHash}=require('node:crypto');
 const warehouseLabel=require('../src/warehouseLabel');
 const number=r=>r.id.slice(0,8).toUpperCase();

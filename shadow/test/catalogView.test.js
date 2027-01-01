@@ -141,7 +141,7 @@ const availability={at:'2026-12-29T03:17:00Z',stocks:new Map([
 ])};
 
 test('Остаток города берётся из собственной строки склада, без замены общим наличием',()=>{
-  const {balanceFor}=require('../catalogView');
+  const {balanceFor}=require('../catalogView.mts');
   const {stocks}=availability;
   assert.deepEqual(balanceFor(stocks,rows[2],'Варшавка'),{state:'yes',count:42});
   assert.deepEqual(balanceFor(stocks,rows[2],'СПБ'),{state:'no',count:0});

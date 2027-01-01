@@ -6,7 +6,7 @@ const lookup=require('./deskLookup');
 const repeats=require('./deskRepeat');
 const deskForm=require('./desk');
 const {buyerOf,receipt}=require('./v2Checkout');
-const {normalize}=require('./access');
+const {normalize}=require('./access.mts');
 const {invoiceReason}=require('./replay/evidence');
 const addressKeys=require('../src/checkoutFields').ADDR_FIELDS.map(([key])=>key);
 
@@ -58,7 +58,7 @@ async function check({store,snapshot,desk,checkout,editOnly=false}){
       }
       // Only boolean results leave this process. Exercise the same masked
       // input and duplicate lookup as the new-customer form.
-      const phone=require('./deskPhone');
+      const phone=require('./phoneRules.mts');
       const masked=phone.parse('8'+card.phone.slice(2));
       const duplicate=await lookup.clients(store,{phone:masked.display},desk.buyers);
       result.phoneMask=masked.number===card.phone&&duplicate.conflict&&

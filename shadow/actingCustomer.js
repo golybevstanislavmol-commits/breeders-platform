@@ -4,7 +4,7 @@
 // its raw rows, CRM records, stored test profiles or trial orders to the shop.
 const lookup=require('./deskLookup');
 const {buyerOf,priorAddresses}=require('./v2Checkout');
-const {shopper}=require('./roles');
+const {shopper}=require('./roles.mts');
 const {amounts}=require('./amount.mts');
 const {orderStage}=require('./view').helpers;
 

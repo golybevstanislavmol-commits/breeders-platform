@@ -2,7 +2,7 @@
 const {DatabaseSync}=require('node:sqlite');
 const crypto=require('node:crypto');
 const {amounts}=require('./amount.mts');
-const {normalize:phone}=require('./deskPhone');
+const {normalize:phone}=require('./phoneRules.mts');
 
 // Only order IDs and the technical indexes are kept in clear text. Each payload
 // has its own nonce, and is authenticated against its purpose, order and revision.
@@ -270,7 +270,7 @@ function openStore(file,secret,{onProjection}={}){
   }
   const trials=()=>readTrials(15,()=>true);
   function staffTrials(role){
-    const {staff,visible}=require('./roles');
+    const {staff,visible}=require('./roles.mts');
     return staff(role)?readTrials(-1,r=>visible(r,role)):[];
   }
   function trial(id){
@@ -308,7 +308,7 @@ function openStore(file,secret,{onProjection}={}){
       return sql('INSERT OR REPLACE INTO shadow_profiles VALUES (?,?)').run(name,seal('shadow-profile/'+name,value));
     }
   };
-  const sessions=require('./sessions').vault(db,{seal,open,hash});
+  const sessions=require('./sessions.mts').vault(db,{seal,open,hash});
   onProjection?.(db);
   return {sessions,profiles,changes,saveTrial,reviseTrial,trials,staffTrials,trial,customerTrials,pin,page,publish,next,reconcile,list,status,draft,bind,get:getRow,currentOrders,
     get orderRevision(){return orderRevision},clear:()=>db.exec('DELETE FROM incoming'),

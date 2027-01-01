@@ -5,7 +5,7 @@ const {amounts}=require('./amount.mts');
 const {currentBalance,invoiceReason}=require('./replay/evidence');
 const {validSettlement}=require('../src/onec/paymentRead');
 const {ref}=require('../src/onec/identity');
-const {decide}=require('./orderActions');
+const {decide}=require('./orderActions.mts');
 const {lineCents}=require('../src/money');
 const {onReceipt}=require('../src/paymentMethods');
 

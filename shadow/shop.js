@@ -3,14 +3,14 @@ const {randomUUID,createHash}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const {html,frame,rub,reactScreen}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
-const mail=require('./notificationEmail');
-const {normalize}=require('./deskPhone');
+const mail=require('./notificationEmail.mts');
+const {normalize}=require('./phoneRules.mts');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const {isCustomPayment,paymentOption}=require('../src/paymentMethods');
 const {stores}=require('../src/cities');
 const warehouseLabel=require('../src/warehouseLabel');
 const {picker,matchesPickup}=require('./shopCity');
-const {balanceFor,productUrl,thumbProps,countText,catalogReturn}=require('./catalogView');
+const {balanceFor,productUrl,thumbProps,countText,catalogReturn}=require('./catalogView.mts');
 const {forCheckout}=require('./catalog');
 const history=require('./customerHistory');
 
@@ -191,7 +191,7 @@ function checkoutView({cart,kind,token,quote,values={},addresses=[],addressCity,
   const {settings,points,configured}=quote;
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
   const sections={settings:{...settings,addresses,addressVersion:quote.addressVersion,addressCity},
-    points,values,rules:require('./checkoutTerms')};
+    points,values,rules:require('./checkoutTerms.mts')};
   const view=screen({screen:'checkout',...summary(cart,kind,false),token,delivery,free:settings.free_from??'',
     sections,goods:cart.total/100,orderKey:quote.key,email:mail.fieldProps(email),comment:values.comment||'',working});
   const scripts=['/deskPhone.js?v=2','/deskAddress.js?v=2','/deliveryCheckout.js?v=3','/shopCheckout.js'];
@@ -284,7 +284,7 @@ async function prepare(b,quote,cart,desk,personal){
     fields.point='shadow-pickup';
   }else{
     if(b.method!=='delivery'||!settings.courier)return {error:'Выберите доступный способ получения.'};
-    destination=require('./shopAddresses').checkout(personal,b,quote.addressVersion);
+    destination=require('./shopAddresses.mts').checkout(personal,b,quote.addressVersion);
     if(destination.error)return destination;
     for(const name of addressKeys)fields[name]=destination.address[name]||'';
   }
@@ -565,7 +565,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
         // Keep the agreed price on priced lines when a manager later
         // completes the unpriced part of this same order.
         for(const line of record.items)if(!line.unpriced)
-          require('./discountPrice').record(line,products.get(line.id)?.discount);
+          require('./discountPrice.mts').record(line,products.get(line.id)?.discount);
       }
       const created=await orders.submit({channel:'shop',session:orderAccess,key:storage?.orderKey??b.key,
         buyer:{id,kind},record,snapshot,current:()=>active()&&reviewed(quote)});

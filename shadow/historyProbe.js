@@ -7,7 +7,7 @@ const repeat=require('./deskRepeat');
 const shop=require('./shop');
 const {randomUUID,createHash}=require('node:crypto');
 const {summary}=require('./historyReport');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 
 // Exercise both the HTTP permission and the handler with the same live
 // archive. Only pass/fail flags and status codes leave the private probe.
@@ -261,7 +261,7 @@ async function orderCards(base,{store,catalog,cache}){
     buyerCards:0,breeder:0,owner:0,lines:0,photos:0,buyerPhotos:0,diagnostics:0,mismatch:0,errors:0};
   const snapshot=catalog?.(),samples=new Set(),owners=new Map();
   const match=require('./catalog').ready(snapshot)&&repeat.matcher(snapshot);
-  const {cover}=require('./catalogView');
+  const {cover}=require('./catalogView.mts');
   out.noImage=out.unmatched=out.links=out.buyerLinks=out.buyerStats=0;
   out.withNotes=out.withDeliveryNotes=out.named=0;
   out.delivery={checked:0,paid:0,provisional:0,postedWithSameTotal:0};
@@ -300,7 +300,7 @@ async function orderCards(base,{store,catalog,cache}){
           }
         }
       }
-      const state=original?changes.site(store,original):require('./orderActions').archive(e);
+      const state=original?changes.site(store,original):require('./orderActions.mts').archive(e);
       const body=original?view.detail({row:{...e.row,training:false},original,edit:state?.canPay?{...state,options:[]}:state,
         uid:e.uid,staffEntry:p,token:session.token,role:session.role,snapshot}):views.archive(e,index,session,'',snapshot).content;
       const hasName=!!p.manager&&row.includes(html`${p.manager}`.content)&&body.includes(html`<dd>${p.manager}</dd>`.content);

@@ -196,7 +196,7 @@ test('Повтор №100 сохраняет фасовку 34100028 без це
   function restart(){
     store?.close();
     store=openStore(file,secret);
-    attach=require('../savedCart').create(store.profiles);
+    attach=require('../savedCart.mts').create(store.profiles);
   }
   const regular={id:11,sku:'S-11',name:'Корм',brand:'Тест',pack:'1 кг',cents:10500,
     linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1};

@@ -1,8 +1,8 @@
 'use strict';
 const {ref}=require('../src/onec/identity');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const {amounts}=require('./amount.mts');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const priceOrders=require('./priceOrders');
 
 // A priced draft has no issued order number. Its place in the queue must

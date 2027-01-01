@@ -1,27 +1,76 @@
-'use strict';
-const {randomUUID}=require('node:crypto');
-const {ref}=require('../src/onec/identity');
+import { randomUUID } from 'node:crypto';
+import identityRules from '../src/onec/identity.js';
+import type { ShopperRole } from './roles.mts';
+
+type Line = {
+  id: number; qty: number;
+  sku?: string | null; name?: string; brand?: string; pack?: string | null;
+  identity?: string; unit?: number | null; manualPrice?: boolean; cover?: string | null;
+};
+type Cart = {
+  version: string | undefined;
+  kind: ShopperRole;
+  revision: string;
+  lines: Line[];
+};
+type Profiles = {
+  get(key: string): Cart | null | undefined;
+  set(key: string, value: Cart): void;
+};
+type PricingOrder = {
+  id: string;
+  buyerSubject?: string;
+  details?: { kind?: ShopperRole };
+  shopPricing?: { live?: boolean; actor?: number };
+};
+type Store = {
+  profiles: Profiles;
+  trial(revision: string): PricingOrder | null | undefined;
+  drain(): Promise<void>;
+};
+type Database = {
+  query<R>(sql: string, params: [string | string[]]): Promise<{ rows: R[] }>;
+};
+type Order = { checkout_key: string; user_id: number; kind: ShopperRole };
+type Shop = {
+  kind: ShopperRole;
+  lines: Map<number, Line>;
+  sequence: number;
+  history: unknown[];
+  revision?: string | null | undefined;
+  quote?: unknown;
+  notice?: unknown;
+  undo?: unknown;
+};
+type Session = {
+  identity: { version?: string };
+  customer?: { subject: string };
+  role: ShopperRole;
+  profile: { shop?: Shop };
+};
+
 
 // A crash can follow the order COMMIT but precede the profile COMMIT. Before
 // serving carts, remove only revisions already accepted for the same buyer.
 // A later addition must not carry the purchased lines into a new order.
-async function reconcile(db,store){
+export async function reconcile(db: Database, store: Store) {
   let cursor='';
   for(;;){
-    const {rows}=await db.query(`SELECT name FROM v2.state_profiles
+    const {rows}=await db.query<{ name: string }>(`SELECT name FROM v2.state_profiles
       WHERE name LIKE 'cart/personal/live/%' AND name>$1 ORDER BY name LIMIT 256`,[cursor]);
-    if(!rows.length)break;
-    cursor=rows.at(-1).name;
-    const candidates=[];
+    const last = rows.at(-1);
+    if (!last) break;
+    cursor = last.name;
+    const candidates: { name: string; user: number; cart: Cart }[] = [];
     for(const {name} of rows){
       const match=/^cart\/personal\/live\/([1-9]\d{0,9})\/(owner|breeder)$/.exec(name);
       if(!match)continue;
       const cart=store.profiles.get(name);
-      if(cart?.kind!==match[2]||!Array.isArray(cart.lines)||!cart.lines.length||!ref(cart.revision))continue;
+      if(!cart||cart.kind!==match[2]||!Array.isArray(cart.lines)||!cart.lines.length||!identityRules.ref(cart.revision))continue;
       candidates.push({name,user:Number(match[1]),cart});
     }
     if(!candidates.length)continue;
-    const accepted=await db.query(`SELECT checkout_key,user_id,kind FROM v2.orders
+    const accepted=await db.query<Order>(`SELECT checkout_key,user_id,kind FROM v2.orders
       WHERE checkout_key=ANY($1::uuid[]) AND channel='shop' AND NOT acting
         AND actor_id=user_id AND actor_role=kind`,[candidates.map(c=>c.cart.revision)]);
     const orders=new Map(accepted.rows.map(o=>[o.checkout_key,o]));
@@ -47,13 +96,13 @@ async function reconcile(db,store){
 
 // One Shadow web process owns the encrypted profile store. Restore and save
 // are synchronous. Only checkout spans awaits and needs an account-wide lock.
-function create(profiles){
-  const checkingOut=new Set(),cleanup=new Map();
-  return function attach({identity,customer,role,profile},personalKey,version=identity.version){
+export function create(profiles: Profiles) {
+  const checkingOut = new Set<string>(), cleanup = new Map<string, string>();
+  return function attach({ identity, customer, role, profile }: Session, personalKey: string, version = identity.version) {
     if(customer)return;
     const key='cart/'+personalKey;
-    const state=profile.shop??={kind:role,lines:new Map(),history:[],sequence:0};
-    function write(lines){
+    const state: Shop = profile.shop ??= { kind: role, lines: new Map<number, Line>(), history: [], sequence: 0 };
+    function write(lines: Line[]): Cart {
       // Never persist form tokens, trial history or delivery fields.
       const data={version,kind:role,revision:randomUUID(),lines};
       profiles.set(key,data);
@@ -101,4 +150,3 @@ function create(profiles){
     };
   };
 }
-module.exports={create,reconcile};

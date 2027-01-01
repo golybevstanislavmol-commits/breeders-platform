@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID,randomBytes}=require('node:crypto');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const customers=require('./actingCustomer');
 const view=require('./actingView');
 

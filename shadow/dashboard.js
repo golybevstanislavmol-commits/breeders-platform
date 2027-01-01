@@ -1,10 +1,10 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const {html,frame,reactScreen}=require('./view').helpers;
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const shop=require('./shop');
-const addresses=require('./shopAddresses');
-const mail=require('./notificationEmail');
+const addresses=require('./shopAddresses.mts');
+const mail=require('./notificationEmail.mts');
 
 function club({token,role},submitted){
   return frame('Клуб ЛигаЛап',reactScreen('clubPage',{token,submitted:!!submitted}),token,false,role);

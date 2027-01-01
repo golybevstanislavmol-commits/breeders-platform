@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const prices=require('../discountPrice');
+const prices=require('../discountPrice.mts');
 
 const item={id:42,sku:'SKU-42',pack:'400 г'};
 const product={...item,cents:10705};

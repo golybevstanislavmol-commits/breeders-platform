@@ -3,7 +3,7 @@
 // A local deployment reads the verified snapshot only. Railway's original
 // SHADOW_* variables are left untouched for rollback. Keep the key separate.
 const {cipher}=require('./store');
-const {normalize}=require('./access');
+const {normalize}=require('./access.mts');
 const {mode,connect}=require('./v2Database');
 const keys=['SHADOW_PHONE','SHADOW_ONEC_URL','SHADOW_ONEC_USER','SHADOW_ONEC_PASSWORD',
   'SHADOW_PICKUP_WAREHOUSES','SHADOW_YANDEX_SUGGEST_KEY','SHADOW_VAT_RATES'];

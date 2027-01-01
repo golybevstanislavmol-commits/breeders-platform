@@ -2,7 +2,7 @@
 // Only staff-visible entries can participate in counts, search or pagination.
 const orders=require('./staffOrder');
 const assignment=require('./staffAssignment');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {draftEntry}=require('./staffHistory');
 const {stats}=require('./history');
 const collator=new Intl.Collator('ru',{sensitivity:'base',numeric:true});

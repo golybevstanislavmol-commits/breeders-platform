@@ -1,7 +1,7 @@
 'use strict';
 
 const {mobile}=require('../src/phones');
-const {shopper}=require('./roles');
+const {shopper}=require('./roles.mts');
 const {directory}=require('./clients');
 const {nextId}=require('./clientIntake');
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];

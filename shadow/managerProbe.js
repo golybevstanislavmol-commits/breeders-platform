@@ -6,7 +6,7 @@ const http=require('node:http');
 const {once}=require('node:events');
 const {randomBytes}=require('node:crypto');
 const {performance}=require('node:perf_hooks');
-const {loginName}=require('./roles');
+const {loginName}=require('./roles.mts');
 const {base}=require('./v2Checkout');
 const {stores}=require('../src/cities');
 const secret=()=>randomBytes(32).toString('base64url');
@@ -14,7 +14,7 @@ const ensure=ok=>{if(!ok)throw Error('probe')};
 
 function issue(profiles,owner,access){
   const session={role:'admin',identity:{role:'admin',id:owner.id,epoch:owner.epoch},token:secret()};
-  const api=require('./accounts').create({profiles,access,expire(){}});
+  const api=require('./accounts.mts').create({profiles,access,expire(){}});
   const b={token:session.token,role:'manager',action:'issue',version:'none'};
   const html=api.manage({session,b,post:true,send:(code,body)=>code===200?body:''});
   const password=issuedPassword(html);

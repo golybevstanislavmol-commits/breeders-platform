@@ -26,7 +26,7 @@ test('Сотрудники на телефоне и ПК — от создани
     VALUES(1,'Администратор',$1,'breeder',true,$2,false,0,0),
     (2,'Второй менеджер','+79000000002','manager',false,$2,false,0,0)`,[phone,hash]);
   const connect=fn=>fn(db);
-  const access=require('../access').ownerAccess(env,async()=>({id:'1',epoch:'0',hash}));
+  const access=require('../access.mts').ownerAccess(env,async()=>({id:'1',epoch:'0',hash}));
   const liveAccess=require('../liveAccess').create(env,{read:connect});
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   t.after(()=>store.close());

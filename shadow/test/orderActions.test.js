@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const actions=require('../orderActions');
+const actions=require('../orderActions.mts');
 const changes=require('../orderChanges');
 const repeats=require('../deskRepeat');
 

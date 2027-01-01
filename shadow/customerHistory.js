@@ -2,7 +2,7 @@
 // Only display the projection prepared for this customer. A reference posted
 // by the browser must never be used to look up an order in a shared store.
 const {customerHistory}=require('./view').helpers;
-const {eligible}=require('./orderActions');
+const {eligible}=require('./orderActions.mts');
 const {paymentLabel}=require('../src/paymentMethods');
 const warehouseLabel=require('../src/warehouseLabel');
 const title=order=>(order.mirrored?'Заказ № ':'Черновик заказа № ')+(order.displayNumber||order.number);

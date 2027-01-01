@@ -1,5 +1,5 @@
 'use strict';
-// node shadow/catalogBoxes.js LIGALAP.xml KM1.xml KM2.xml > shadow/catalogBoxData.js
+// node shadow/catalogBoxes.mts LIGALAP.xml KM1.xml KM2.xml > shadow/catalogBoxData.js
 // LigaLap offer ID, SKU, brand, grams per item, pieces per group, KotMatros offer ID
 module.exports=[
   ["1546","75546","BERKLEY",400,6,"106620"],

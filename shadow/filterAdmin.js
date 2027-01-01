@@ -1,7 +1,7 @@
 'use strict';
 
 const {frame,filterAdmin}=require('./view').helpers;
-const {quantity,productCount}=require('./catalogView');
+const {quantity,productCount}=require('./catalogView.mts');
 
 // Only the editor's display fields and editable flags may reach the browser.
 function item({key,label,count,valuesCount,example,canFilter,canDetail,enabled,detail,highlight}){

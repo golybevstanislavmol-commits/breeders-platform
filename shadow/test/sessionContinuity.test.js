@@ -8,7 +8,7 @@ const {join}=require('node:path');
 const {request}=require('node:http');
 const {openStore}=require('../store');
 const {web}=require('../http');
-const roles=require('../roles');
+const roles=require('../roles.mts');
 
 const day=86400000;
 const secret=()=>randomBytes(32).toString('base64url');

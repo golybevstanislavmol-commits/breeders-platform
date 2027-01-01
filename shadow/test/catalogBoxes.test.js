@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {size}=require('../catalogBoxes');
+const {size}=require('../catalogBoxes.mts');
 const rows=require('../catalogBoxData');
 const {create}=require('../catalogXml');
 

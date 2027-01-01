@@ -1,0 +1,244 @@
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { parse, type DeliveryAddress } from './addressRules.mts';
+import { archiveAddress } from './archiveAddress.mts';
+import { mergeAddresses, type BookAddress } from './addressMerge.mts';
+import { read, replace, type AddressBook } from './shopAddresses.mts';
+
+type Buyer = { id: number; phone: string; role?: string; guest?: boolean; matchedContact?: string; epoch: number | string };
+type Archive = { id: number; primary: string; shared: boolean; phones: string[]; city: string; street: string };
+type Entry = { uid: number; date: string; duplicate?: string; needsReview?: boolean } & (
+  { origin: 'archive'; order: Archive; sale: boolean } |
+  { origin: 'site'; row: { order: { id: number; user_id: number; details: unknown } } }
+);
+type Index = { cards: Map<number, Buyer>; contactAccount?(phone: string): Buyer | undefined; forUser(uid: number): Entry[] };
+type Db = { query<T>(sql: string, params: string[]): Promise<{ rows: T[] }> };
+type Profiles = { get(name: string): unknown; set(name: string, value: unknown): void };
+type Store = { profiles: Profiles; withProfile<T>(work: (db: Db) => Promise<T>, apply: (result: T) => void): Promise<T> };
+type Personal = AddressBook & { addressImportStamp?: string };
+type Profile = { version: string; data: Personal };
+type Pending = { stamp: string; addresses: BookAddress[] };
+type Purchase = { uid: number; at: string; address: BookAddress };
+type Row = DeliveryAddress & { uid: number; at: string; raw?: string; source: 'site' | 'v2' };
+type Extract = { address: string | null; note: string | null; delivery: string | null; extra: string | null };
+type Archived = Extract & { uid: number; at: string };
+const require = createRequire(import.meta.url);
+const { stamp }: { stamp(u: Buyer): string } = require('./history');
+const { eligibleDeliveries, deliveryFields }: { eligibleDeliveries(): string; deliveryFields: string } = require('./deskBuyers');
+
+const marker = 'address-import/orders/v1';
+const pendingKey = (id: number) => marker + '/' + id;
+const liveKey = (buyer: Buyer) => 'personal/live/' + buyer.id + '/' + buyer.role;
+
+// Start with the same visible purchases as /purchases. Never attach orders
+// by a name, address, secondary telephone or unverified contact match.
+function scope(index: Index) {
+  const people = [], archive = [], direct: Purchase[] = [];
+  for (const buyer of index.cards.values()) {
+    const { id: uid, phone, role, guest } = buyer;
+    const ids: number[] = [];
+    for (const entry of index.forUser(uid)) {
+      if (entry.uid !== uid || entry.duplicate || entry.needsReview) continue;
+      if (entry.origin === 'site') {
+        if (entry.row.order.user_id === uid) ids.push(entry.row.order.id);
+        continue;
+      }
+      const o = entry.order;
+      if (!entry.sale || o.shared || o.primary !== phone || o.phones.length !== 1 || o.phones[0] !== phone) continue;
+      if (o.id > 0) archive.push({ uid, phone, id: o.id });
+      else {
+        const address = read({ city: o.city, street: o.street });
+        if (address) direct.push({ uid, at: entry.date, address });
+      }
+    }
+    const contact = buyer.matchedContact && index.contactAccount?.(phone)?.id === uid ? buyer.matchedContact : null;
+    people.push({ uid, phone, kind: role, guest: !!guest, subject: 'u' + uid, ids, contact });
+  }
+  return { people, archive, direct };
+}
+
+
+// Only selected fields leave PostgreSQL. For V1, include local corrections
+// from the very same order projection as the customer history.
+const siteSql = `WITH selected AS (
+    SELECT * FROM jsonb_to_recordset($1::jsonb)
+      AS p(subject text, uid int, phone text, kind text, guest boolean, ids int[], contact text)
+  ), edits AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS e(id int, details jsonb)),
+  history AS (
+    SELECT p.subject,p.uid,p.phone,o.id,o.created_at,coalesce(e.details,o.details) AS d,
+      (o.created_by IS NULL AND NOT p.guest) AS own, 'site' AS source,
+      CASE WHEN e.id IS NULL THEN o.address END AS line
+    FROM selected p JOIN public.orders o ON o.user_id=p.uid AND o.id=ANY(p.ids)
+    LEFT JOIN edits e ON e.id=o.id
+    WHERE o.status IN ('new','confirmed','shipped','delivered') AND o.cancel_request_id IS NULL
+    UNION ALL
+    SELECT CASE WHEN o.user_id IS NULL THEN p.contact ELSE p.subject END,
+      p.uid,p.phone,o.id,o.created_at,o.details,false,'v2',NULL
+    FROM selected p JOIN v2.orders o ON o.kind=p.kind AND (o.user_id=p.uid OR
+      o.user_id IS NULL AND o.channel='desk' AND o.details->>'buyerSubject'=p.contact
+        AND o.details->>'buyer_phone'=p.phone AND coalesce(o.details->>'kind',o.kind)=o.kind)
+    WHERE NOT o.acting AND o.status IN ('new','confirmed','warehouse','to_ship','prepared','shipped','delivered')
+  ), ${eligibleDeliveries()}
+  SELECT uid,source,created_at AS at,${deliveryFields},NULL::text AS raw FROM eligible
+  UNION ALL
+  SELECT uid,source,created_at AS at,NULL,NULL,NULL,NULL,NULL,NULL,coalesce(nullif(d->>'address',''),line)
+  FROM deliveries WHERE source='site' AND coalesce(d->>'method','courier') IN ('courier','delivery')
+    AND (nullif(trim(a->>'street'),'') IS NULL OR nullif(trim(a->>'city'),'') IS NULL)`;
+
+// Read the original fields for every linked order. The legacy extraction
+// table covered only a subset and kept a single delivery per destination.
+const archiveSql = `SELECT p.uid,o.ordered AT TIME ZONE 'Europe/Moscow' AS at,
+    o.data->>'address' AS address,o.data->>'note' AS note,
+    o.data->>'delivery' AS delivery,o.data->>'extra' AS extra
+  FROM jsonb_to_recordset($1::jsonb) AS p(uid int,phone text,id int)
+  JOIN public.archive_orders o ON o.id=p.id AND o.phones=ARRAY[p.phone]
+  JOIN public.archive_contacts c ON c.phone=p.phone
+  WHERE (c.disposition='customer' OR (c.disposition='pending' AND NOT c.suspect))
+    AND o.posted AND o.total>0 AND NOT (o.data ? 'redacted')
+    AND NOT coalesce((o.data->'service') ? p.phone,false)`;
+
+function fill(personal: Personal, book: Pending) {
+  const saved = (personal.addresses ?? []).map(address => {
+    if (address.city) return address;
+    const parsed = parse(address.street);
+    if (!parsed || !read(parsed)) return address;
+    return { ...address, city: parsed.city, street: parsed.street, flat: address.flat || parsed.flat,
+      entrance: address.entrance || parsed.entrance, floor: address.floor || parsed.floor,
+      intercom: address.intercom || parsed.intercom };
+  });
+  const combined = mergeAddresses(saved, book.addresses);
+  replace(personal, combined.map(a => ({ ...a, id: a.id || randomUUID() })));
+  personal.addressImportStamp = book.stamp;
+}
+
+// Users without a materialized profile get a sealed initial book, not a
+// login or a permission grant. Consume it exactly once, after authentication.
+// Preview sessions may only edit their own copy.
+export function importBook(profiles: Profiles, buyer: Buyer, personal: Personal, preview: boolean) {
+  const signature = stamp(buyer);
+  if (personal.addressImportStamp === signature) return false;
+  if (preview) {
+    const existing = profiles.get(liveKey(buyer)) as Profile | null;
+    if (existing?.data?.addressImportStamp === signature) {
+      replace(personal, (existing.data.addresses ?? []).map(a => ({ ...a, id: randomUUID() })));
+      personal.addressImportStamp = signature;
+      return true;
+    }
+  }
+  const pending = profiles.get(pendingKey(buyer.id)) as Pending | null;
+  if (pending?.stamp !== signature) return false;
+  fill(personal, pending);
+  if (!preview) profiles.set(pendingKey(buyer.id), null);
+  return true;
+}
+
+type Plan = { pending: Map<number, Pending>; saved: Map<string, Profile>; counts: Record<string, number> };
+async function plan(db: Db, store: Store, index: Index, original: Index): Promise<Plan> {
+  const { people, archive, direct } = scope(index);
+  const edits: { id: number; details: unknown }[] = [];
+  if (index !== original) {
+    for (const { uid } of people) {
+      const before = original.forUser(uid);
+      index.forUser(uid).forEach((entry, i) => {
+        if (entry.origin !== 'site' || entry === before[i]) return;
+        const { id, details } = entry.row.order;
+        edits.push({ id, details });
+      });
+    }
+  }
+  const purchases = [...direct];
+  const counts = { site: 0, v2: 0, archive: 0, fromComments: 0, direct: direct.length,
+    archiveOrders: archive.length, clients: 0, unique: 0, saved: 0, initial: 0, combined: 0 };
+  const { rows } = await db.query<Row>(siteSql, [JSON.stringify(people), JSON.stringify(edits)]);
+  for (const row of rows) {
+    const parsed = row.raw && parse(row.raw);
+    const address = read(parsed || row);
+    if (!address) continue;
+    purchases.push({ uid: row.uid, at: row.at, address });
+    counts[row.source]++;
+  }
+  for (let i = 0; i < archive.length; i += 1000) {
+    const batch = archive.slice(i, i + 1000);
+    const { rows } = await db.query<Archived>(archiveSql, [JSON.stringify(batch)]);
+    for (const row of rows) {
+      const address = archiveAddress(row);
+      if (!address) continue;
+      if (!row.address?.trim() && row.note?.trim() && archiveAddress({ note: row.note })) counts.fromComments++;
+      counts.archive++;
+      purchases.push({ uid: row.uid, at: row.at, address });
+    }
+  }
+  const groups = new Map<number, BookAddress[]>();
+  purchases.sort((a, b) => +new Date(b.at) - +new Date(a.at));
+  for (const { uid, address } of purchases) {
+    const group = groups.get(uid) ?? [];
+    group.push(address);
+    groups.set(uid, group);
+  }
+  const pending = new Map<number, Pending>(), saved = new Map<string, Profile>();
+  const { lookup } = require('./liveAccess');
+  for (const [uid, group] of groups) {
+    const buyer = index.cards.get(uid)!;
+    const book = { stamp: stamp(buyer), addresses: mergeAddresses([], group) };
+    counts.unique += book.addresses.length;
+    counts.combined += group.length - book.addresses.length;
+    const key = liveKey(buyer);
+    const existing = store.profiles.get(key) as Profile | null;
+    if (!buyer.guest && existing?.data?.addresses) {
+      const current = await lookup(db, { id: uid });
+      if (current?.identity.version === existing.version && current.identity.role === buyer.role &&
+          current.identity.epoch === String(buyer.epoch) && current.user.phone === buyer.phone) {
+        fill(existing.data, { ...book, addresses: group });
+        saved.set(key, existing);
+        continue;
+      }
+    }
+    pending.set(uid, book);
+  }
+  counts.clients = groups.size;
+  counts.saved = saved.size;
+  counts.initial = pending.size;
+  return { pending, saved, counts };
+}
+
+type History = { current(): Index | null };
+export async function backfill(store: Store, history: History) {
+  if (store.profiles.get(marker)) return;
+  const result = await store.withProfile(async db => {
+    if (store.profiles.get(marker)) return;
+    const index = history.current();
+    if (!index?.cards.size) throw Error('index');
+    const result = await plan(db, store, require('./orderChanges').project(index, store), index);
+    if (index !== history.current()) throw Error('generation');
+    console.log('V2 address import plan ' + JSON.stringify(result.counts));
+    return result;
+  }, result => {
+    if (!result) return;
+    for (const [uid, book] of result.pending) store.profiles.set(pendingKey(uid), book);
+    for (const [key, profile] of result.saved) store.profiles.set(key, profile);
+    store.profiles.set(marker, result.counts);
+  });
+  if (result) console.log('V2 address import complete ' + JSON.stringify(result.counts));
+  return result?.counts;
+}
+
+export function start(store: Store, history: History, status: () => { readOnly: boolean; matched: boolean }) {
+  let stopped = false, active: Promise<void> | undefined;
+  async function run() {
+    if (stopped || store.profiles.get(marker)) return;
+    const s = status();
+    if (s.readOnly && s.matched && history.current()) {
+      try {
+        await backfill(store, history);
+        return;
+      } catch (error) {
+        const code = (error as { code?: string }).code ?? '';
+        console.warn('V2 address import retry ' + (/^[A-Z0-9]{5}$/.test(code) ? code : 'snapshot'));
+      }
+    }
+    if (!stopped) timer = setTimeout(schedule, 15000);
+  }
+  function schedule() { active = run() }
+  let timer = setTimeout(schedule, 3000);
+  return () => { stopped = true; clearTimeout(timer); return active };
+}

@@ -16,8 +16,8 @@ export function flagOf(value:unknown):Flag {
 
 type Kind='owner'|'breeder';
 type Channel='shop'|'desk';
-type Pack={id:number,sku:string,pack?:string|null};
-type Campaign={
+export type Pack={id:number,sku:string,pack?:string|null};
+export type Campaign={
   id?:string, flag?:Flag,
   items:readonly Pack[], roles:readonly Kind[], channels:readonly Channel[],
   percent:number, start:number, end:number, name:string

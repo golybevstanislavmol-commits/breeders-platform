@@ -6,12 +6,12 @@
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
 const {html,rub,reactScreen,catalogSearch,catalogSuggestions}=require('./view').helpers;
-const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
+const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView.mts');
 const {detailRows}=require('./catalogPreferences');
-const {variant}=require('./catalogPhotos');
+const {variant}=require('./catalogPhotos.mts');
 const {detailFeatures}=require('./catalogSearch');
-const categoryIcon=require('./catalogCategoryIcon');
-const {staff,shopper}=require('./roles');
+const categoryIcon=require('./catalogCategoryIcon.mts');
+const {staff,shopper}=require('./roles.mts');
 const shop=require('./shop');
 const {pieceOptions}=require('./purchaseRules.mts');
 const pageSize=36;
@@ -131,7 +131,7 @@ function filters(result,{params,chips},kind,stocks,buyer,draft){
     if(!slider&&!values.length)return '';
     const paged=xml&&!list&&(values.length>250||values.reduce((n,v)=>n+v.label.length,0)>16000);
     const term=paged||brand?matchText(draft?.get('find_'+key)||'').slice(0,90):'';
-    const filtered=brand&&term?require('./catalogBrandSearch')(values,term):
+    const filtered=brand&&term?require('./catalogBrandSearch.mts')(values,term):
       paged?values.filter(v=>!on(v)&&matchText(v.label).includes(term)):values;
     const pages=Math.ceil(filtered.length/valuePage);
     const page=paged?Math.max(0,Math.min(pages-1,Number.parseInt(draft?.get('part_'+key),10)||0)):0;

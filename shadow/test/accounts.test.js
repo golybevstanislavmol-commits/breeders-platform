@@ -7,8 +7,8 @@ const os=require('node:os');
 const path=require('node:path');
 const {randomBytes}=require('node:crypto');
 const {openStore}=require('../store');
-const accounts=require('../accounts');
-const roles=require('../roles');
+const accounts=require('../accounts.mts');
+const roles=require('../roles.mts');
 
 const owner={id:'315',epoch:'4'};
 const disabled=()=>null;

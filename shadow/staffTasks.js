@@ -5,9 +5,9 @@
 const cal=require('../src/services/v2/crmCalendar');
 const {lock}=require('../src/services/v2/crm');
 const {transaction}=require('./v2Ledger');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const {orderScope}=require('./liveAccess');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {reactScreen,frame,staffTasks,time,phoneMask}=require('./view').helpers;
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 const check=(ok,text,status=422)=>{if(!ok)cal.stop(status,text)};

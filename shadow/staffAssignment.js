@@ -1,7 +1,7 @@
 'use strict';
 const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 
 // Resolve permanent ownership by subject, never by phone. An explicit removal
 // in the imported journal overrides the original desk order. Contact bans

@@ -2,10 +2,10 @@
 const {randomUUID,createHash}=require('node:crypto');
 const {clientForForm}=require('../src/deskForm');
 const {SORTS}=require('../src/catalog');
-const rules=require('./checkoutTerms');
+const rules=require('./checkoutTerms.mts');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const {deskPrice:price}=require('./purchaseRules.mts');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const lookup=require('./deskLookup');
 const deskDefaults=require('./deskDefaults');
 const {frame,base}=require('./v2Checkout');
@@ -27,7 +27,7 @@ function openDraft(session,entry,repeat,client){
   let draft;
   for(const old of session.forms.values()){
     if(!old.draftRevision||old.repeat!==entry.repeat||(old.change?.source||'trial')!==source)continue;
-    if(old.draftRevision===revision&&!old.done&&require('./sessions').currentDraft(old.draft)&&repeat.restoreLines){
+    if(old.draftRevision===revision&&!old.done&&require('./sessions.mts').currentDraft(old.draft)&&repeat.restoreLines){
       entry.draft=old.draft;
       draft={...old.draft,lines:repeat.restoreLines(old.draft.lines)};
     }
@@ -172,7 +172,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     const phone=normalize(b.phone),name=typeof b.name==='string'&&b.name.trim();
     if(!phone)return {error:'Проверьте телефон покупателя. Введите 10 цифр после +7.'};
     if(!name||name.length>120||/[\p{Cc}\p{Cf}]/u.test(b.name))return {error:'Укажите имя и фамилию покупателя.'};
-    if(!require('./roles').shopper(b.kind))return {error:'Выберите тип клиента.'};
+    if(!require('./roles.mts').shopper(b.kind))return {error:'Выберите тип клиента.'};
     const raw=b.kind==='owner'?'':b.kennel_names??'';
     const kennel=typeof raw==='string'&&require('../src/services/clientLabels').kennels(raw).join('; ');
     if(typeof raw!=='string'||raw.length>150||kennel.length>150||/[\p{Cc}\p{Cf}]/u.test(raw)||raw.trim()&&!kennel)
@@ -274,7 +274,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
       if(line.unit!==rate.to||rate.packKey&&line.packKey!==rate.packKey)return {error:'Проверьте цену товара.'};
       if(rate.manual)Object.assign(line,{manual:true,manualPrice:true,base_price:rate.from/100});
     }
-    require('./discountPrice').record(line,rate);
+    require('./discountPrice.mts').record(line,rate);
     if(shortage)line.shortage=shortage;
     if(choice)line.seriesChoice=choice.map(({key,label,packs})=>({key,label,packs}));
     // The worker has no live inventory. Only show the checked source state.

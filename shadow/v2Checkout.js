@@ -1,5 +1,5 @@
 'use strict';
-const {normalize}=require('./access');
+const {normalize}=require('./access.mts');
 const base='/manager/v2-orders';
 const {rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
@@ -56,7 +56,7 @@ function pathFor(row){
 const screen=props=>require('./view').helpers.reactScreen('deskScreen',props);
 function layout(content,role){
   const {header,favicon,html:fragment}=require('./view').helpers;
-  const shell=role&&require('./roles').staff(role);
+  const shell=role&&require('./roles.mts').staff(role);
   return require('./dist/server.cjs').layout({
     title:'Заказ менеджера',active:'create',pageClass:'iam shadow-desk',mainClass:'iam-page wrap',
     head:fragment`${favicon}${screen({screen:'styles'})}`,
@@ -76,7 +76,7 @@ function draftReceipt(order,role,token,edit,index,snapshot){
   const {frame}=require('./view').helpers,card=require('./orderCard');
   const entry=require('./staffHistory').draftEntry(index,order),d=entry.row.order.details;
   const p=require('./staffOrder').project(entry,index),hidden=!!entry.row.related.buyer.unavailable;
-  const canRepeat=edit?.canRepeat??require('./orderActions').canRepeat(order.items);
+  const canRepeat=edit?.canRepeat??require('./orderActions.mts').canRepeat(order.items);
   const available=!hidden&&!!order.buyerSubject;
   const actions=screen({screen:'actions',base,edit:available&&!edit?base+'/new?edit='+order.id:undefined,
     repeat:available&&canRepeat?card.repeatUrl(order.id):undefined});

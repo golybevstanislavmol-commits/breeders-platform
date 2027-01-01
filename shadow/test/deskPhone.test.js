@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {parse,normalize}=require('../deskPhone');
+const {parse,normalize}=require('../phoneRules.mts');
 
 test('Для заявки, поиска дублей и доставки действует одна маска',()=>{
   for(const input of ['+79123456789','79123456789','89123456789','9123456789',

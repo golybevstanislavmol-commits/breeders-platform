@@ -1,29 +1,33 @@
-'use strict';
 // The six shadow principals are independent of source accounts and preview links.
 // Only the verified source owner may administer accounts in this mirror.
 const roles=Object.freeze({
   admin:'Администратор',lead:'Главный менеджер',manager:'Менеджер',
   breeder:'Заводчик',owner:'Владелец питомца',applicant:'Заявитель'
 });
-const names=Object.freeze(Object.keys(roles));
-const valid=role=>typeof role==='string'&&Object.hasOwn(roles,role);
-const loginName=role=>valid(role)&&role!=='admin'?'shadow.'+role:'';
-const title=role=>valid(role)?roles[role]:'';
-const shopper=role=>role==='breeder'||role==='owner';
+export type Role = keyof typeof roles;
+export type ShopperRole = 'breeder' | 'owner';
+export type StaffRole = 'admin' | 'lead' | 'manager';
+export type ManagerRole = Exclude<StaffRole, 'admin'>;
+
+const names = Object.freeze(Object.keys(roles) as Role[]);
+const valid = (role: unknown): role is Role => typeof role==='string'&&Object.hasOwn(roles,role);
+const loginName = (role: unknown) => valid(role)&&role!=='admin'?'shadow.'+role:'';
+const title = (role: unknown) => valid(role)?roles[role]:'';
+const shopper = (role: unknown): role is ShopperRole => role==='breeder'||role==='owner';
 // V1 stored all registered customers under one role. Only a single
 // purchasing context distinguishes an owner. This never activates an applicant.
 const legacyKindSQL="CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(details->>'kind') END";
-const legacyBuyerRole=kind=>shopper(kind)?kind:'breeder';
-const manager=role=>role==='manager'||role==='lead';
-const staff=role=>role==='admin'||manager(role);
-const home=role=>valid(role)?({
+const legacyBuyerRole = (kind: unknown): ShopperRole => shopper(kind)?kind:'breeder';
+const manager = (role: unknown): role is ManagerRole => role==='manager'||role==='lead';
+const staff = (role: unknown): role is StaffRole => role==='admin'||manager(role);
+const home = (role: unknown) => valid(role)?({
   admin:'/account',lead:'/',manager:'/',applicant:'/application',
   breeder:'/account',owner:'/account'
 })[role]:null;
 const shopPaths=new Set(['/cart','/cart/add','/checkout','/purchases']);
 const desk='/manager/v2-orders';
 const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/;
-function allowed(role,path,post,query){
+function allowed(role: unknown, path: string, post: boolean, query?: URLSearchParams | null): boolean {
   if(!valid(role))return false;
   if(/^\/v2\/orders\/[0-9a-f-]{36}$/.test(path))return !post&&(shopper(role)||staff(role));
   if(path.startsWith('/admin/staff')||path==='/roles'||path.startsWith('/admin/delivery')||path==='/admin/checkout'||path==='/admin/catalog-filters')return role==='admin';
@@ -52,13 +56,14 @@ function allowed(role,path,post,query){
   if(post&&path==='/search')return true;
   if(!post&&(/^\/orders\/[1-9]\d{0,14}$/.test(path)||shortcuts.test(path)))return true;
   if(!path.startsWith(desk+'/'))return !post&&path===desk;
-  const route=path.slice(desk.length).split('?')[0];
+  const [route = ''] = path.slice(desk.length).split('?');
   return post?['/clients','/addresses','/addresses/suggest','/history','/quote','/new','/payment-method','/edit-draft'].includes(route):
     ['/','/new','/products','/product-series'].includes(route)||
     /^\/(?:create\/[1-9]\d{0,9}|[0-9a-f-]{36})$/.test(route);
 }
-function visible(record,role){
-  return !!record&&!record.shopPricing?.issued&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole)||
+type Review = { shopPricing?: {issued?: unknown} | null; reviewRole?: string };
+function visible(record: Review | null | undefined, role: unknown): boolean {
+  return !!record&&!record.shopPricing?.issued&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole ?? '')||
     role==='manager'&&record.reviewRole==='manager');
 }
-module.exports={legacyKindSQL,legacyBuyerRole,names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};
+export {legacyKindSQL,legacyBuyerRole,names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};

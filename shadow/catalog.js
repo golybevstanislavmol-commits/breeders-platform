@@ -1,10 +1,10 @@
 'use strict';
-const {photos,cover}=require('./catalogPhotos');
+const {photos,cover}=require('./catalogPhotos.mts');
 const {zero}=require('../src/onec/identity');
 // Private data for the isolated V2 database. Never serialize 1C identities
 // into a storefront, readiness response or any browser payload.
 const packages=new WeakMap();
-const boxes=require('./catalogBoxes');
+const boxes=require('./catalogBoxes.mts');
 const ready=snapshot=>!!snapshot?.readOnly&&!snapshot.stale&&packages.has(snapshot);
 function forCheckout(snapshot){
   if(!ready(snapshot))throw Error('catalog_unavailable');

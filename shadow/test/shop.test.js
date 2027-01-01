@@ -552,7 +552,7 @@ test('Почта покупателя сохраняется только пос
 });
 
 test('При оформлении адрес выбирается из личной книги, изменения записываются только с успешным заказом',async()=>{
-  const book=require('../shopAddresses');
+  const book=require('../shopAddresses.mts');
   const {go,ctx,session,add,review,purchases}=fixture();
   const personal=session.personal={};
   const home={city:'Москва',street:'Тестовая, 1',flat:'1',intercom:'22'};
@@ -593,7 +593,7 @@ test('При оформлении адрес выбирается из личн�
 });
 
 test('Старая вкладка оформления не восстанавливает удалённый из кабинета адрес',()=>{
-  const book=require('../shopAddresses'),personal={};
+  const book=require('../shopAddresses.mts'),personal={};
   const home={city:'Москва',street:'Тестовая, 1',flat:'101',intercom:'123'};
   book.seed(personal,[home]);
   const addressVersion=personal.addressVersion;
@@ -635,7 +635,7 @@ test('Подтверждение актуальной цены не позвол
 // Each tab gets a separate form token but shares one encrypted cart. The
 // ledger accepts a given checkout key only once, even after a lost response.
 function durableCart(){
-  const {create}=require('../savedCart');
+  const {create}=require('../savedCart.mts');
   const f=fixture(),{ctx,session,snapshot}=f;
   const profiles=new Map(),orders=new Map(),attempts=[];
   const identity={customerId:20,version:'v1'},key='cart/account';
@@ -726,7 +726,7 @@ test('Поздний ответ оформления не стирает бол�
 });
 
 test('Стабильный ключ корзины не заменяет актуальную форму и проверку версии адреса',async()=>{
-  const f=durableCart(),book=require('../shopAddresses');
+  const f=durableCart(),book=require('../shopAddresses.mts');
   const personal=f.session.personal={};
   book.seed(personal,[{city:'Москва',street:'Тестовая, 1'}]);
   await f.add();

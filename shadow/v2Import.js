@@ -121,7 +121,7 @@ async function run(env,transfer={}){
     transfer.counts={skipped:!!report.skipped,at:report.imported_at,users,products,orders,archive_orders,order_events};
     stage='admin';
     const next={...env,SHADOW_IMPORT:'off',SHADOW_SOURCE_URL:env.SHADOW_LIVE_URL,SHADOW_PG_CA:env.SHADOW_LIVE_PG_CA};
-    if(!await require('./access').ownerAccess(next).available())throw Error();
+    if(!await require('./access.mts').ownerAccess(next).available())throw Error();
     const url=next.SHADOW_SOURCE_URL,ca=next.SHADOW_PG_CA;
     stage='orders';
     const check=await source.scan(url,()=>{},{ca,audit:{}});

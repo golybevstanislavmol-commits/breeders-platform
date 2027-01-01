@@ -1,7 +1,7 @@
 'use strict';
 
 const {frame,reactScreen,rub,time,statusNames}=require('./view').helpers;
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const access=require('./liveAccess');
 const {transaction}=require('./v2Ledger');
 const {ref}=require('../src/onec/identity');
@@ -183,7 +183,7 @@ function render(row,who,token,offer,nonce,changes,{index,session,snapshot}={}){
     review:'Нужна сверка',done:'Обмен завершён',cancelled:'Обмен отменён'};
   let items=row.items,actions;
   if(!hidden&&who.staff){
-    const repeat=row.can_act&&(changes?.canRepeat??require('./orderActions').canRepeat(row.items));
+    const repeat=row.can_act&&(changes?.canRepeat??require('./orderActions.mts').canRepeat(row.items));
     actions=reactScreen('staffReceiptActions',{subject:p.subject,href:repeat?card.repeatUrl('v2-'+row.checkout_key):null});
   }else if(!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory');

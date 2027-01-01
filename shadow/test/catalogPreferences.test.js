@@ -105,7 +105,7 @@ test('Настройки меняет только сам администрат
 });
 
 test('Возврат после изменения количества восстанавливает множественный фильтр и не принимает посторонние параметры',()=>{
-  const {catalogReturn}=require('../catalogView');
+  const {catalogReturn}=require('../catalogView.mts');
   const key=search.featureKey('Материал');
   const params='kind=owner&'+key+'=a000000000000000&'+key+'=b000000000000000&pet=cat&pet=dog';
   assert.equal(catalogReturn(params,'owner'),'/catalog?'+params);

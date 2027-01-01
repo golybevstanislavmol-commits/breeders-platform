@@ -5,7 +5,7 @@ const database=require('./v2Database');
 const {openStore}=require('./store');
 const {synchronizer}=require('./sync');
 const {web}=require('./http');
-const {ownerAccess,normalize}=require('./access');
+const {ownerAccess,normalize}=require('./access.mts');
 
 function validate(env){
   const staging=env.RAILWAY_PROJECT_NAME==='ligalap-v2-test'&&env.RAILWAY_ENVIRONMENT_NAME==='staging';
@@ -65,7 +65,7 @@ async function start(env){
     }
   }
   const access=ownerAccess(env);
-  const photos=require('./catalogImageCache').create({file:'/data/catalog-photos.sqlite'});
+  const photos=require('./catalogImageCache.mts').create({file:'/data/catalog-photos.sqlite'});
   const sync=synchronizer(store,env,{access,snapshot,photos});
   const desk=history?require('./deskData').createDesk(env,history,!!orders?.intake,store.profiles):null;
   const transfer=mode==='copy'?{state:'running'}:null;

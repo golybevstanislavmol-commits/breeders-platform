@@ -7,7 +7,7 @@ const {web}=require('../http');
 const {openStore}=require('../store');
 const {create,matches}=require('../logistics');
 const geo=require('../logisticsGeo');
-const {allowed}=require('../roles');
+const {allowed}=require('../roles.mts');
 
 const zone={id:'central',name:'Внутри кольца',warehouse:'Москва',active:true,
   days:[1,2,3,4,5,6,7],price:250.75,min:1000,freeFrom:3000,polygon:[[37,55],[38,55],[38,56],[37,56]]};

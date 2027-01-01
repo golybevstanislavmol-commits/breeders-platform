@@ -4,7 +4,7 @@ const {html,frame,time,rub,statusNames,phoneMask,accessScreen,reactScreen}=requi
 const {randomUUID}=require('node:crypto');
 const {amounts}=require('./amount.mts');
 const staff=require('./staffList');
-const notificationEmail=require('./notificationEmail');
+const notificationEmail=require('./notificationEmail.mts');
 const choices=require('./applicationChoices');
 const privacy=require('./privacy');
 const labels={new:'Новые',confirmed:'Подтверждены',shipped:'В пути',delivered:'Доставлены',cancelled:'Отменены',other:'Другой статус'};
@@ -12,7 +12,7 @@ const tags={...statusNames,other:'Другой статус',closed:'Закры�
 labels.draft='Черновики';
 labels.closed='Закрыты';
 Object.assign(labels,{warehouse:'Переданы на склад',to_ship:'К отгрузке',prepared:'Подготовлены',partial:'Отгружены частично',shipped:'Отгружены'});
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const summaries=new WeakMap();
 const amountOf=o=>o.pendingPrice?(o.total?'от '+rub(o.total):'Уточняется'):o.provisional?'Уточняется':rub(o.total);
 
@@ -217,7 +217,7 @@ function application({session,post,b,send,redirect,applicationBox,notification,p
       return send(409,'Анкета уже изменилась. Обновите страницу.','text/plain');
     if(submitted&&!editable)return redirect('/application');
     const parsed=notificationEmail.parse(email);
-    const number=submit&&require('./deskPhone').normalize(phone);
+    const number=submit&&require('./phoneRules.mts').normalize(phone);
     if(submit&&(!name||name.length>120||/[<>\p{Cc}\p{Cf}]/u.test(name)))error='Укажите имя и фамилию.';
     else if(submit&&!require('../src/phones').mobile(number))error='Укажите российский мобильный номер в формате +7 (9XX) XXX-XX-XX.';
     else if(anonymous&&(!verifiedPhone||b.password)&&(!b.password||b.password.trim().length<8))

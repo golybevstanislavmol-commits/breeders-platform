@@ -92,7 +92,7 @@ test('Присоединение React сохраняет начатый вво�
   const {config}=require('../deskTerms');
   const settings={...config({days:2}),addresses:[],addressVersion:'test'};
   const html=shopScreen({screen:'checkout',kind:'owner',orderKey:'key',token:'token',items:[],
-    email:{text:'',limit:160},sections:{settings,points:[],rules:require('../checkoutTerms'),values:{method:'delivery',addr:'new'}}});
+    email:{text:'',limit:160},sections:{settings,points:[],rules:require('../checkoutTerms.mts'),values:{method:'delivery',addr:'new'}}});
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||
     (existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined)});
   t.after(()=>browser.close());

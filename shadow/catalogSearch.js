@@ -4,11 +4,11 @@ const C=require('../src/catalog');
 const {priceFor,state:priceState}=require('./catalogPrice.mts');
 const S=require('../src/search');
 const {cardsFor,suggestions}=require('../src/services/productSearch');
-const {balanceFor}=require('./catalogView');
+const {balanceFor}=require('./catalogView.mts');
 const {stores}=require('../src/cities');
-const {cover}=require('./catalogPhotos');
-const index=require('./catalogSearchIndex');
-const catalogFacets=require('./catalogFacets');
+const {cover}=require('./catalogPhotos.mts');
+const index=require('./catalogSearchIndex.mts');
+const catalogFacets=require('./catalogFacets.mts');
 
 const caches=new WeakMap();
 const bounds=['wmin','wmax','vml','pmin','pmax'];

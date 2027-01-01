@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {checkout}=require('../v2Checkout');
 const {build}=require('../catalog');
-const pricing=require('../discountPrice');
+const pricing=require('../discountPrice.mts');
 
 function fixture(size=2){
   const row=(id,cents)=>({id,cents,sku:cents?'A-'+id:'34100028',pack:'1 кг',name:'Корм '+id,brand:'Лига',

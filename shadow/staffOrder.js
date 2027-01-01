@@ -2,7 +2,7 @@
 
 // A presentation of a visible history entry. Never use the shortened pair
 // as an identifier for a route, ownership decision or exchange operation.
-const {normalize,phoneSearch}=require('./deskPhone');
+const {normalize,phoneSearch}=require('./phoneRules.mts');
 const assignment=require('./staffAssignment');
 const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
 const {paymentLabel}=require('../src/paymentMethods');

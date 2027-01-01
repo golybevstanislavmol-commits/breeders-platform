@@ -3,7 +3,7 @@ const {issuedPassword}=require('../probeFields');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {setup}=require('./actingFixture');
-const roles=require('../roles');
+const roles=require('../roles.mts');
 
 test('Только авторизованный администратор может выбрать и сменить активную роль',async t=>{
   const {store,request,token}=await setup(t);

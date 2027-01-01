@@ -6,9 +6,9 @@ const compressed=new WeakMap();
 const fs=require('node:fs');
 const views=require('./view');
 const acting=require('./acting');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const discountAdmin=require('./discountAdmin');
-const discountPrice=require('./discountPrice');
+const discountPrice=require('./discountPrice.mts');
 const catalogPreferences=require('./catalogPreferences');
 const repeats=require('./deskRepeat');
 const changes=require('./orderChanges');
@@ -35,7 +35,7 @@ const brandAssets=new Map([
   ...['latin','cyrillic'].map(name=>['/brand/'+name+'.woff2',{type:'font/woff2',
     body:fs.readFileSync(__dirname+'/../public/brand/montserrat/'+name+'.woff2')}])
 ]);
-const {imgSrc}=require('./catalogPhotos');
+const {imgSrc}=require('./catalogPhotos.mts');
 const token=()=>crypto.randomBytes(32).toString('base64url');
 const digest=s=>crypto.createHash('sha256').update(s).digest();
 const equal=(a,b)=>crypto.timingSafeEqual(digest(a),digest(b));
@@ -75,7 +75,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   if(!access?.login||!access.current)throw Error('ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
-  const sessions=require('./sessions').create({storage:training?null:store.sessions,training,clock});
+  const sessions=require('./sessions.mts').create({storage:training?null:store.sessions,training,clock});
   let warmed=false;
   function ready(){
     // Only gate initial traffic. Transient upstream failures after startup
@@ -100,8 +100,8 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
     return body.replace(/((?:href|src)=")(\/[\w.-]+\.(?:css|js))(?:\?v=\d+)?"/g,(original,prefix,name)=>
       versions.has(name)?prefix+name+'?v='+versions.get(name)+'"':original);
   }
-  const attachCart=require('./savedCart').create(store.profiles);
-  const accounts=require('./accounts').create({access,profiles:training?null:store.profiles,
+  const attachCart=require('./savedCart.mts').create(store.profiles);
+  const accounts=require('./accounts.mts').create({access,profiles:training?null:store.profiles,
     expire:role=>sessions.revoke(roles.loginName(role))
   });
   const members=!training&&history&&require('./historyAccess').create({access,history,profiles:store.profiles});
@@ -345,7 +345,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(signin){
           const error=e.public?e.message:'Не удалось проверить номер. Попробуйте ещё раз.';
           return send(e.public?e.status||status:503,session?accessView.password({session,error}):
-            accessView.entry({token:csrf,nonce:scriptNonce(),phone:require('./deskPhone').normalize(b?.phone),error}));
+            accessView.entry({token:csrf,nonce:scriptNonce(),phone:require('./phoneRules.mts').normalize(b?.phone),error}));
         }
         const message=e.public?e.message:'Не удалось обработать заявку. Попробуйте позже.';
         return send(e.public?e.status||status:503,views.frame('Заявка',views.helpers.reactScreen('applicationNotice',{error:message})));
@@ -374,7 +374,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         if(signin&&post&&action==='sendSms'){
           if(Object.keys(b).some(k=>!['action','token',...(!session?['phone']:[])].includes(k)))return send(422);
           try{
-            const phone=require('./deskPhone').normalize(b.phone);
+            const phone=require('./phoneRules.mts').normalize(b.phone);
             const challenge=await smsAccess.issue({binding,ip,phone,identity:session?.identity});
             proofs.delete(binding);
             return current()?begin(challenge):send(403);
@@ -779,7 +779,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
         profile.personal=own?.version===personalVersion?own.data:{entries:[],favorites:[]};
         profile.favorites=profile.personal.favorites;
       }
-      let registered,customerOrders;
+      let registered,customerOrders,addressOwner;
       if(history&&roles.shopper(role)&&(session.customer||session.identity.customerId)){
         const index=selected?selected.index:history.current();
         const uid=selected?Number(selected.subject.slice(1)):session.identity.customerId;
@@ -790,6 +790,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           return send(409,'История недоступна. Обновите страницу.','text/plain');
         profile.readOnly=false;
         profile.customerName=buyer.name;
+        if(session.customer||session.identity.live)addressOwner=buyer;
         if(path==='/purchases'||path==='/account'||path==='/cart'&&b?.action==='repeatPurchase')customerOrders={index,uid};
       }
       if(liveAccess){
@@ -824,7 +825,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       let notification;
       if(roles.shopper(role)&&addressPage||role==='applicant'&&path==='/application'){
         try{
-          notification=await require('./notificationContact').open({
+          notification=await require('./notificationContact.mts').open({
             session,profiles:store.profiles,personalKey,personalVersion,liveAccess,current});
         }catch{return send(503,'Не удалось загрузить настройки уведомлений. Попробуйте ещё раз.','text/plain')}
         if(!current())return send(403);
@@ -833,24 +834,25 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
           profile.favorites=profile.personal.favorites;
         }
       }
-      if(roles.shopper(role)&&addressPage&&!profile.personal.addresses){
+      if(roles.shopper(role)&&addressPage){
         const fromBook=registered&&!registered.guest&&desk?.buyers?.personalAddresses;
         let imported=[];
-        if(fromBook){
+        if(fromBook&&!profile.personal.addresses){
           try{imported=await fromBook(registered.id,registered.phone)}
           catch{return send(503,'Не удалось загрузить адреса. Попробуйте ещё раз.','text/plain')}
           if(!current())return send(403);
           profile.personal=latestPersonal();
           profile.favorites=profile.personal.favorites;
         }
-        if(!profile.personal.addresses){
-          require('./shopAddresses').seed(profile.personal,imported,!!(session.customer&&fromBook));
-          savePersonal(profile.personal);
-        }
+        const initial=!profile.personal.addresses;
+        if(initial)require('./shopAddresses.mts').seed(profile.personal,imported,!!(session.customer&&fromBook));
+        const filled=addressOwner&&require('./addressImport.mts').importBook(
+          store.profiles,addressOwner,profile.personal,!!session.customer);
+        if(initial||filled)savePersonal(profile.personal);
       }
       const rememberAddress=(version,fields,id)=>{
         const data=latestPersonal();
-        if(require('./shopAddresses').remember(data,version,fields,id)){
+        if(require('./shopAddresses.mts').remember(data,version,fields,id)){
           savePersonal(data);
           profile.personal=data;
         }

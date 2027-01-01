@@ -176,7 +176,7 @@ for(const role of ['owner','breeder','manager','lead','admin']){
       ][i]}}));
     require('../catalogSearch').prepare(snapshot,{rows});
     const {id,sku,pack}=rows[0];
-    const sale=require('../discountPrice').project(snapshot,[{id:'test',name:'Скидка',percent:10,start:100,end:200,
+    const sale=require('../discountPrice.mts').project(snapshot,[{id:'test',name:'Скидка',percent:10,start:100,end:200,
       items:[{id,sku,pack}],roles:['owner','breeder'],channels:['shop','desk']}],role);
     for(const [catalog,unit] of [[snapshot,'562,5 ₽/кг'],[sale,'506,25 ₽/кг']]){
       for(const q of ['', 'id=1', 'id=2']){

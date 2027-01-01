@@ -1,82 +1,10 @@
 'use strict';
 const {issuedPassword}=require('../probeFields');
-// Synthetic identities, a private in-memory mirror and loopback HTTP only.
-// Intercept order submission before checkout so the tests cannot make writes.
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {randomBytes,randomUUID}=require('node:crypto');
-const {openStore}=require('../store');
-const {build}=require('../catalog');
-const {web}=require('../http');
 const {stamp}=require('../history');
 const {orderScope}=require('../liveAccess');
-
-async function fixture(t,desk={}){
-  const store=openStore(':memory:',randomBytes(32).toString('base64url'));
-  const buyer={id:15,role:'breeder',name:'Тестовая запись',phone:'+79000000015',verified:[],epoch:4};
-  const other={...buyer,id:16,phone:'+79000000016'};
-  const guest={...buyer,id:18,phone:'+79000000018',guest:true,staffOnly:true,blocked:true};
-  const customers=[buyer,other,guest];
-  const rows=customers.map(u=>({id:String(u.id),events:[],related:{buyer:{...u,desk_guest:!!u.guest}},
-    order:{id:u.id,user_id:u.id,items:[],details:{kind:u.role},total:1,status:'delivered',created_at:'2024-11-01'}}));
-  store.page(rows);store.publish({count:rows.length,readOnly:true,source:'test'},new Date().toISOString());
-  const history=require('../historySync').create(store,{},{
-    load:async()=>({customers,orders:[],contacts:[],managers:[]}),direct:{refresh:async x=>x}});
-  await history.refresh();
-  const snapshot=build({readOnly:true,source:'test',expected:1,rows:[{id:11,sku:'SKU',name:'Товар',pack:'1 кг',brand:'Тест',
-    linked:true,onec_ref:randomUUID(),onec_pack:randomUUID(),onec_units:1,cents:10500}]},'test',Date.now());
-  const admin={id:'1',epoch:'3'};
-  const access={
-    login:async (name,password)=>name==='administrator'&&password==='test'?admin:null,
-    current:async user=>user?.id===admin.id&&user.epoch===admin.epoch
-  };
-  const identities=new Map();
-  for(const [name,id,role] of [[buyer.phone,15,'breeder'],[other.phone,16,'breeder'],
-    ['sales.rep',19,'manager'],['team.lead',20,'lead'],['new.user',21,'applicant']]){
-    identities.set(name,{live:true,id:String(id),epoch:'4',staffEpoch:'2',version:'rev-'+id,role,
-      ...(role==='breeder'&&{customerId:id})});
-  }
-  const logins=[],scopes=[];
-  const liveAccess={
-    isOwner:name=>name==='administrator',
-    login:async (name,password)=>{logins.push(name);return password==='test'&&identities.get(name)||null},
-    current:async user=>[...identities.values()].some(u=>user.id===u.id&&user.version===u.version)
-  };
-  const shop=require('../shop'),handle=shop.handle;
-  t.mock.method(shop,'handle',ctx=>{scopes.push(ctx.orderAccess);return handle(ctx)});
-  t.mock.method(require('../desk'),'submit',async ctx=>{scopes.push(ctx.orderAccess);return {error:'Проверка остановлена'}});
-  const server=web({history,store,access,liveAccess,desk,catalog:()=>snapshot,
-    status:()=>({...store.status(),owner:true,readOnly:true,matched:true,training:false})});
-  await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  t.after(()=>{server.close();server.closeAllConnections();store.close()});
-  const origin='http://127.0.0.1:'+server.address().port;
-  async function visit(path,expected,session,fields){
-    const response=await fetch(origin+path,{redirect:'manual',headers:{origin,cookie:session?.cookie||''},
-      ...(fields&&{method:'POST',body:new URLSearchParams({token:session?.token||'',...fields})})});
-    const body=await response.text();
-    assert.equal(response.status,expected,path);
-    return {body,cookie:response.headers.get('set-cookie')?.split(';')[0]||session?.cookie,
-      token:body.match(/name="token" value="([^"]+)"/)?.[1]||session?.token,to:response.headers.get('location')};
-  }
-  async function login(phone,password='test'){
-    const session=await visit('/login',303,null,{phone,password,start:'account'});
-    return visit(session.to,200,session);
-  }
-  async function issue(session,role,version='none'){
-    const page=await visit('/roles',200,session,{action:'issue',role,version});
-    return login('shadow.'+role,issuedPassword(page.body));
-  }
-  const change=async(session,role,subject)=>{
-    await visit('/preview',303,session,{role,action:'start',...(subject&&{subject})});
-    return visit('/account',200,session);
-  };
-  const scope=async (session,staff=false)=>{
-    if(staff)await visit('/manager/v2-orders/new',409,session,{});
-    else await visit('/cart',200,session);
-    return scopes.at(-1);
-  };
-  return {store,history,admin,access,buyer,other,identities,logins,visit,login,issue,change,scope};
-}
+const {fixture}=require('./liveAccessFixture');
 
 test('Рабочие, личные и тестовые входы не делят профиль, историю, срок действия и полномочия',async t=>{
   const {store,buyer,other,visit,login,issue,scope,identities,logins}=await fixture(t);
@@ -272,4 +200,35 @@ test('Книга адресов и email привязаны к авторизо�
   assert.doesNotMatch((await load(me)).body,/client\+01|Мира, 12|Старый адрес|789К/);
   assert.equal(imports,1);
   assert.deepEqual(store.get('15'),original);
+});
+
+test('Разовый перенос виден покупателю и в его предпросмотре. Удаление окончательное',async t=>{
+  const {store,buyer,other,history,visit,login,change}=await fixture(t,{buyers:{personalAddresses:async()=>[]}});
+  const {backfill}=require('../addressImport.mts');
+  const item={uid:buyer.id,source:'site',at:'2026-12-23',city:'Республика Адыгея (Адыгея), Майкоп',
+    street:'Тульская улица, 66',flat:'33',entrance:'1',floor:'7',intercom:'7К'};
+  store.withProfile=async(work,apply)=>{
+    const result=await work({query:async()=>({rows:[item,{...item,entrance:''}]})});
+    apply(result);
+    return result;
+  };
+  const counts=await backfill(store,history);
+  assert.equal(counts.unique,1);
+  const preview=await change(await login('administrator'),'breeder','u15');
+  const page=async s=>(await visit('/profile',200,s)).body;
+  assert.match(await page(preview),/Тульская улица, 66/);
+  assert.equal(store.profiles.get('personal/live/15/breeder'),null);
+  assert.doesNotMatch(await page(await login(other.phone)),/Тульская|7К/);
+  const direct=await login(buyer.phone);
+  const body=await page(direct);
+  assert.match(body,/Тульская улица, 66/);
+  const {addresses,addressVersion}=store.profiles.get('personal/live/15/breeder').data;
+  assert.equal(addresses.length,1);
+  assert.equal(addresses[0].intercom,'7К');
+  assert.equal(addresses[0].entrance,'1');
+  assert.match(await page(await change(await login('administrator'),'breeder','u15')),/Тульская/);
+  await visit('/profile',303,direct,{action:'address-delete',addressVersion,id:addresses[0].id});
+  assert.equal(await backfill(store,history),undefined);
+  assert.doesNotMatch(await page(await login(buyer.phone)),/Тульская/);
+  assert.doesNotMatch(await page(await change(await login('administrator'),'breeder','u15')),/Тульская/);
 });

@@ -1,5 +1,5 @@
 'use strict';
-const roles=require('./roles');
+const roles=require('./roles.mts');
 
 const {phoneSet}=require('./history');
 

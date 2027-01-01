@@ -42,7 +42,7 @@ const buyerOf = ({order,related}) => {
   return {name:who.name || who.recipientName || saved.name, phone:d.buyer_phone || who.phone || who.recipientPhone || saved.phone, email:saved.email};
 };
 
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const paths=require('./icons');
 const screens=require('./dist/server.cjs');
 const reactScreen=(name,props)=>new Markup(screens[name]({...props,paths}));
@@ -280,7 +280,7 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
   const create=row.training===false&&require('./v2Checkout').pathFor(row);
   const hidden=row.related?.buyer?.stopped||row.related?.buyer?.unavailable;
   const card=require('./orderCard'),d=o.details||{},a=amounts(o),buyer=buyerOf(row);
-  const repeat=edit?.canRepeat??require('./orderActions').canRepeat(o.items);
+  const repeat=edit?.canRepeat??require('./orderActions.mts').canRepeat(o.items);
   const actions=create&&reactScreen('orderLinks',{create,profile:uid&&'/history/u'+uid,
     preview:role==='admin'&&{token,query:'№ '+row.id},repeat:repeat&&card.repeatUrl(row.id)});
   const notices=reactScreen('orderNotices',{removed:!!row.removed,warning:admin&&documentState(row)});
@@ -364,7 +364,7 @@ function historyTask(h,id){
 }
 function stockComparison(data,changes=[]){
   const label=require('../src/warehouseLabel');
-  const {productUrl}=require('./catalogView');
+  const {productUrl}=require('./catalogView.mts');
   const grouped=Map.groupBy(changes,change=>change.id);
   return {summary:'Копия каталога · '+time(data.catalogAt)+'. Снимок остатков на витрине · '+(data.latest?time(data.latest):'нет данных')+'.',
     missing:data.missing>0||data.partial>0,count:changes.length,

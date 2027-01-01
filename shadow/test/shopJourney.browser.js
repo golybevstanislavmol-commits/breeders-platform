@@ -12,8 +12,8 @@ const {chromium}=require('playwright');
 const {openStore}=require('../store');
 const {build}=require('../catalog');
 const {web}=require('../http');
-const {create}=require('../accounts');
-const {title}=require('../roles');
+const {create}=require('../accounts.mts');
+const {title}=require('../roles.mts');
 
 async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));

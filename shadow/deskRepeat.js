@@ -5,8 +5,8 @@ const {catalog,client,addresses}=require('./deskLookup');
 const {forCheckout}=require('./catalog');
 const {buyerOf,base}=require('./v2Checkout');
 const {ref,variant}=require('../src/onec/identity');
-const {visible,staff}=require('./roles');
-const actions=require('./orderActions');
+const {visible,staff}=require('./roles.mts');
+const actions=require('./orderActions.mts');
 const orderLabel=e=>'№ '+require('./staffOrder').number(e);
 const repeatDay=v=>require('./staffList').dateKey(v).split('-').reverse().join('.');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
@@ -229,7 +229,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}){
     if(r.shopPricing&&was.unpriced&&was.unit==null)continue;
     const unit=was.unit??Math.round(Number(was.price)*100);
     if(!Number.isSafeInteger(unit)||unit<=0)return null;
-    const rate=require('./discountPrice').agreed({...was,unit});
+    const rate=require('./discountPrice.mts').agreed({...was,unit});
     if(rate&&!line.p.manualPrice){
       agreed.set(line.p.id,{...rate,sku:line.p.sku,pack:line.p.pack,packKey:was.packKey});
       if(rate.percent||unit!==Math.round(line.p.price*100)){

@@ -2,7 +2,7 @@
 const {install,status,activate,heartbeat,transaction,lock,number}=require('./v2Ledger');
 const {createHash}=require('node:crypto');
 const access=require('./liveAccess');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {ref,variant}=require('../src/onec/identity');
 const {validChoice}=require('../src/deskSeries');
 const {validDay}=require('../src/delivery/runs');
@@ -11,7 +11,7 @@ const {ADDR_FIELDS}=require('../src/checkoutFields');
 const {stores}=require('../src/cities');
 const {warehouseFor}=require('../src/onec/orderRouting');
 const {isCustomPayment}=require('../src/paymentMethods');
-const {normalize}=require('./deskPhone');
+const {normalize}=require('./phoneRules.mts');
 const pickup=require('../src/pickup');
 
 const positive=n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647;
@@ -159,7 +159,7 @@ async function catalog(db,items,packages,{activeDiscounts,kind,channel,previous}
       onec_ref,onec_pack,onec_variant,onec_units FROM public.products
     WHERE id=ANY($1::int[]) AND onec_issue IS NULL ORDER BY id FOR SHARE`,[items.map(l=>l.id)]);
   check(rows.length===items.length,wrongItems);
-  const prices=require('./discountPrice');
+  const prices=require('./discountPrice.mts');
   const discounts=activeDiscounts?.()||[];
   const original=new Map(previous?.map(l=>[l.id,l]));
   for(const [i,l] of items.entries()){

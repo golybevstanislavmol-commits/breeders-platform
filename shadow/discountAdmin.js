@@ -2,7 +2,7 @@
 
 const {createHash,randomUUID}=require('node:crypto');
 const {html,frame,discountAdmin}=require('./view').helpers;
-const {productCount}=require('./catalogView');
+const {productCount}=require('./catalogView.mts');
 const {SORTS}=require('../src/catalog');
 const {flagLabels,flagOf,isFlag}=require('./discountRules.mts');
 const lookup=require('./deskLookup');
@@ -39,7 +39,7 @@ const eligible=p=>p.price>0&&!!p.sku?.trim();
 const item=p=>({id:p.id,sku:p.sku,pack:p.pack||''});
 const stamp=p=>createHash('sha256').update(JSON.stringify(item(p))).digest('base64url').slice(0,22);
 function choice(p){
-  return {...item(p),name:p.name,brand:p.brand,price:p.price,image:require('./catalogPhotos').variant(p.image)?.thumb||p.image,stamp:stamp(p)};
+  return {...item(p),name:p.name,brand:p.brand,price:p.price,image:require('./catalogPhotos.mts').variant(p.image)?.thumb||p.image,stamp:stamp(p)};
 }
 function products({session,snapshot,params,send}){
   if(!allowed(session))return send(403);
@@ -169,7 +169,7 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
   const edits=changes(old,next);
   if(edits.length){
     const actor=session.admin||session.identity;
-    const role=require('./roles').title(actor?.role||session.role);
+    const role=require('./roles.mts').title(actor?.role||session.role);
     const author=[role,authorName||actor?.name||actor?.id&&'№ '+actor.id].filter(Boolean).join(' · ');
     next.history=[{at:now,event,author,changes:edits},...old?.history||[]];
     // An edit to the label alone must not reorder equal-priority offers.

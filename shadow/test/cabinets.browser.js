@@ -7,7 +7,7 @@ const assert=require('node:assert/strict');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {setup}=require('./actingFixture');
-const roles=require('../roles');
+const roles=require('../roles.mts');
 
 test('Шесть кабинетов через «Войти как» и возврат к администратору',async t=>{
   const {origin,creds}=await setup(t);

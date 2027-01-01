@@ -98,7 +98,7 @@ test('Только у покупателя общий тариф огранич�
   const cfg=config(JSON.stringify(update({},{...base,...moscow})));
   const [first,,last]=dayOptions(cfg);
   const customer=(days,date,delivery)=>shopScreen({screen:'checkout',kind:'breeder',items:[],email:{text:'',limit:160},
-    sections:{settings:{...cfg,days,delivery},points:[],rules:require('../checkoutTerms'),values:{method:'delivery',date}}});
+    sections:{settings:{...cfg,days,delivery},points:[],rules:require('../checkoutTerms.mts'),values:{method:'delivery',date}}});
   const dateField=html=>html.match(/<input\b(?=[^>]*type="date")(?=[^>]*name="date")[^>]+>/)?.[0];
   const date=dateField(customer(3,last.value));
   assert.ok(date.includes('min="'+first.value+'"'));

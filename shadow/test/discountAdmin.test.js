@@ -5,7 +5,7 @@ const {randomBytes}=require('node:crypto');
 const {openStore}=require('../store');
 const {build}=require('../catalog');
 const admin=require('../discountAdmin');
-const prices=require('../discountPrice');
+const prices=require('../discountPrice.mts');
 
 const now=Date.parse('2030-05-01T09:00:00Z');
 function catalog(){

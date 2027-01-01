@@ -2,7 +2,7 @@
 
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const findBrands=require('../catalogBrandSearch');
+const findBrands=require('../catalogBrandSearch.mts');
 
 const options=(...labels)=>Object.freeze(labels.map((label,i)=>Object.freeze({label,value:'v'+i,count:10+i})));
 const values=options('KLATZ!','BOWL WOW','Fresh Comfort','БАРС','Пчелодар','Fint','Блиц');

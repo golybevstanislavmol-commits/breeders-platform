@@ -1,7 +1,7 @@
 'use strict';
 const {html,frame,reactScreen,time,rub,historyControls}=require('./view').helpers;
 const {stats,project,phoneSet}=require('./history');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {path,number}=require('./staffOrder');
 const label=e=>e.automatic?'Связан по телефону':e.uid?'Связан с профилем':e.decided?'Отдельно':
   e.choice?'Данные изменились':e.needsReview?'Ждёт проверки':'Без профиля';
@@ -82,7 +82,7 @@ function compare(e,index,token,q,snapshot){
 }
 function archive(e,index,session,q,snapshot){
   const card=require('./orderCard'),o=e.order,group=index.groups.get(e.group);
-  const receipt=require('./staffOrder').project(e,index),policy=require('./orderActions').archive(e);
+  const receipt=require('./staffOrder').project(e,index),policy=require('./orderActions.mts').archive(e);
   const {subject}=receipt;
   const admin=session.role==='admin';
   const actions=reactScreen('historyActions',{

@@ -2,10 +2,10 @@
 const {html,phoneMask,time,accountScreen,reactScreen}=require('./view').helpers;
 const {repeatRef}=require('./deskRepeat');
 const {summary,feed,amountOf}=require('./cabinets');
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const history=require('./customerHistory');
 const desk=require('./v2Checkout');
-const {productUrl,thumbProps}=require('./catalogView');
+const {productUrl,thumbProps}=require('./catalogView.mts');
 
 const labels={clarify:'Нужно уточнение',pending:'На рассмотрении',approved:'Одобрена',rejected:'Отклонена'};
 const dateLabel=value=>{

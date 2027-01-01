@@ -4,7 +4,7 @@
 // authorised handler, never fetched by the renderer or inferred from the URL.
 const {html,rub,time,reactScreen}=require('./view').helpers;
 const {base}=require('./v2Checkout');
-const {productUrl,thumbProps}=require('./catalogView');
+const {productUrl,thumbProps}=require('./catalogView.mts');
 const present=v=>v!=null&&v!==''&&v!==false;
 const slot=value=>present(value)?html`${value}`:null;
 const details=entries=>entries.filter(([,value])=>present(value)).map(([label,value])=>[label,String(value)]);

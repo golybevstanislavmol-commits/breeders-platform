@@ -5,9 +5,9 @@ const {issuedPassword}=require('./probeFields');
 const http=require('node:http');
 const {once}=require('node:events');
 const {randomBytes}=require('node:crypto');
-const {loginName}=require('./roles');
+const {loginName}=require('./roles.mts');
 const {rub}=require('./view').helpers;
-const {countText,balanceFor}=require('./catalogView');
+const {countText,balanceFor}=require('./catalogView.mts');
 const warehouseLabel=require('../src/warehouseLabel');
 const secret=()=>randomBytes(32).toString('base64url');
 const ensure=ok=>{if(!ok)throw Error('shop_probe')};
@@ -48,7 +48,7 @@ async function check({desk,status,catalog}){
     const adminSecret=secret();
     const access={login:async(name,pw)=>name===identity.id&&pw===adminSecret?identity:null,
       current:async a=>a.id===identity.id&&a.epoch===identity.epoch};
-    const accounts=require('./accounts').create({access,profiles:store.profiles,expire(){}});
+    const accounts=require('./accounts.mts').create({access,profiles:store.profiles,expire(){}});
     // Keep checkout on one worker. Each login starts in a separate HTTP
     // instance. Only the encrypted SQLite store can carry the session across.
     let now=Date.now();

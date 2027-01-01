@@ -61,7 +61,7 @@ for(const alias of [null,'manager','lead'])test(
       }
       if(path===base+'/clients'&&url.searchParams.get('info')==='phone'){
         const phone=new URLSearchParams(req.postData()).get('phone');
-        const conflict=require('../deskPhone').normalize(phone)===client.phone;
+        const conflict=require('../phoneRules.mts').normalize(phone)===client.phone;
         return route.fulfill({json:{items:conflict?[client]:[],conflict}});
       }
       if(path===base+'/history')return route.fulfill({json:{items:Array.from({length:41},(_,i)=>({

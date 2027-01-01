@@ -6,7 +6,7 @@ const {buyerOf}=require('./v2Checkout');
 const {purchase}=require('./actingCustomer');
 const {isCancelledStatus}=require('../src/services/archiveStatus');
 const {ref:managerKey}=require('../src/onec/identity');
-const {normalize,phoneSearch}=require('./deskPhone');
+const {normalize,phoneSearch}=require('./phoneRules.mts');
 
 const {amounts}=require('./amount.mts');
 const key='history/links/v1';

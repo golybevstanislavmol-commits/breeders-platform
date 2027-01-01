@@ -3,7 +3,7 @@ const {issuedPassword}=require('./probeFields');
 // Read-only private deployment check. Render locally, never mint a session
 // or return the generated HTML, identities, order numbers or product data.
 const {randomUUID,randomBytes}=require('node:crypto');
-const {names,allowed,shopper,staff,loginName,valid}=require('./roles');
+const {names,allowed,shopper,staff,loginName,valid}=require('./roles.mts');
 const views=require('./view');
 const cabinets=require('./cabinets');
 
@@ -26,7 +26,7 @@ async function isolatedAccess(options,snapshot){
     const admin={role:'admin',id:randomUUID(),epoch:'1'};
     const session={role:'admin',token:randomUUID(),identity:admin};
     const access={login:async()=>null,current:async user=>user.id===admin.id&&user.epoch===admin.epoch};
-    const api=require('./accounts').create({access,profiles:sandbox.profiles,expire(){}});
+    const api=require('./accounts.mts').create({access,profiles:sandbox.profiles,expire(){}});
     const local=names.filter(loginName);
     const identities=new Map([['admin',admin]]);
     const issued=new Map();
@@ -44,7 +44,7 @@ async function isolatedAccess(options,snapshot){
     }
     singleRole=singleRole&&new Set([...identities.values()].map(a=>a.id)).size===6&&
       !await api.login(loginName('manager'),issued.get('lead'));
-    const attach=require('./savedCart').create(sandbox.profiles),carts={};
+    const attach=require('./savedCart.mts').create(sandbox.profiles),carts={};
     for(const role of names.filter(shopper))carts[role+'Cart']=await cartCheck(snapshot,identities.get(role),attach);
     const applicationBox=api.applicationBox(identities.get('applicant'));
     const applicant={token:randomUUID(),role:'applicant'};
@@ -198,7 +198,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
   out.previewExit=change({action:'exit'})&&session.identity===admin&&!session.customer&&!session.admin&&session.token!==token;
   // Keep the number inside the mirror. Report only whether archive search
   // finds this buyer using the formatted input.
-  const phone=require('./deskPhone');
+  const phone=require('./phoneRules.mts');
   const masked=phone.parse(sample?.related?.buyer?.phone);
   out.archivePhone=!!masked?.number&&store.list(masked.display).rows.some(row=>
     phone.normalize(row.related?.buyer?.phone)===masked.number);
@@ -244,7 +244,7 @@ async function check({desk,store,snapshot,status,checkout,index}){
       await cityCheck({snapshot,availability,role,token,pack:mixed,options,cities});
   }
   const empty=availability&&snapshot.products.find(p=>eligible(p)&&
-    require('./catalogView').balanceFor(availability.stocks,p).state==='no');
+    require('./catalogView.mts').balanceFor(availability.stocks,p).state==='no');
   const pack=empty||snapshot.products.find(eligible);
   if(!pack)throw Error('sample');
   for(const kind of ['owner','breeder']){

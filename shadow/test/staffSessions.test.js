@@ -11,7 +11,7 @@ const {openMemory}=require('../v2Memory');
 const {tables}=require('../v2Tables');
 const {openStore}=require('../store');
 const {web}=require('../http');
-const {ownerAccess}=require('../access');
+const {ownerAccess}=require('../access.mts');
 const {create,validate}=require('../liveAccess');
 
 test('Рабочие сотрудники V2 — смена пароля, роли и отключение отзывают все старые сеансы',async t=>{

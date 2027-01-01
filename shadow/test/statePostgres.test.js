@@ -178,3 +178,64 @@ test('Повтор с той же ревизией корзины и без це
   assert.throws(()=>save(store,{...input,record:{...input.record,items:[{id:31,unit:null,qty:2}]}}));
   assert.equal(store.trials().length,1);
 });
+if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
+  test('Однократное объединение в PostgreSQL · архив 1С, сайт, V2, новая сессия, сбой и повтор',async t=>{
+    const {backfill,importBook}=require('../addressImport.mts');
+    const {db,open}=await setup(t);
+    const buyer={id:31,role:'breeder',phone:'+79000000031',epoch:3};
+    const {phone,id:uid}=buyer;
+    const site=id=>({origin:'site',uid,row:{order:{id,user_id:uid}}});
+    const archive=(id,props={})=>({origin:'archive',uid,sale:true,
+      order:{id,phones:[phone],primary:phone,shared:false},...props});
+    const entries=[...[1,2,3,4,5,6,7].map(site),archive(8),archive(9,{needsReview:true}),archive(10)];
+    const index={cards:new Map([[uid,buyer]]),forUser:()=>entries,byId:new Map()};
+    const history={current:()=>index};
+    const address={city:'Москва',street:'ул. Садовая, д. 4',flat:'3',note:'не копировать',label:'офис'};
+    await db.query(`CREATE TABLE public.orders(id int,user_id int,created_at timestamptz DEFAULT now(),
+      created_by int,address text,details jsonb,status text,cancel_request_id int);
+      CREATE TABLE v2.orders(id int,user_id int,kind text,channel text,created_at timestamptz DEFAULT now(),
+        details jsonb,status text DEFAULT 'new',acting boolean DEFAULT false);
+      CREATE TABLE public.archive_orders(id int,ordered timestamptz DEFAULT now(),posted boolean DEFAULT true,
+        total numeric DEFAULT 1,phones text[],data jsonb);
+      CREATE TABLE public.archive_contacts(id int,phone text,disposition text,suspect boolean);`);
+    await db.query("INSERT INTO archive_contacts VALUES(1,$1,'customer',false)",[phone]);
+    for(const [id,note] of [[8,'Адрес доставки: Казань, ул. Школьная, д. 10, кв. 2'],
+      [9,'Адрес: Москва, ул. Проездная, д. 15'],[10,'Самовывоз']])
+      await db.query('INSERT INTO archive_orders(id,phones,data) VALUES ($1,ARRAY[$2::text],$3)',[id,phone,{note}]);
+    for(const [i,fields] of [
+      {addr:{...address,entrance:'2'}},{addr:{...address,intercom:'333К'}},
+      {recipientOther:true},{for_other:true},{phone:'+79000000005'},{method:'pickup'},{},{},{}
+    ].entries()){
+      const d={method:'courier',phone,addr:{...address,street:'Запретная, 1'},...fields};
+      await db.query('INSERT INTO orders(id,user_id,details,status) VALUES ($1,$2,$3,$4)',
+        [i+1,uid,d,i===6?'cancelled':'shipped']);
+    }
+    await db.query(`INSERT INTO v2.orders(id,user_id,kind,details,acting) VALUES
+      (1,$1,'breeder',$2,false),(2,$1,'breeder',$3,true)`,[uid,
+      {...address,method:'delivery',buyer_phone:phone,floor:'5'},
+      {...address,method:'delivery',buyer_phone:phone,street:'Запретная, 2'}]);
+    const store=await open();
+    try{
+      await assert.rejects(backfill(store,{current:()=>({...index})}),/generation/);
+      assert.equal(importBook(store.profiles,buyer,{},false),false);
+      const stats=await backfill(store,history);
+      assert.deepEqual([stats.site,stats.v2,stats.archive,stats.unique],[2,1,1,2]);
+      assert.equal(stats.fromComments,1);
+      assert.equal(await backfill(store,history),undefined);
+    }finally{await store.close()}
+    const again=await open();
+    try{
+      assert.equal(await backfill(again,history),undefined);
+      const personal={addresses:[{...address,entrance:'',intercom:'',floor:'',label:'Дом',note:'моё',id:'saved'}]};
+      for(const mismatch of [{id:32},{phone:'+79000000032'},{epoch:4},{role:'owner'}])
+        assert.equal(importBook(again.profiles,{...buyer,...mismatch},personal,false),false);
+      assert.equal(importBook(again.profiles,buyer,personal,false),true);
+      assert.equal(personal.addresses.length,2);
+      assert.deepEqual(personal.addresses[0],{...address,id:'saved',label:'Дом',note:'моё',intercom:'333К',entrance:'2',floor:'5'});
+      assert.equal(personal.addresses[1].city,'Казань');
+      assert.equal(personal.addresses[1].flat,'2');
+      assert.doesNotMatch(JSON.stringify(personal),/Запретная|Проездная|не копировать/);
+      assert.equal(importBook(again.profiles,buyer,{},false),false);
+    }finally{await again.close()}
+  });
+}

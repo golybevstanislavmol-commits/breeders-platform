@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {parse,field,error}=require('../notificationEmail');
+const {parse,field,error}=require('../notificationEmail.mts');
 const {application,reviewApplication}=require('../cabinets');
 
 test('Email необязателен, адрес нормализуется без усечения и подмены получателя',()=>{

@@ -2,8 +2,8 @@
 
 const {randomUUID}=require('node:crypto');
 const {mobile}=require('../src/phones');
-const {shopper}=require('./roles');
-const {normalize}=require('./deskPhone');
+const {shopper}=require('./roles.mts');
+const {normalize}=require('./phoneRules.mts');
 const access=require('./liveAccess');
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 const changed=()=>Object.assign(Error('Данные изменились. Подтвердите номер ещё раз.'),{public:true,status:409});

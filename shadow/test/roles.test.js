@@ -6,7 +6,7 @@ const {randomUUID,randomBytes}=require('node:crypto');
 const {web}=require('../http');
 const {openStore}=require('../store');
 const {build}=require('../catalog');
-const roles=require('../roles');
+const roles=require('../roles.mts');
 
 function fixture(t,xml=false){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));

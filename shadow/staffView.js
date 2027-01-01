@@ -1,8 +1,8 @@
 'use strict';
 const {html,frame,rub,time,staffHeaders,staffOrderRow,staffList}=require('./view').helpers;
 const {number,path}=require('./staffOrder');
-const {productUrl,thumbProps}=require('./catalogView');
-const {parse}=require('./deskPhone');
+const {productUrl,thumbProps}=require('./catalogView.mts');
+const {parse}=require('./phoneRules.mts');
 const {createHash}=require('node:crypto');
 const join=a=>a.filter(Boolean).join(' · ');
 const phone=p=>parse(String(p||''))?.display||p;

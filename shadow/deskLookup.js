@@ -1,16 +1,16 @@
 'use strict';
 
 const {buyerOf,priorAddresses}=require('./v2Checkout');
-const {normalize:phone,phoneSearch}=require('./deskPhone');
+const {normalize:phone,phoneSearch}=require('./phoneRules.mts');
 const {selectable}=require('./catalog');
-const {cover}=require('./catalogPhotos');
+const {cover}=require('./catalogPhotos.mts');
 const {stores}=require('../src/cities');
 const C=require('../src/catalog');
 const {norm}=require('../src/search');
 const search=require('./catalogSearch');
 const {suggestions}=require('../src/services/productSearch');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
-const {visible}=require('./roles');
+const {visible}=require('./roles.mts');
 
 const text=v=>typeof v==='string'?v.trim():'';
 const key=v=>norm(v).trim().replace(/\s+/g,' ');
@@ -197,7 +197,7 @@ function products(snapshot,query,stocks,{allow,allMatches=false,discounts}={}){
 function priceFor(product,discounts,kind){
   const {id,sku,pack}=product,cents=Math.round(product.price*100);
   return discounts?.length&&cents>0&&kind?
-    require('./discountPrice').quote(discounts,{id,sku,pack,cents},kind,'desk',true):{cents,percent:0};
+    require('./discountPrice.mts').quote(discounts,{id,sku,pack,cents},kind,'desk',true):{cents,percent:0};
 }
 // A picker page may be prefetched before a buyer is chosen. Send only its
 // two applicable rates and never attach them to the shared catalog snapshot.

@@ -1,5 +1,5 @@
 'use strict';
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {frame,reactScreen}=require('./view').helpers;
 const icons={manager:'user-round',lead:'users',breeder:'house',owner:'paw-print',applicant:'file-text'};
 const choices=Object.entries(icons).map(([role,icon])=>({role,icon,title:roles.title(role)}));

@@ -1,7 +1,7 @@
 'use strict';
 // Store identifiers, never a name or a 1C reference. Admin edits supply a
 // verified staff identity, self-service edits use the current session.
-const roles=require('./roles');
+const roles=require('./roles.mts');
 const {reactScreen,frame}=require('./view').helpers;
 
 function key(session){

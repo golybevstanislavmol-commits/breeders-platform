@@ -1,12 +1,67 @@
-'use strict';
-const roles=require('./roles');
+import type { DatabaseSync } from 'node:sqlite';
+import type { Owner } from './access.mts';
+import { staff, loginName, type Role } from './roles.mts';
+
+export type Identity = {
+  id: string;
+  role: Role;
+  owner?: Owner;
+  version?: string;
+  temporary?: boolean;
+  epoch?: string;
+  live?: boolean;
+  customerId?: number;
+  staffEpoch?: string;
+  passwordRevision?: string;
+};
+type Customer = { role: Role; subject: string; stamp: string };
+type Draft = { savedAt: number; address: string; fields: Record<string, string>; lines: unknown[] };
+type Edit = {
+  draftRevision: string;
+  repeat: string | undefined;
+  draft: Draft;
+  change: { source: string } | null | undefined;
+};
+type Form = Partial<Edit> & { done?: { url: string }; flushed?: boolean };
+type Binding = {
+  origin: string;
+  identity: Identity;
+  role: Role;
+  token: string;
+  admin?: (Owner & { role: 'admin' }) | undefined;
+  customer?: Customer | undefined;
+};
+type Payload = Binding & { edits?: Edit[] };
+type Cipher = {
+  seal(label: string, value: Payload): Uint8Array;
+  open(label: string, raw: Uint8Array): Payload;
+  hash(parts: [string, string]): string;
+};
+type Stored = Binding & { expires: number; forms?: Map<string | symbol, Form> };
+type Profile = Record<string, unknown>;
+type Workspace = { profile: Profile; version: string | undefined; temporary: string | false | undefined };
+export type Session = Stored & {
+  profile: Profile;
+  lastSeen?: number;
+  application?: Record<string, unknown>;
+  workspaces?: Map<Role, Workspace>;
+  saveDrafts?: () => void;
+};
+type Options = {
+  storage?: ReturnType<typeof vault> | null;
+  training?: boolean;
+  clock: () => number;
+};
+
 const minute=60000,day=1440*minute;
 const cookieId=/^[\w-]{43}$/;
-const currentDraft=(draft,now=Date.now())=>Number.isSafeInteger(draft?.savedAt)&&draft.savedAt>now-day;
+export function currentDraft(draft: Draft | null | undefined, now = Date.now()): draft is Draft {
+  return draft != null && Number.isSafeInteger(draft.savedAt) && draft.savedAt > now - day;
+}
 
 // One process owns the Shadow volume. Never put a usable browser cookie in
 // SQLite. Bind each encrypted record to its index and its expiration time.
-function vault(db,{seal,open,hash}){
+export function vault(db: DatabaseSync, { seal, open, hash }: Cipher){
   db.exec(`
     CREATE TABLE IF NOT EXISTS shadow_sessions(
       id TEXT PRIMARY KEY, login TEXT, expires INTEGER NOT NULL, data BLOB NOT NULL);
@@ -28,33 +83,34 @@ function vault(db,{seal,open,hash}){
   const remove=db.prepare('DELETE FROM shadow_sessions WHERE id=?');
   const revoke=db.prepare('DELETE FROM shadow_sessions WHERE login=?');
   const sweep=db.prepare('DELETE FROM shadow_sessions WHERE expires<=?');
-  const index=id=>hash(['session',id]);
-  const trial=id=>hash(['trial-login',id]);
-  const label=(id,expires)=>'session/v1/'+id+'/'+expires;
+  const index=(id: string)=>hash(['session',id]);
+  const trial=(id: string)=>hash(['trial-login',id]);
+  const label=(id: string, expires: number)=>'session/v1/'+id+'/'+expires;
   return {
     previewId:index,
-    load(sid,now){
+    load(sid: string, now: number): Stored | null {
       const id=index(sid),row=read.get(id,now);
-      if(!row)return null;
+      if (!row || typeof row.expires !== 'number' || !(row.data instanceof Uint8Array)) return null;
       const {expires}=row;
       const {edits,...saved}=open(label(id,expires),row.data);
       // An autosave is only input to a newly authorized edit. No HTTP
       // request can present a Symbol as a previously issued form key.
-      if(roles.staff(saved.role)&&edits?.length){
-        saved.forms=new Map(edits.filter(e=>currentDraft(e.draft,now))
-          .map(e=>[Symbol(),{...e,flushed:true}]));
+      const restored: Stored = { ...saved, expires };
+      if (staff(saved.role) && edits?.length) {
+        restored.forms = new Map(edits.filter(e => currentDraft(e.draft, now))
+          .map(e => [Symbol(), { ...e, flushed: true }]));
       }
-      return {...saved,expires};
+      return restored;
     },
-    save(sid,{origin,identity,role,token,expires,admin,customer,forms},now=Date.now()){
+    save(sid: string, { origin, identity, role, token, expires, admin, customer, forms }: Stored, now = Date.now()) {
       const id=index(sid);
-      const login=!admin&&roles.loginName(role)===identity.id?trial(identity.id):null;
-      const data={origin,identity,role,token,admin,
+      const login=!admin&&loginName(role)===identity.id?trial(identity.id):null;
+      const data: Payload = {origin,identity,role,token,admin,
         customer:customer&&{role,subject:customer.subject,stamp:customer.stamp}};
       // Only the bounded, parsed edit payload and its binding. Never store
       // the original POST, form keys, checkout rights or rendered profiles.
-      if(roles.staff(role)&&forms?.size){
-        const edits=[];
+      if(staff(role)&&forms?.size){
+        const edits: Edit[] = [];
         for(const {draftRevision,repeat,draft,change,done} of forms.values()){
           if(!done&&draftRevision&&currentDraft(draft,now))
             edits.push({draftRevision,repeat,draft,change:change&&{source:change.source}});
@@ -63,19 +119,19 @@ function vault(db,{seal,open,hash}){
       }
       write.run(id,login,expires,seal(label(id,expires),data));
     },
-    delete:sid=>remove.run(index(sid)),
-    revoke:login=>revoke.run(trial(login)),
-    sweep:now=>sweep.run(now)
+    delete: (sid: string) => remove.run(index(sid)),
+    revoke: (login: string) => revoke.run(trial(login)),
+    sweep: (now: number) => sweep.run(now)
   };
 }
 
-function create({storage,training,clock}){
+export function create({ storage, training, clock }: Options) {
   const ttl=training?30*minute:90*day;
   // The cache holds transient forms and mutable request state. Its eviction
   // cannot sign out another browser. Stale async requests compare by reference.
-  const cache=new Map();
-  function remember(id,s){
-    if(storage&&!training&&roles.staff(s.role)){
+  const cache = new Map<string, Session>();
+  function remember(id: string, s: Session) {
+    if(storage&&!training&&staff(s.role)){
       Object.defineProperty(s,'saveDrafts',{configurable:true,value:()=>{
         const now=clock();
         if(cache.get(id)===s&&s.expires>now)storage.save(id,s,now);
@@ -84,11 +140,11 @@ function create({storage,training,clock}){
     cache.set(id,s);
   }
   let nextSweep=0;
-  function resume(sid,origin,now){
+  function resume(sid: string | undefined, origin: string, now: number) {
     if(now>=nextSweep){
       storage?.sweep(now);
       for(const [id,s] of cache){
-        if(s.expires<=now||storage&&s.lastSeen<=now-day)cache.delete(id);
+        if (s.expires <= now || storage && s.lastSeen !== undefined && s.lastSeen <= now - day) cache.delete(id);
       }
       nextSweep=now+60*minute;
     }
@@ -111,12 +167,12 @@ function create({storage,training,clock}){
     s.lastSeen=now;
     return s;
   }
-  function set(id,session){
+  function set(id: string, session: Session) {
     storage?.save(id,session,clock());
     session.lastSeen=clock();
     remember(id,session);
   }
-  function renew(id,s){
+  function renew(id: string, s: Session) {
     const expires=clock()+ttl;
     // Coalesce clicks, parallel requests and typing into at most one write
     // per minute. A role switch always persists the new scope and form token.
@@ -126,15 +182,14 @@ function create({storage,training,clock}){
     return true;
   }
   return {
-    ttl,resume,set,renew,get:id=>cache.get(id),
-    delete(id){
+    ttl,resume,set,renew,get: (id: string) => cache.get(id),
+    delete(id: string) {
       storage?.delete(id);
       cache.delete(id);
     },
-    revoke(login){
+    revoke(login: string) {
       storage?.revoke(login);
       for(const [id,s] of cache)if(!s.admin&&s.identity.id===login)cache.delete(id);
     }
   };
 }
-module.exports={vault,create,currentDraft};

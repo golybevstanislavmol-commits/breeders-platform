@@ -6,7 +6,7 @@ const {openStore}=require('../store');
 const {validate}=require('../server');
 const {web}=require('../http');
 const secret=()=>randomBytes(32).toString('base64url');
-const {ownerAccess}=require('../access');
+const {ownerAccess}=require('../access.mts');
 const bcrypt=require('bcryptjs');
 function makeOwner(password){
   const account={id:'1',epoch:'0',hash:bcrypt.hashSync(password,4)};

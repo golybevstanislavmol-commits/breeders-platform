@@ -62,7 +62,7 @@ function Availability({ stock }: { stock: Stock }) {
     {stock.dates.length > 0 && <section className="dc-expiry"><h2>Сроки годности</h2>
       {stock.dates.map(({ name, days }, i) => <div key={i}>
         {name && <b>{name}</b>}
-        {days.map(day => <Fragment key={day}><time dateTime={day}>до {day.split('-').reverse().join('.')}</time>{' '}</Fragment>)}
+        {days.map(day => <Fragment key={day}><time dateTime={day}>{'до ' + day.split('-').reverse().join('.')}</time>{' '}</Fragment>)}
       </div>)}
       <small>Даты указаны для справки. Выбрать срок годности при заказе пока нельзя.</small>
     </section>}

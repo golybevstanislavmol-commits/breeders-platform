@@ -154,14 +154,30 @@ test('В каталоге, избранном и на странице това�
 test('Один переход в корзину и избранное, стоимость за килограмм только при однозначном весе',()=>{
   for(const role of ['owner','breeder']){
     const {snapshot,profile}=fixture(role);
+    snapshot.products[0].features=[['Тип корма','Сухой']];
     const wet=snapshot.products[1];
-    Object.assign(wet,{name:'Влажный корм',pack:'75 г',category:'wet',[role]:2300});
+    Object.assign(wet,{name:'Влажный корм',pack:'75 г',category:'wet',features:[['Тип корма','Влажный']],[role]:2300});
     Object.assign(snapshot.products[2],{name:'Наполнитель',pack:'10 л'});
     const page=catalog({snapshot,role,profile,token:'local'}).replaceAll('\u00a0',' ');
     assert.equal((page.match(/href="\/cart"/g)||[]).length,1);
     assert.equal((page.match(/href="\/favorites"/g)||[]).length,1);
-    assert.match(page,/306,67 ₽\/кг/);
+    assert.match(page,/562,5 ₽\/кг/);
+    assert.doesNotMatch(page,/306,67 ₽\/кг/);
     assert.doesNotMatch(page.split('data-item="3"')[1].split('</article>')[0],/₽\/кг/);
+  }
+});
+
+test('Стоимость за кг определяется только типом корма конкретной фасовки из XML',()=>{
+  const {snapshot,go}=fixture('owner');
+  const rows=snapshot.products.map((p,i)=>({...p,category:'dry',features:[['Тип корма','Сухой']],
+    name:i===0?'Рацион':'Сухой корм',xmlCatalog:{path:['Корма'],features:[
+      [['Тип корма','Сухой']],[],[['Тип корма','Сухой'],['Тип корма','Влажный']]
+    ][i]}}));
+  require('../catalogSearch').prepare(snapshot,{rows});
+  for(const q of ['', 'id=1', 'id=2']){
+    const {body}=go(q);
+    assert.equal((body.match(/dc-per-kg/g)||[]).length,1);
+    assert.match(body,/562,5 ₽\/кг/);
   }
 });
 

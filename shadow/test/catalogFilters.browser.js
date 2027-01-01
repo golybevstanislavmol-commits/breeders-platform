@@ -765,3 +765,56 @@ test('В выдаче предзагружается только следующ
     await page.close();
   }
 });
+
+test('Точки под фото и отдельная строка цены за килограмм только у сухого корма',async t=>{
+  const open=await fixture(t);
+  const rows=[
+    {sku:'231374',brand:'KLATZ!',name:'Сухой полнорационный корм для взрослых кошек с лососем',
+      pack:'10 кг',feedType:'Сухой',cents:197600},
+    {sku:'34100009',brand:'BOWL WOW',name:'Сухой корм для кошек с чувствительным пищеварением, с индейкой и тыквой',
+      pack:'400 г',feedType:'Сухой',cents:41798},
+    {sku:'231282',brand:'KLATZ!',name:'Влажный корм для взрослых собак всех пород с говядиной и сердцем, в консервах',
+      pack:'850 г',feedType:'Влажный',cents:14700}
+  ].map(({feedType,...product},i)=>({...product,id:i+1,linked:true,
+    xmlCatalog:{path:['Корма'],vendor:product.brand,features:[['Тип корма',feedType]]},
+    image:photoUrl(10*i+1),images:[2,3,4,5,6].map(n=>photoUrl(10*i+n))
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  const prices={'231374':['1976₽','197,6₽/кг'],'34100009':['417,98₽','1044,95₽/кг'],'231282':['147₽',null]};
+  for(const role of ['owner','breeder'])for(const width of [390,1440]){
+    const page=await open(snapshot,role,width);
+    async function check(row,mode){
+      const label=[role,width,mode,row.sku].join(' · ');
+      const pane=page.locator('.dc-pane[data-item="'+row.id+'"]');
+      await pane.waitFor();
+      const layout=await pane.evaluate(async el=>{
+        await document.fonts.ready;
+        const box=selector=>el.querySelector(selector).getBoundingClientRect();
+        const cost=el.querySelector('.dc-cost'),unit=cost.querySelector('.dc-per-kg');
+        const compact=e=>e.innerText.replace(/\s+/gu,'');
+        return {
+          prices:[compact(cost.querySelector('strong')),unit&&compact(unit)],
+          perKg:(compact(cost).match(/₽\/кг/g)||[]).length,
+          below:!unit||unit.getBoundingClientRect().top>=box('.dc-cost strong').bottom,
+          dots:box('.dc-dots').height>0&&box('.dc-photo img').height>0&&box('.dc-dots').top>=box('.dc-photo img').bottom,
+          overflow:document.documentElement.scrollWidth>innerWidth
+        };
+      });
+      assert.deepEqual(layout.prices,prices[row.sku],label);
+      assert.equal(layout.perKg,prices[row.sku][1]?1:0,label);
+      assert.ok(layout.below,'Цена за кг ниже цены упаковки · '+label);
+      assert.ok(layout.dots,'Точки не накладываются на фото · '+label);
+      assert.ok(!layout.overflow,'Нет горизонтальной прокрутки · '+label);
+    }
+    for(const row of rows)await check(row,'плитка');
+    await page.locator('[data-view=list]').click();
+    await page.locator('.dc-grid.is-list').waitFor();
+    for(const row of rows)await check(row,'список');
+    for(const row of rows){
+      await page.goto(origin+'/catalog?id='+row.id);
+      await page.locator('.dc-detail h1').waitFor();
+      await check(row,'карточка');
+    }
+    await page.close();
+  }
+});

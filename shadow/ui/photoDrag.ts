@@ -13,9 +13,12 @@ function paint(layer: HTMLCanvasElement, source: HTMLImageElement) {
   if (!source.complete || !source.naturalWidth) return false;
   const ctx = layer.getContext('2d');
   if (!ctx) return false;
-  layer.width = source.naturalWidth;
-  layer.height = source.naturalHeight;
-  ctx.drawImage(source, 0, 0);
+  // With srcset, naturalWidth is density-corrected. Drawing at the raw
+  // bitmap's size would crop the neighbour to its upper-left corner on phones.
+  const scale = Math.min(window.devicePixelRatio || 1, 970 / Math.max(source.naturalWidth, source.naturalHeight));
+  layer.width = Math.max(1, Math.round(source.naturalWidth * scale));
+  layer.height = Math.max(1, Math.round(source.naturalHeight * scale));
+  ctx.drawImage(source, 0, 0, layer.width, layer.height);
   return true;
 }
 const shift = (px: number) => 'translate3d(' + px + 'px,0,0)';

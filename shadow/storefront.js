@@ -5,10 +5,11 @@
 // Never serialize the search index, source product rows or session state.
 const C=require('../src/catalog');
 const {stores}=require('../src/cities');
-const {html,rub,tokenField,icon,catalogSearch,catalogSuggestions}=require('./view').helpers;
+const {html,rub,tokenField,icon,catalogPrice,catalogSearch,catalogSuggestions}=require('./view').helpers;
 const {balanceFor,gallery,cover,productName,description,productCount}=require('./catalogView');
 const {detailRows}=require('./catalogPreferences');
 const {variant}=require('./catalogPhotos');
+const {detailFeatures}=require('./catalogSearch');
 const categoryIcon=require('./catalogCategoryIcon');
 const {staff,shopper}=require('./roles');
 const shop=require('./shop');
@@ -311,7 +312,9 @@ function productActions(ctx){
     const has=allow&&profile.favorites?.includes(p.id);
     const row=cart?.lines?.get(p.id);
     const changed=row&&(row.needsReview||row.sku!==p.sku||row.pack!==p.pack||row.unit!==price||row.name!==p.name);
-    const grams=/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
+    const types=buyer&&price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
+    const dry=types.length>0&&types.every(([,value])=>value==='Сухой');
+    const grams=dry&&/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
     const seen=input('seenPrice',price??'');
     const qty=html`<form class="dc-step" method="post" action="/cart">
       ${fields}${seen}${input('id',p.id)}${input('qty',row?.qty)}
@@ -324,10 +327,12 @@ function productActions(ctx){
         <button type="button" data-unit="1" aria-pressed="true">${icon('shopping-bag',18)}Поштучно</button>
         <button type="button" data-unit="${box}" aria-pressed="false">${icon('package',18)}Шоубокс <small>${box} шт.</small></button>
       </div>`}
-      <div class="dc-cost"><strong>${price&&p.discount?.conditional&&'от '}${price?rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену'}</strong>
-        ${price&&p.discount&&html`<del data-before="${p.discount.before}">${rub(p.discount.before)}</del><b class="dc-saving">−${p.discount.percent}%</b>`}
-        ${price&&!ctx.detail&&p.discount?.conditional&&html`<small class="dc-conditions">${coverage(p.discount)}</small>`}
-        ${!!(buyer&&price&&grams&&Number.isFinite(grams))&&html`<small>${rub(Math.round(price*1000/grams))}/кг</small>`}</div>
+      ${catalogPrice({
+        amount:price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену',
+        sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent}:undefined,
+        perKg:grams>0&&Number.isFinite(grams)?rub(Math.round(price*1000/grams)):undefined,
+        conditions:price&&!ctx.detail&&p.discount?.conditional?coverage(p.discount):undefined
+      })}
       ${allow&&html`
         <form class="dc-favorite" method="post" action="/profile">
           ${tokenField(token)}${input('id',p.id)}${input('favoriteState',has?'0':'1')}

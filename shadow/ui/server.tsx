@@ -64,6 +64,19 @@ export function catalogSearch({ kind, q, paths }: { kind: string; q: string; pat
   </div>);
 }
 
+type CatalogPrice = {
+  amount: string; perKg?: string; conditions?: string;
+  sale?: { before: number; amount: string; percent: number };
+};
+export function catalogPrice({ amount, sale, perKg, conditions }: CatalogPrice) {
+  return renderToStaticMarkup(<div className="dc-cost">
+    <strong>{amount}</strong>
+    {sale && <><del data-before={sale.before}>{sale.amount}</del><b className="dc-saving">−{sale.percent}%</b></>}
+    {perKg && <small className="dc-per-kg">{perKg}/кг</small>}
+    {conditions && <small className="dc-conditions">{conditions}</small>}
+  </div>);
+}
+
 type Suggestions = {
   paths: Icons; all: string; city?: string;
   items: { href: string; label: string; hint?: string; smart: boolean; fix: boolean }[];

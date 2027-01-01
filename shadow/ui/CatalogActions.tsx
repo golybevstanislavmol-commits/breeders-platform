@@ -33,7 +33,8 @@ function chooseUnit(controls: HTMLElement, wanted: string) {
   if (strong && units.dataset.price) strong.textContent = money(qty || unit);
   const before = price.querySelector<HTMLElement>('del[data-before]');
   if (before) before.textContent = money(qty || unit, before.dataset.before);
-  const calculation = price.querySelector('small') ?? price.appendChild(document.createElement('small'));
+  const calculation = price.querySelector('small.dc-quantity') ?? price.appendChild(document.createElement('small'));
+  calculation.className = 'dc-quantity';
   calculation.textContent = (qty || unit) + ' шт.' + (units.dataset.price ? ' × ' + money(1) : '');
   const add = controls.querySelector('.dc-add button');
   if (add) {

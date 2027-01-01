@@ -9,13 +9,13 @@ const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {handle}=require('../storefront');
 
-test('Фото листаются в обе стороны в плитке, списке и карточке. Тап открывает выбранную фасовку и фото',async t=>{
+async function galleryPage(t,deviceScaleFactor=1){
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
   });
   t.after(()=>browser.close());
-  const page=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:390,height:760}});
+  const page=await browser.newPage({hasTouch:true,isMobile:true,deviceScaleFactor,viewport:{width:390,height:760}});
   page.setDefaultTimeout(4000);
   const cdp=await page.context().newCDPSession(page);
   const image=n=>'https://cdn.kotmatros.ru/wa-data/public/shop/products/1/2/images/'+n+'/'+n+'.970.jpg';
@@ -44,6 +44,11 @@ test('Фото листаются в обе стороны в плитке, сп
     if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     return route.fulfill({status:204});
   });
+  return {page,cdp,origin,opened,errors};
+}
+
+test('Фото листаются в обе стороны в плитке, списке и карточке. Тап открывает выбранную фасовку и фото',async t=>{
+  const {page,cdp,origin,opened,errors}=await galleryPage(t);
   await page.goto(origin+'/catalog');
   await page.evaluate(()=>document.fonts.ready);
   const card=page.locator('.dc-card:has([data-item="1"])');
@@ -202,5 +207,51 @@ test('Фото листаются в обе стороны в плитке, сп
   assert.equal(await img.getAttribute('src'),await dots.nth(1).getAttribute('data-original'));
   assert.equal(await img.getAttribute('srcset'),null);
   await gallery.locator('.dc-photo-next').tap();await check(2);
+  assert.deepEqual(errors,[]);
+});
+
+test('Соседнее фото в полноэкранном просмотре целиком помещается в кадр во время свайпа при DPR 3',async t=>{
+  const {page,cdp,origin,errors}=await galleryPage(t,3);
+  // A 970w WebP selected for a 390 CSS px slot has a density-corrected
+  // naturalWidth. An SVG or a single colour would hide a cropped bitmap.
+  const sharp=require('sharp');
+  const colors=[[255,0,0],[0,255,0],[0,0,255],[255,255,0]];
+  const images=new Map();
+  await page.route('**/catalog-photo/**',async route=>{
+    const width=Number(new URL(route.request().url()).pathname.match(/\/(\d+)\.webp$/)[1]);
+    if(!images.has(width))images.set(width,sharp(Buffer.from(colors.flat()),{raw:{width:2,height:2,channels:3}})
+      .resize(width,Math.round(width*.75),{fit:'fill',kernel:'nearest'}).webp({lossless:true}).toBuffer());
+    await route.fulfill({contentType:'image/webp',body:await images.get(width)});
+  });
+  await page.goto(origin+'/catalog?kind=breeder&id=1');
+  await page.locator('.dc-detail .dc-pane:not([hidden]) .dc-photo').tap();
+  const frame=page.locator('.dc-lightbox[open] .dc-frame');
+  const image=frame.locator('img');
+  await image.evaluate(el=>el.decode());
+  const {x,y,width,height}=await frame.boundingBox();
+  const touch=(type,fraction)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:fraction===undefined?[]:
+    [{x:x+width*fraction,y:y+height*.5}]});
+  await touch('touchStart',.72);
+  try{
+    await touch('touchMove',.56);
+    await touch('touchMove',.3);
+    const layer=frame.locator('canvas');
+    await page.waitForFunction(el=>el.width>1,await layer.elementHandle());
+    const sample=await layer.evaluate(canvas=>{
+      const ctx=canvas.getContext('2d');
+      const pixels=[[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([u,v])=>
+        [...ctx.getImageData(u*canvas.width,v*canvas.height,1,1).data].slice(0,3));
+      const img=canvas.parentElement.querySelector('img');
+      return {pixels,src:img.currentSrc,natural:img.naturalWidth,ratio:canvas.width/canvas.height,
+        photoRatio:img.naturalWidth/img.naturalHeight,fit:getComputedStyle(canvas).objectFit};
+    });
+    assert.match(sample.src,/\/970\.webp$/);
+    assert.ok(sample.natural<970);
+    assert.equal(sample.fit,'contain');
+    assert.ok(Math.abs(sample.ratio-sample.photoRatio)<.01);
+    assert.deepEqual(sample.pixels,colors);
+  }finally{await touch('touchEnd')}
+  await frame.locator('canvas').waitFor({state:'detached'});
+  assert.equal(new URL(page.url()).searchParams.get('pic'),'2');
   assert.deepEqual(errors,[]);
 });

@@ -9,7 +9,7 @@ const {catalog}=require('../view');
 const {build}=require('../catalog');
 const {handle}=require('../storefront');
 
-async function galleryPage(t,deviceScaleFactor=1){
+async function galleryPage(t,deviceScaleFactor=1,role='manager'){
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
@@ -34,7 +34,8 @@ async function galleryPage(t,deviceScaleFactor=1){
       return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+url.pathname.split('/').pop())});
     if(url.pathname==='/catalog'){
       if(url.searchParams.has('id'))opened.push(url.searchParams.get('id'));
-      const options={snapshot,role:'manager',profile:{role:'manager'},token:'local',query:url.searchParams};
+      const profile={role,orderWarehouse:'msk',warehouses:[{id:'msk',name:'Москва'},{id:'spb',name:'Санкт-Петербург'}]};
+      const options={snapshot,role,profile,token:'local',query:url.searchParams};
       const mode=request.headers()['x-ll-catalog'];
       const body=mode?handle({...options,mode,send:(_,html)=>html}):catalog({...options,catalogNonce:'local'});
       return route.fulfill({contentType:'text/html; charset=utf-8',body});
@@ -207,6 +208,64 @@ test('Фото листаются в обе стороны в плитке, сп
   assert.equal(await img.getAttribute('src'),await dots.nth(1).getAttribute('data-original'));
   assert.equal(await img.getAttribute('srcset'),null);
   await gallery.locator('.dc-photo-next').tap();await check(2);
+  assert.deepEqual(errors,[]);
+});
+
+test('Переход к товару сообщает заголовок без рамки, клавиатурный фокус на ссылках виден',async t=>{
+  const {page,origin}=await galleryPage(t);
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:760});
+    await page.goto(origin+'/catalog');
+    const name=page.locator('.dc-ready .dc-pane:not([hidden]) h2 a').first();
+    await name.press('Enter');
+    const title=page.locator('.dc-detail .dc-pane:not([hidden]) h1');
+    await title.waitFor();
+    const focus=el=>({active:el===document.activeElement,ring:getComputedStyle(el).outlineStyle!=='none'});
+    assert.deepEqual(await title.evaluate(focus),{active:true,ring:false});
+    await page.goBack();
+    await name.waitFor();
+    assert.deepEqual(await name.evaluate(focus),{active:true,ring:true});
+  }
+});
+
+test('Крестик полноэкранного фото не активирует город под ним и сохраняет фото и прокрутку',async t=>{
+  const {page,origin,errors}=await galleryPage(t,3,'owner');
+  await page.goto(origin+'/catalog?kind=owner&id=1&pic=2');
+  await page.evaluate(()=>document.fonts.ready);
+  const photo=page.locator('.dc-ready .dc-pane:not([hidden]) button.dc-photo');
+  const city=page.locator('.shop-city select');
+  const dialog=page.locator('.dc-lightbox[open]');
+  const close=dialog.locator('.dc-enlarge');
+  await city.evaluate(el=>{
+    window.cityEvents=[];
+    for(const name of ['focus','mousedown','click','change']){
+      el.addEventListener(name,ev=>window.cityEvents.push(ev.type));
+    }
+  });
+  // Tap where the real picker and close control overlap. A tap at
+  // the centre of the image cannot detect a click through to the city.
+  const before=page.url();
+  const location=await city.boundingBox();
+  await photo.tap();
+  const box=await close.boundingBox();
+  const x=box.x+box.width/2,y=(Math.max(location.y,box.y)+box.y+box.height)/2;
+  assert.ok(x>location.x && x<location.x+location.width && y<location.y+location.height && y<box.y+box.height);
+  await page.touchscreen.tap(x,y);
+  await dialog.waitFor({state:'detached'});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.deepEqual(await page.evaluate(()=>window.cityEvents),[]);
+  assert.equal(await photo.evaluate(el=>el===document.activeElement),true);
+  await page.evaluate(()=>scrollTo(0,125));
+  const offset=await page.evaluate(()=>scrollY);
+  assert.ok(offset>0);
+  await photo.tap();
+  await close.tap();
+  await dialog.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>scrollY),offset);
+  assert.equal(await photo.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await city.inputValue(),'msk');
+  assert.equal(page.url(),before);
+  assert.equal(await page.locator('.dc-pane:not([hidden]) [data-image]').nth(1).getAttribute('aria-pressed'),'true');
   assert.deepEqual(errors,[]);
 });
 

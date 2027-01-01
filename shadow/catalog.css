@@ -274,6 +274,8 @@ dialog.dc-lightbox::backdrop{background:#112c42c9}
   grid-area:name;min-width:0;font-size:clamp(21px,2.05vw,30px);line-height:1.24;
   letter-spacing:-.027em;font-weight:745
 }
+/* Navigation focuses the product name to announce it. It is not a control. */
+#ll-catalog .dc-detail h1[tabindex="-1"]:focus{outline:none}
 .dc-detail .dc-sku{grid-area:sku;font-size:14px}
 .dc-detail .dc-packs{grid-area:packs;gap:8px}
 #ll-catalog .dc-detail .dc-packs :is(a,button){

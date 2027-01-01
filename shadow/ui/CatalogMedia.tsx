@@ -158,7 +158,13 @@ export function useCatalogMedia(root: HTMLElement) {
     const dialog = document.createElement('dialog');
     dialog.className = 'dc-lightbox';
     dialog.setAttribute('aria-label', 'Фотографии товара');
-    gallery.before(dialog);
+    // Keep the product's grid row in place while the gallery lives in
+    // the top layer. Collapsing it can clamp scrollY on short pages.
+    const space = document.createElement('div');
+    space.setAttribute('aria-hidden', 'true');
+    space.style.gridArea = 'gallery';
+    space.style.height = gallery.getBoundingClientRect().height + 'px';
+    gallery.before(space, dialog);
     dialog.append(gallery);
     img.sizes = '(max-width: 970px) 100vw, 970px';
     zoom.setAttribute('aria-label', 'Закрыть фото');
@@ -169,6 +175,7 @@ export function useCatalogMedia(root: HTMLElement) {
       dialog.removeEventListener('close', close);
       dialog.close();
       dialog.replaceWith(gallery);
+      space.remove();
       img.sizes = sizes;
       zoom.setAttribute('aria-label', 'Увеличить фото');
       if (zoom.isConnected) zoom.focus({ preventScroll: true });
@@ -211,7 +218,7 @@ export function useCatalogMedia(root: HTMLElement) {
       cancel();
       swiped = undefined;
       if (!(start.target instanceof Element) || !start.isPrimary || start.button !== 0) return;
-      const target = start.target.closest<HTMLElement>('[data-image],.dc-photo,.dc-grid h2 a[data-dc-link]');
+      const target = start.target.closest<HTMLElement>('[data-image],.dc-photo');
       if (!target) return;
       if (start.pointerType !== 'touch') {
         if (target.matches('[data-image]') || !target.closest('.dc-gallery')?.querySelector('[data-image]')) return;
@@ -239,15 +246,9 @@ export function useCatalogMedia(root: HTMLElement) {
         if (tap) choose(target);
         return;
       }
-      // Chromium may suppress a tap after a swipe. Dispatch a single click
-      // and consume any compatibility click on the same photo.
-      if (!drag && event.pointerType === 'touch' && target.matches('a[data-dc-link],button.dc-photo') &&
-          !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
-          event.timeStamp - start.timeStamp < 500 && tap) {
-        swiped = target;
-        target.click();
-        return;
-      }
+      // Leave taps to the native click. Closing on pointerup exposes the
+      // controls underneath to the browser's subsequent touch-generated click.
+      if (!drag && tap) return;
       const gallery = drag?.gallery ?? target.closest<HTMLElement>('.dc-gallery');
       if (!gallery) return;
       const threshold = Math.max(Math.min(40, (drag?.width ?? target.clientWidth) / 3), Math.abs(dy) * 1.5);

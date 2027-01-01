@@ -70,7 +70,7 @@ test('Платёжная страница на локальном HTTP. Толь
   const items=await call(path+'/items',{digits:'1234'});
   assert.equal(items.status,200);
   assert.match(items.body,/Товар &lt;Тест&gt;/);
-  assert.ok(items.body.includes('src="'+image+'" loading="lazy" referrerpolicy="no-referrer"'));
+  assert.ok(items.body.includes('src="'+image+'" loading="lazy" referrerPolicy="no-referrer"'));
   for(const page of [first,denied])assert.ok(!page.body.includes(image));
   assert.match(items.body,/Доставка · 3,45 ₽/);
   assert.doesNotMatch(items.body,/Цена назначена|orderId|1234|href="\/catalog/);

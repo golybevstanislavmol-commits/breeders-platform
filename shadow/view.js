@@ -46,11 +46,19 @@ const buyerOf = ({order,related}) => {
 const roles=require('./roles');
 const paths=require('./icons');
 const screens=require('./dist/server.cjs');
-const emptyFilters=props=>new Markup(screens.emptyFilters({...props,paths}));
+const withIcons=render=>props=>new Markup(render({...props,paths}));
+const filterAdmin=withIcons(screens.filterAdmin);
+const emptyFilters=withIcons(screens.emptyFilters);
+const customerHistory=withIcons(screens.customerHistory);
+const staffHeaders=withIcons(screens.staffHeaders);
+const staffOrderRow=withIcons(screens.staffOrderRow);
+const productThumb=withIcons(screens.productThumb);
+const staffList=withIcons(screens.staffList);
+const historyControls=withIcons(screens.historyControls);
 const catalogPrice=props=>new Markup(screens.catalogPrice(props));
-const catalogSearch=props=>new Markup(screens.catalogSearch({...props,paths}));
-const catalogSuggestions=props=>new Markup(screens.catalogSuggestions({...props,paths}));
-const accountScreen=props=>new Markup(screens.account({...props,paths}));
+const catalogSearch=withIcons(screens.catalogSearch);
+const catalogSuggestions=withIcons(screens.catalogSuggestions);
+const accountScreen=withIcons(screens.account);
 function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
@@ -106,7 +114,7 @@ function modeBadge(training) {
 
 const phoneMask = nonce => nonce && html`<script src="/deskPhone.js" nonce="${nonce}" defer></script>`;
 
-const accessScreen=props=>new Markup(screens.access({...props,paths}));
+const accessScreen=withIcons(screens.access);
 const applicationPicker=(name,value)=>new Markup(screens.applicationPicker(name,value||''));
 function login({error=false,training,catalogKind,review,resume,phoneNonce,working=false,identifier,intake=false,smsAccess=false}={}) {
   const retry=error&&identifier&&typeof identifier==='string'&&identifier.length<=80?identifier:undefined;
@@ -588,7 +596,7 @@ function currentSection(title,active,role){
 // Cross the template boundary only for the escaped, shared checkout partial.
 const customerSections=(settings,points,values)=>new Markup(String(
   require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,emptyFilters,catalogPrice,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
+const helpers={html,filterAdmin,emptyFilters,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogPrice,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,icon,tokenField,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');

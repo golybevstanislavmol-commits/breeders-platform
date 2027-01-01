@@ -119,7 +119,7 @@ function stockText({stock,qty,orderWarehouse},point,details=false){
   return stores.map((store,j)=>at(store,counts[j]));
 }
 function summary(rows,total,kind,point,label='Итого'){
-  return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(html,p)}
+  return html`<ul class="shop-summary">${rows.map(p=>html`<li>${thumb(p)}
     <div><a href="${productUrl(kind,p.id)}">${p.name}</a>
       <small>${p.pack} · Арт. ${p.sku} · ${p.unpriced?p.qty+' шт.':p.qty+' × '+rub(p.unit)}</small>
       ${p.beforeDiscount&&html`<small><del>${rub(p.beforeDiscount)}</del> <b class="dc-saving">−${p.discountPercent}%</b></small>`}${stockText(p,point)}</div>
@@ -184,7 +184,7 @@ function cartView({cart,kind,hidden,undo}){
   const lines=rows.size||undo?html`<section aria-label="Состав корзины"><ul class="shop-lines">${(undo?.order||[...rows.keys()]).map(id=>{
     const p=rows.get(id);
     if(!p)return undoLine(undo.removed.get(id),hidden);
-    const description=html`${thumb(html,p)}
+    const description=html`${thumb(p)}
         <span><b>${p.brand}</b>${p.name}<small>${p.pack} · Арт. ${p.sku}</small></span>`;
     return html`
     <li class="panel" id="line-${p.id}">

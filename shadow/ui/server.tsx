@@ -1,17 +1,17 @@
+import { Icon, type Icons } from './Icon';
+import { FilterAdmin, type FilterAdminProps } from './FilterAdmin';
 import { Access, type AccessProps } from './Login';
 import { ApplicationPicker, type FieldName } from './ApplicationPicker';
 import { renderToStaticMarkup, renderToString } from 'react-dom/server';
+export { customerHistory, staffHeaders, staffOrderRow, productThumb } from './CustomerHistory';
+export { staffList, historyControls } from './StaffList';
 
 // Only the V2 server supplies these fragments. They come from the existing
 // escaping template helpers. Never pass a database field as a fragment.
 type Fragment = { content: string };
-type Icons = Record<string, string>;
 type Link = [url: string, icon: string, label: string, note?: string];
-function Icon({ paths, name, size }: { paths: Icons; name: string; size: number }) {
-  if (!Object.hasOwn(paths, name)) throw Error('UNKNOWN_ICON');
-  return <svg width={size} height={size} viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.85"
-    strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true"
-    dangerouslySetInnerHTML={{ __html: paths[name]! }} />;
+export function filterAdmin({ paths, ...props }: Omit<FilterAdminProps, 'icon'> & { paths: Icons }) {
+  return renderToString(<FilterAdmin {...props} icon={(name, size) => <Icon paths={paths} name={name} size={size} />} />);
 }
 
 type NavProps = {

@@ -24,7 +24,8 @@ test('Настройка фильтров на телефоне и ПК сохр
   const html=page({token:'fake',nonce:'abc',revision:'test',rows});
   const url='https://shadow.invalid/admin/catalog-filters';
   const style=['style','shell','theme','layout','filterAdmin'].map(name=>readFileSync(__dirname+'/../'+name+'.css','utf8')).join('\n');
-  await p.route('**/*',route=>{
+  const client=Promise.withResolvers();
+  await p.route('**/*',async route=>{
     const req=route.request();
     if(req.url()===url){
       if(req.method()==='POST')posted.push(new URLSearchParams(req.postData()));
@@ -32,15 +33,33 @@ test('Настройка фильтров на телефоне и ПК сохр
     }
     const path=new URL(req.url()).pathname;
     if(path==='/uiRuntime.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('runtime')});
-    if(path==='/filterAdminClient.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('filters')});
+    if(path==='/filterAdminClient.js'){
+      await client.promise;
+      return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('filters')});
+    }
     if(path==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(path))
       return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+path.split('/').pop())});
     return route.abort();
   });
-  await p.goto(url);
+  // Hold the deferred bundle to check the real server output, then ensure
+  // hydration attaches to that list instead of replacing it on startup.
+  await p.goto(url,{waitUntil:'commit'});
+  const find=p.locator('#fa-form input[type=search]'),scope=p.locator('.fa-tools select');
+  const lastRow=p.locator('.fa-row').last();
+  let rendered;
+  try{
+    await p.locator('.fa-row').nth(rows.length-1).waitFor();
+    assert.equal(await find.isDisabled(),true);
+    assert.equal(await lastRow.locator('h2').textContent(),labels.at(-1));
+    rendered=await lastRow.elementHandle();
+  }finally{
+    client.resolve();
+  }
+  await p.waitForLoadState('load');
+  await p.locator('#fa-form fieldset:enabled').waitFor();
+  assert.equal(await rendered.evaluate(node=>node.isConnected),true);
   await p.evaluate(()=>document.fonts.ready);
-  const find=p.locator('input[type=search]'),scope=p.locator('.fa-tools select');
   const row=i=>p.locator('[data-key=key'+i+']');
   const toggle=(i,key)=>row(i).locator('[data-field='+key+']');
   const save=p.locator('[value=save]'),reset=p.locator('[value=reset]');

@@ -1,7 +1,7 @@
 'use strict';
 // Only display the projection prepared for this customer. A reference posted
 // by the browser must never be used to look up an order in a shared store.
-const {html,tokenField,icon}=require('./view').helpers;
+const {customerHistory}=require('./view').helpers;
 const {eligible}=require('./orderActions');
 const {paymentLabel}=require('../src/paymentMethods');
 const warehouseLabel=require('../src/warehouseLabel');
@@ -36,17 +36,22 @@ function forRepeat(session,ref){
 function repeatable(session,order){
   return !session.readOnly&&valid(order)&&order.reorder?.some(eligible);
 }
-function repeatFields(order){
-  return order.mirrored?html`<input type="hidden" name="ref" value="${order.ref}">`:
-    html`<input type="hidden" name="id" value="${order.number}"><input type="hidden" name="key" value="${order.repeatKey}">`;
+function repeatIdentity(order){
+  return order.mirrored?{ref:order.ref}:{id:order.number,key:order.repeatKey};
 }
-function replacement(kind,brands,rows=[]){
+function repeatFields(order){
+  return customerHistory({screen:'fields',identity:repeatIdentity(order)});
+}
+function replacementPath(kind,brands,rows=[]){
   // Never place historical labels in search URLs. Reuse only a known
   // storefront brand, and leave every substitution to the customer.
   const filters=new URLSearchParams({kind});
   const brand=rows[0]?.p?.brand;
   if(brand&&brands?.has(brand)&&rows.every(l=>l.p?.brand===brand))filters.set('brand',brand);
-  return html`<a href="/catalog?${filters.toString()}">Подобрать замену в каталоге</a>`;
+  return '/catalog?'+filters.toString();
+}
+function replacement(kind,brands,rows){
+  return customerHistory({screen:'replacement',href:replacementPath(kind,brands,rows)});
 }
 // Archive lines do not carry site IDs. Only associate a photo with a
 // uniquely matched, public, current pack from the server's reorder list.
@@ -67,38 +72,31 @@ function repeatItem(row){
   // Historical item names may already include the full package label.
   const name=String(row.name||row.sku||'Товар').trim(),{pack,sku}=row.p||row;
   const showPack=pack&&!name.endsWith('('+pack+')')&&!name.endsWith(' · '+pack);
-  return html`<li>${name}${showPack&&html` · ${pack}`}${sku&&sku!==name&&html` · Арт. ${sku}`}</li>`;
+  return name+(showPack?' · '+pack:'')+(sku&&sku!==name?' · Арт. '+sku:'');
+}
+// Dashboard and history link to the same preview, without pricing every order.
+function repeatLink(session,order,snapshot){
+  if(!order||session.readOnly||!snapshot?.readOnly||snapshot.stale||
+    order.mirrored&&!repeatable(session,order))return null;
+  return {href:path(order)+'#repeat',number:order.displayNumber||order.number};
 }
 function actions(session,order,snapshot,mode='card'){
-  if(!order||session.readOnly||order.mirrored&&!valid(order))return '';
-  const ready=snapshot?.readOnly&&!snapshot.stale;
-  const plan=ready&&mode==='card'&&(!order.mirrored||order.reorder?.length)?
-    require('./shop').previewRepeat(session,order,snapshot):null;
-  const missing=plan?.skipped.length?html`<div class="shop-repeat-missing">Не перенесём в корзину
-    <ul>${plan.skipped.map(repeatItem)}</ul></div>`:'';
-  if(!ready||order.mirrored&&!repeatable(session,order)||plan?.count===0){
-    if(mode!=='card')return '';
-    if(!ready)return html`<p>Обновляем каталог. Повтор заказа будет доступен позже.</p>`;
-    const brands=new Set(snapshot.products?.map(p=>p.brand));
-    return html`${missing}<p>Нет доступных товаров для повтора. ${replacement(session.role,brands,order.reorder)}</p>`;
+  if(mode!=='card'){
+    const link=repeatLink(session,order,snapshot);
+    return link?customerHistory({screen:'link',link}):'';
   }
-  // One preview, in the order itself. Links from the dashboard and history
-  // jump to it without posting an unreviewed basket or pricing every order.
-  if(mode!=='card')return html`<a class="ll-again" href="${path(order)}#repeat"
-    aria-label="Повторить заказ № ${order.displayNumber||order.number}">${icon('rotate-ccw',18)} Повторить</a>`;
-  return html`<form class="shop-repeat" id="repeat" method="post" action="/cart">
-    ${tokenField(session.token)}<input type="hidden" name="kind" value="${session.role}">${repeatFields(order)}
-    ${plan&&html`<div class="shop-repeat-plan">Доступно для повтора · ${plan.count} из ${plan.total}
-      ${plan.pending.length?html`
-        ${plan.amount&&html`<strong>Сумма позиций с ценой (${plan.priced}) · ${plan.amount}</strong>`}
-        <div class="shop-repeat-pending">Добавим без цены · ${plan.pending.length}
-          <ul>${plan.pending.map(repeatItem)}</ul>Цену уточнит менеджер.</div>`:
-        html`<strong>${plan.amount?html`Товары в корзине после повтора · ${plan.amount}. Доставку рассчитаем при оформлении.`:'Сумму нужно проверить в корзине'}</strong>`}
-      ${plan.hasCart&&html`<small>Для одинаковой фасовки оставим большее количество. Остальные товары в корзине сохранятся.</small>`}
-      ${missing}</div>`}
-    <button name="action" value="${order.mirrored?'repeatPurchase':'repeat'}">Повторить заказ</button>
-    ${!plan?.pending.length&&html`<small>Перенесём доступные товары в корзину по текущим ценам.</small>`}
-  </form>`;
+  if(!order||session.readOnly||order.mirrored&&!valid(order))return '';
+  if(!snapshot?.readOnly||snapshot.stale)return customerHistory({screen:'updating'});
+  const plan=!order.mirrored||order.reorder?.length?
+    require('./shop').previewRepeat(session,order,snapshot):null;
+  const skipped=plan?.skipped.map(repeatItem)||[];
+  if(order.mirrored&&!repeatable(session,order)||plan?.count===0){
+    const brands=new Set(snapshot.products?.map(p=>p.brand));
+    return customerHistory({screen:'missing',skipped,href:replacementPath(session.role,brands,order.reorder)});
+  }
+  return customerHistory({screen:'repeat',token:session.token,kind:session.role,identity:repeatIdentity(order),
+    plan:plan&&{count:plan.count,total:plan.total,pending:plan.pending.map(repeatItem),skipped,
+      amount:plan.amount,priced:plan.priced,hasCart:plan.hasCart}});
 }
 function items(order,snapshot){
   const catalog=new Map(snapshot?.products?.map(p=>[p.id,p]));
@@ -127,14 +125,8 @@ function card(session,order,kind,snapshot){
 }
 function view(session,kind,snapshot,partial){
   const rows=purchases(session,{drafts:true});
-  const list=require('./staffView');
-  return html`<section class="sl sl-shopper"><h1>Мои заказы</h1>
-    ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
-    ${rows.some(r=>!r.mirrored)&&html`<p>Черновики доступны до выхода из кабинета или завершения сеанса.</p>`}
-    ${rows.length?html`<div class="sl-panel">${list.headers('orders',{shopper:true})}
-      <ul>${rows.map(r=>list.order(display(r),{shopper:true,actions:actions(session,r,snapshot,'list')}))}</ul></div>`:
-      !partial&&html`<section class="panel"><h2>Заказов пока нет</h2>
-        <p><a href="/catalog?kind=${kind}">В каталог</a></p></section>`}
-  </section>`;
+  const {orderProps}=require('./staffView');
+  return customerHistory({screen:'list',partial,kind,drafts:rows.some(r=>!r.mirrored),
+    rows:rows.map(r=>orderProps(display(r),{shopper:true,repeat:repeatLink(session,r,snapshot)}))});
 }
 module.exports={title,status,purchases,find,path,refFromPath,forRepeat,eligible,repeatable,repeatFields,productFor,replacement,items,actions,view,card};

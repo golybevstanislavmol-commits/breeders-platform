@@ -62,11 +62,11 @@ test('Общая лента и личные кабинеты. Админ под�
   const testAccount=await visit('/roles',200,admin,{role:'manager',version:'none',action:'issue'});
   const manager=await enter('shadow.manager',testAccount.body.match(/value="([\w-]{43})" readonly autocomplete="off" spellcheck/)[1]);
   const personalOrders=(await visit('/',200,manager)).body;
-  assert.match(personalOrders,/value="mine" selected>Мои заказы/);
+  assert.match(personalOrders,/value="mine" selected="">Мои заказы/);
   assert.match(personalOrders,/Выберите менеджера 1С/);
   assert.doesNotMatch(personalOrders,/href="\/orders\/100"/);
   const orders=(await visit('/?scope=all',200,manager)).body;
-  assert.match(orders,/value="all" selected>Заказы отдела/);
+  assert.match(orders,/value="all" selected="">Заказы отдела/);
   assert.ok(orders.indexOf('/orders/100')<orders.indexOf('/history/a1'));
   assert.match((await visit('/history/a1',200,manager)).body,/Повторить заказ/);
   await visit('/history/report',403,manager);
@@ -330,8 +330,8 @@ test('Старая форма поиска не ограничивает общ�
   const first=(await visit('/search',200,admin,query)).body;
   assert.match(first,/Найдено · 32/);
   assert.match(first,/href="\/orders\/100"/);
-  assert.match(first,/name="page" value="2"/);
-  assert.match(first,/name="q" value="Тест"/);
+  assert.match(first,/<button (?=[^>]*name="page")(?=[^>]*value="2")[^>]*>Далее/);
+  assert.match(first,/<input (?=[^>]*name="q")(?=[^>]*value="Тест")[^>]*>/);
   assert.doesNotMatch(first,/name="source"|\/history\?source=/);
   const second=(await visit('/search',200,admin,{...query,page:2,source:'site'})).body;
   assert.match(second,/Найдено · 32/);

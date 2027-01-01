@@ -141,15 +141,28 @@ for(const alias of [null,'manager','lead'])test(
   await by('#df-products .df-add').click();
   await by('#df-products .dd-input').fill('8017');
   const card=await by('#df-products .df-item').elementHandle();
+  const checkSeriesPreview=async()=>{
+    const series=by('#df-products .dd-series');
+    assert.equal(await series.isVisible(),true);
+    assert.match(await series.innerText(),/Серия А · 2 шт/);
+    assert.equal(await by('#df-picker [aria-controls="df-lots"],#df-products .dd-series :is(button,a,input,select)').count(),0);
+  };
+  await checkSeriesPreview();
   await resize(360);
   assert.ok(await card.evaluate(n=>n.isConnected));
   assert.equal(await by('#df-products .dd-input').inputValue(),'8017');
   for(let n=1;n<5;n++)await by('#df-products .dd-plus').click();
-  await by('#df-products .dd-lots').click();
+  await checkSeriesPreview();
+  await by('#df-picker-done').click();
+  await by('#df-cart .df-lot-edit').click();
   await by('#df-lot-manual').click();
   await by('#df-lots .df-lot-all').click();
   await resize(1280);
   await by('#df-lot-apply').click();
+  await by('#df-picker-open').click();
+  await by('#df-product').fill(sku.sku);
+  await by('#df-products .dd-series').getByText(/Серия А/).waitFor();
+  await checkSeriesPreview();
   await by('#df-picker-done').click();
   for(const width of [320,380,768,1024,1440,390]){
     await resize(width);

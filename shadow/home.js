@@ -55,7 +55,7 @@ function ownOrders(profile,snapshot,partial){
     const products=order.items.slice(0,2).map(item=>history.productFor(order,item,catalog)).filter(Boolean);
     const packs=new Map(products.map(p=>[p.id,p]));
     return packs.size?html`<span class="ll-photos">${Array.from(packs.values(),p=>html`
-      <a href="${productUrl(profile.role,p.id)}" aria-label="${[p.name,p.pack].filter(Boolean).join(' · ')}">${thumb(html,p)}</a>`)}</span>`:null;
+      <a href="${productUrl(profile.role,p.id)}" aria-label="${[p.name,p.pack].filter(Boolean).join(' · ')}">${thumb(p)}</a>`)}</span>`:null;
   }
   return html`<div class="ll-order-head"><h2>Последние заказы</h2></div>
     ${profile.readOnly&&html`<p class="ll-hint">Показана история заказов клиента.</p>`}

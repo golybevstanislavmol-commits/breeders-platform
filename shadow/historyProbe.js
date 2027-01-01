@@ -272,6 +272,10 @@ async function orderCards(base,{store,catalog,cache}){
   };
   out.adminOnly=roles.names.every(role=>['/state','/cjm','/history/review','/history/a1/compare']
     .every(path=>roles.allowed(role,path,false)===(role==='admin')));
+  // React may reorder button attributes and renders selected as selected="".
+  const repeatAction=/<button\b(?=[^>]*\sname="action")(?=[^>]*\svalue="repeatPurchase")[^>]*>/;
+  const mineSelected=/<option\b(?=[^>]*\svalue="mine")(?=[^>]*\sselected(?:="")?(?=[\s>]))[^>]*>Мои заказы<\/option>/;
+  const teamSelected=/<option\b(?=[^>]*\svalue="all")(?=[^>]*\sselected(?:="")?(?=[\s>]))[^>]*>Заказы отдела<\/option>/;
   const photos=page=>page.match(/class="shop-thumb"><img /g)?.length||0;
   const diagnostics=page=>/id="(?:reconcile|invoice)"|Обмен с 1С|Сверить счёт|Сверить оплату|Сверить сумму|Проверить обмен с 1С|Проверить документ перед обработкой|Сверить отгрузку|Нет сверки|Связанные документы ·|Связан по телефону|Связать или разделить/.test(page);
   const verify=(page,p)=>page.split('class="order-card"').length===2&&
@@ -365,7 +369,7 @@ async function orderCards(base,{store,catalog,cache}){
           const page=await pageOf(item.ref);
           if(!list.includes(html`href="${customer.path(item)}"`.content)||
             e.uid!==uid||!verify(page,p)||page.includes('/manager/')||page.includes('/history/')||
-            page.includes('name="action" value="repeatPurchase"')!==!!customer.repeatable(own,item))out.mismatch++;
+            repeatAction.test(page)!==!!customer.repeatable(own,item))out.mismatch++;
           if(diagnostics(page))out.diagnostics++;
           const links=productLinks(page,role,item.items.map(l=>l.photoId).filter(Boolean));
           if(role===kinds[0]){
@@ -390,8 +394,8 @@ async function orderCards(base,{store,catalog,cache}){
         const own=await render();
         await yieldLoop();
         const team=await render({scope:'all'});
-        out[role+'Scope']=own.includes('value="mine" selected>Мои заказы<')&&own.includes('Найдено · '+n+'<')&&
-          team.includes('value="all" selected>Заказы отдела<')&&team.includes('Найдено · '+index.visible.length+'<');
+        out[role+'Scope']=mineSelected.test(own)&&own.includes('Найдено · '+n+'<')&&
+          teamSelected.test(team)&&team.includes('Найдено · '+index.visible.length+'<');
         await yieldLoop();
       }
     }

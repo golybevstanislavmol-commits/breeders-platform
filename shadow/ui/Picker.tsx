@@ -33,10 +33,9 @@ function Item({ p, ctx, desk, series }: { p: Product; ctx: ProductContext; desk:
   const plus = useRef<HTMLButtonElement>(null);
   const current = desk.cart.get(p.id);
   const line = (current?.p?.sku || '') === (p.sku || '') ? current : undefined;
-  const lots = line && window.deskLots.forLine(line);
   const row = editorFor(line);
   const qty = line?.qty || 0;
-  const due = lots?.due || 0;
+  const due = line ? window.deskLots.dueFor(line) : 0;
   const live = useSyncExternalStore(window.deskLots.subscribe, () => window.deskLots.stock(p));
   const quantities = live?.store_stock || p.store_stock;
   const chosen = quantities?.[ctx.warehouse] ?? (quantities && (live?.partial ?? p.partial) === false ? 0 : null);
@@ -84,8 +83,6 @@ function Item({ p, ctx, desk, series }: { p: Product; ctx: ProductContext; desk:
       <span className="dd-supply" hidden={!due && chosen !== 0}>
         {due ? 'Под обеспечение · ' + due + ' шт.' : 'Под обеспечение'}
       </span>
-      <button type="button" className="dd-lots" hidden={!lots?.edit || desk.pending()} aria-controls="df-lots" aria-haspopup="dialog"
-        aria-label={'Выбрать серии — ' + name} onClick={lots?.edit}>Выбрать серии</button>
     </ProductInfo>
     <div className={'dd-actions' + (editing ? ' dd-editing' : '')}>
       <div className="dd-step" hidden={!row}>

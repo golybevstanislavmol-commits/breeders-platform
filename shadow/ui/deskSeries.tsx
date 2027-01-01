@@ -183,8 +183,7 @@ function Rejection({ notice, enabled, actions }: { notice: Notice; enabled: bool
   </>;
 }
 
-type PickerChoice = { due: number; edit?: () => void };
-const controls = new WeakMap<Line, PickerChoice>();
+const supplyDue = new WeakMap<Line, number>();
 
 type Inventory = { date: string; revision: number; read: Args['stockSeries']; update(item: Stock): void };
 const inventory = new WeakMap<HTMLFormElement, Inventory>();
@@ -347,8 +346,7 @@ function createLots({ form, dialog, cart, stores, stockSeries, updateStock, tota
       const entry = entries.get(id);
       const item = entry?.item;
       const due = entry?.manual ? Math.max(0, line.qty - count(entry.choice)) : entry?.shortage || 0;
-      const editable = available(item) && Number.isInteger(line.qty) && line.qty > 0;
-      controls.set(line, { due, ...(editable && { edit: () => open(id) }) });
+      supplyDue.set(line, due);
       box.dataset.sku = line.p.sku || '';
       box.dataset.manual = line.p.manualPrice || line.customPrice != null ? '1' : '0';
       box.dataset.supply = String(due);
@@ -372,7 +370,7 @@ function createLots({ form, dialog, cart, stores, stockSeries, updateStock, tota
 }
 
 const lots = Object.assign(createLots, {
-  forLine: (line: Line) => controls.get(line),
+  dueFor: (line: Line) => supplyDue.get(line) ?? 0,
   inventory: (form: HTMLFormElement) => inventory.get(form)!,
   subscribe,
   stock(p: Product) {

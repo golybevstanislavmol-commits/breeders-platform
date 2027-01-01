@@ -1,4 +1,5 @@
 import { enter } from './motion';
+import { StaffSearch } from './StaffSearch';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hydrateRoot } from 'react-dom/client';
@@ -286,7 +287,7 @@ function StaffList({initial}: {initial: Args}) {
   }, [initial]);
 
   return <>
-    <input type="search" name="q" value={args.q} maxLength={120} placeholder={short ? shortPrompt : prompt} aria-label={prompt}
+    <StaffSearch q={args.q} prompt={prompt} shortPrompt={short ? shortPrompt : prompt}
       onChange={e => {
         const q = e.currentTarget.value;
         if ((e.nativeEvent as InputEvent).isComposing) { setArgs({...args, q}); setJob(undefined); }
@@ -294,9 +295,8 @@ function StaffList({initial}: {initial: Args}) {
       }}
       onKeyDown={e => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur(); load(); }
-      }} />
-    <button type="button" aria-label="Очистить поиск" data-empty="" hidden={!args.q}
-      onClick={() => { input().focus(); load({q: ''}); }}>×</button>
+      }}
+      onClear={() => { input().focus(); load({q: ''}); }} />
     {failed && createPortal(<p role="alert" data-error="">Не удалось обновить список. Проверьте условия и повторите поиск.</p>, find('[data-notice]'))}
   </>;
 }

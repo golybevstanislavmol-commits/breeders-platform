@@ -20,7 +20,7 @@ function products(lines,staff=false,{snapshot,entry,kind=entry?.row?.order?.deta
     const name=[l.brand&&!String(l.name).startsWith(l.brand)&&l.brand,l.name||l.sku||'Товар'].filter(Boolean).join(' · ');
     const qty=l.qty==null?'—':l.qty;
     const sum=Object.hasOwn(l,'sum')?l.sum:l.cash??(l.unit!=null&&l.qty!=null?l.unit*l.qty:null);
-    const description=html`${thumb(html,product||{},publicPage||!!product?.original)}
+    const description=html`${thumb(product||{},publicPage||!!product?.original)}
         <div><strong>${name}</strong>
           <small>${[l.sku&&'Арт. '+l.sku,l.pack,l.cancelled&&'Отменено'].filter(Boolean).join(' · ')}</small>
           ${l.supply>0&&html`<small>Под обеспечение · ${l.supply} шт.</small>`}

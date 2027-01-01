@@ -172,14 +172,14 @@ test('Менеджер и главный начинают со своих зак
    post:!!b,b,send:(code,body)=>{assert.equal(code,200);return body}});
  for(const role of ['manager','lead']){
    const initial=await page(role);
-   assert.match(initial,/<option value="mine" selected>Мои заказы<\/option>/);
+   assert.match(initial,/<option value="mine" selected="">Мои заказы<\/option>/);
    assert.match(initial,/Найдено · 31</);
    assert.doesNotMatch(initial,/href="\/orders\/100"/);
    assert.match(initial,/href="\/orders\/101"/);
    assert.match(await page(role,{q:'№ 100'}),/Найдено · 0</);
    assert.match(await page(role,{scope:'mine',page:2}),/Найдено · 31</);
    const team=await page(role,{scope:'all',q:'№ 100'});
-   assert.match(team,/<option value="all" selected>Заказы отдела<\/option>/);
+   assert.match(team,/<option value="all" selected="">Заказы отдела<\/option>/);
    assert.match(team,/href="\/orders\/100"/);
    assert.doesNotMatch(await page(role),/href="\/orders\/100"/);
  }
@@ -256,4 +256,42 @@ test('Заказы с ценой от менеджера входят в «Мо�
  assert.equal(lookup.rows[0].manager,'Мария');
  assert.equal(lookup.rows[0].tone,'confirmed');
  assert.equal(lookup.rows[0].total,10090);
+});
+
+test('Единая форма сотрудника сохраняет отбор и скрывает служебные действия по роли',async()=>{
+ const {index}=fixture();
+ const page=(role,kind,b)=>handle({kind,index,session:{...session,role},post:true,b,
+   status:{source:'error',failed:3},send:(code,data)=>{assert.equal(code,200);return data}});
+ const orders=await page('manager','orders',{scope:'mine',sort:'high',
+   filters:JSON.stringify({due:'2026-12-31',owner:['u11'],warehouse:['Москва']})});
+ assert.equal((orders.match(/<input [^>]*name="q"/g)||[]).length,1);
+ assert.match(orders,/data-drop="due".*Получение 31\.12\.2026/);
+ assert.match(orders,/<input (?=[^>]*data-key="warehouse")(?=[^>]*checked="")[^>]*value="Москва"/);
+ assert.match(orders,/<option value="high" selected="">Сначала дороже/);
+ assert.match(orders,/<button (?=[^>]*name="page")(?=[^>]*value="2")[^>]*>Далее/);
+ assert.doesNotMatch(orders,/data-key="owner"|data-drop="owner"|Продажи по менеджерам|Проверка интеграций|Не удалось обновить документы/);
+ const lead=await page('lead','orders',{scope:'all'});
+ assert.match(lead,/data-key="owner"/);
+ assert.match(lead,/Продажи по менеджерам/);
+ assert.doesNotMatch(lead,/Связать с клиентами|Проверка интеграций|Не удалось обновить документы/);
+ const admin=await page('admin','orders',{scope:'all'});
+ assert.match(admin,/Связать с клиентами/);
+ assert.match(admin,/Проверка интеграций/);
+ assert.match(admin,/Не удалось обновить документы 1С · 3/);
+ const clients=await page('manager','clients',{q:'"><script>123<\/script>',filters:JSON.stringify({city:['Тула']})});
+ assert.match(clients,/&quot;&gt;&lt;script&gt;123&lt;\/script&gt;/);
+ assert.match(clients,/data-drop="city"[^>]*>Тула ×/);
+ assert.doesNotMatch(clients,/<script>123|data-date="due"|Проверка интеграций/);
+});
+
+test('Диагностика отличает личные заказы менеджеров от отдела в серверной разметке React',async t=>{
+ const {index}=fixture();
+ const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+ t.after(()=>store.close());
+ const report=await require('../historyProbe').orderCards(index,{store,cache:{get:async()=>null}});
+ assert.equal(report.cards,32);
+ assert.equal(report.buyerCards,32);
+ assert.equal(report.mismatch+report.errors,0);
+ assert.equal(report.managerScope,true);
+ assert.equal(report.leadScope,true);
 });

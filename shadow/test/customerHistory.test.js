@@ -87,6 +87,22 @@ for(const kind of ['owner','breeder'])test(kind+' · Все заказы и че
   assert.deepEqual(session.purchases.map(o=>o.ref),['a3','100','d4398046511104001','v111']);
 });
 
+test('Клиент видит только свои поля, текст из истории не становится разметкой',async()=>{
+  const {doc,go,session}=fixture();
+  session.purchases=[doc];
+  Object.assign(doc,{statusLabel:'<b>Статус</b>',manager:'Менеджер только для сотрудников',
+    action:'Действие для менеджера',address:'Улица «&» <дом>'});
+  doc.reorder.push({qty:1,p:null,name:'<img src="x">',sku:'А&Б'});
+  const {body:list}=await go('/purchases');
+  assert.match(list,/&lt;b&gt;Статус&lt;\/b&gt;/);
+  assert.match(list,/Улица «&amp;» &lt;дом&gt;/);
+  assert.doesNotMatch(list,/Менеджер только для сотрудников|Действие для менеджера|<b>Статус|<дом>|name="ref"/);
+  const {body:card}=await go('/purchases',null,doc.ref);
+  assert.match(card,/shop-repeat-missing[\s\S]*&lt;img src=&quot;x&quot;&gt; · Арт. А&amp;Б/);
+  assert.doesNotMatch(card,/<img src="x">/);
+  assert.equal(card.split('name="ref" value="a3"').length-1,1);
+});
+
 test('Новые заказы и неполная выборка не сопровождаются сообщением о пустой истории',async()=>{
   const {session,go,doc}=fixture();
   session.purchases=[{...doc,origin:'v2',number:'KM-000111',ref:'v111',displayNumber:'111',path:'/v2/orders/'+randomUUID()}];

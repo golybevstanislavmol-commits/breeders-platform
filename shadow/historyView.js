@@ -1,5 +1,5 @@
 'use strict';
-const {html,frame,tokenField,time,rub}=require('./view').helpers;
+const {html,frame,tokenField,time,rub,historyControls}=require('./view').helpers;
 const {stats,project,phoneSet}=require('./history');
 const roles=require('./roles');
 const field=(k,v)=>html`<input type="hidden" name="${k}" value="${v}">`;
@@ -20,11 +20,12 @@ function summary(list){
     ${s.favorites.length>0&&html`<h3>Любимые товары</h3>${s.favorites.map(x=>html`<p>${x.name} · ${x.qty} шт.</p>`)}`}
     <details><summary>Как считаем</summary><p>Учитываем подтверждённые и проведённые заказы в рублях. Отмены и дубли исключаем. Дата следующей покупки приблизительная. Берём медиану интервалов между днями покупок.</p></details></section>`;
 }
-function controls({direct},role){
-  return html`${roles.allowed(role,'/history/report',false)&&html`<div class="ll-h-bar"><div class="actions">
-      <a href="/history/report">Продажи по менеджерам</a>
-      ${role==='admin'&&html`<a href="/history/review">Связать с клиентами</a>`}</div></div>`}
-    ${direct&&(direct.state!=='ok'||direct.partial)&&html`<p role="status">${direct.state!=='ok'?'Не удалось обновить историю заказов. Показаны последние сохранённые данные.':'История заказов обновлена частично.'}</p>`}`;
+function controlsProps({direct},role){
+  return {report:roles.allowed(role,'/history/report',false),review:role==='admin',
+    unavailable:!!direct&&direct.state!=='ok',partial:!!direct?.partial};
+}
+function controls(options,role){
+  return historyControls(controlsProps(options,role));
 }
 function row(e){
   const o=e.order;
@@ -345,4 +346,4 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
   if(e.duplicate&&!post)return redirect('/orders/'+e.duplicate);
   return page('Карточка заказа',archive(e,index,session,q,catalog?.()));
 }
-module.exports={handle,controls,row,compare,archive,report};
+module.exports={handle,controls,controlsProps,row,compare,archive,report};

@@ -298,7 +298,7 @@ async function repeatForm(go){
   const history=(await go('/purchases',null,'t1')).body;
   const key=history.match(/name="key" value="([^"]+)"/)?.[1];
   assert.ok(key);
-  assert.match(history,/value="repeat">Повторить заказ/);
+  assert.match(history,/<button\b(?=[^>]*\sname="action")(?=[^>]*\svalue="repeat")[^>]*>Повторить заказ<\/button>/);
   return {action:'repeat',id:'1',key};
 }
 

@@ -216,7 +216,7 @@ test('Панель возвращает только разрешённые фи
   assert.ok(!go(query,'filters').body.includes(key));
 });
 test('Изменение ширины окна не запускает загрузку или замену каталога',()=>{
-  const js=require('node:fs').readFileSync(require.resolve('../catalogClient'),'utf8');
+  const js=require('../uiAssets').read('catalog');
   assert.doesNotMatch(js,/matchMedia|innerWidth|screen\.width|orientationchange|resize|X-LL-Desktop/);
 });
 

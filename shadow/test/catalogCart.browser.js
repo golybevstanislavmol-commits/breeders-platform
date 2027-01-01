@@ -318,3 +318,30 @@ for(const role of ['owner','breeder'])test('Шоубокс только на с�
   assert.equal(await page.locator('.dc-units').count(),0);
   assert.deepEqual(errors,[]);
 });
+
+test('Потеря ответа при быстрых нажатиях не удваивает корзину и не отменяет избранное',async t=>{
+  const {origin,login,errors,press}=await fixture(t,'owner');
+  const page=await login();
+  await page.goto(origin+'/catalog');
+  const gate=Promise.withResolvers();
+  const pane=page.locator('[data-item="3"]');
+  const add=()=>press(pane.locator('.dc-add button'));
+  const statuses=[];
+  await page.route(origin+'/cart/add',async route=>{
+    statuses.push((await route.fetch()).status());
+    await gate.promise;
+    await route.abort();
+  });
+  try{
+    await Promise.all([page.waitForRequest(origin+'/cart/add'),add()]);
+    await add();
+    await add();
+    await press(pane.locator('.dc-favorite button'));
+  }finally{gate.resolve()}
+  await page.locator('.dc-status:visible').waitFor();
+  await pane.locator('[data-pending],[aria-busy=true]').first().waitFor({state:'detached'});
+  assert.deepEqual(statuses,[200]);
+  await page.reload();
+  await summary(page,1,300,1);
+  assert.deepEqual(errors,[]);
+});

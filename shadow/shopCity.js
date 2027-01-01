@@ -58,8 +58,7 @@ function change({profile,b,save,send,redirect}){
 }
 
 function client(nonce){
-  const {html}=require('./view').helpers;
-  return nonce&&html`<script src="/shopCityClient.js?v=4" nonce="${nonce}" defer></script>`;
+  return nonce&&require('./uiAssets').scripts('/shopCityClient.js?v=4',nonce);
 }
 
 function picker(profile,returnTo,nonce){

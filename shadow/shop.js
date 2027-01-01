@@ -263,7 +263,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
     </form>
     </div>
     ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='deliveryCheckout'?3:2}" nonce="${nonce}" defer></script>`)}
-    ${nonce&&require('./uiAssets').scripts('/shopCheckout.js',nonce)}`;
+    ${nonce&&require('./uiAssets').entry('/shopCheckout.js',nonce)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
@@ -424,7 +424,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       ${cartView({cart:currentCart,kind,hidden,undo:state.undo})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
     return page('Корзина',html`${view}
-      ${cityNonce&&require('./uiAssets').scripts('/cartClient.js',cityNonce)}`,error?status:200);
+      ${cityNonce&&require('./uiAssets').entry('/cartClient.js',cityNonce)}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();
@@ -682,8 +682,7 @@ function navigation(profile,snapshot,returnTo,nonce,priced){
   if(!Object.hasOwn(kinds,profile.role))return badges;
   const tools=require('./storefront').searchTools({kind:profile.role,warehouseId:profile.orderWarehouse,
     city:picker(profile,returnTo)});
-  const scripts=nonce&&html`${require('./shopCity').client(nonce)}
-    <script defer src="/catalogClient.js" nonce="${nonce}"></script>`;
+  const scripts=require('./shopCity').client(nonce);
   return {...badges,tools,scripts};
 }
 module.exports={handle,size,last,counts,navigation,stockText,previewRepeat};

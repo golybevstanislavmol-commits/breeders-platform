@@ -5,7 +5,7 @@ process.env.NODE_ENV = 'production';
 const { build } = await import('vite');
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const entries = ['runtime', 'desk', 'discounts', 'filters', 'staff', 'cart', 'checkout', 'catalog'];
+const entries = ['runtime', 'desk', 'discounts', 'filters', 'staff', 'cart', 'checkout', 'catalog', 'shopHeader'];
 // Reuse one browser cache entry across classic deferred scripts (including
 // pages that only allow scripts bearing the per-response CSP nonce).
 const libraries = {

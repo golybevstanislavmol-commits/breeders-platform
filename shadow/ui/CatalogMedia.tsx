@@ -1,0 +1,272 @@
+import { enter } from './motion';
+import { useCallback, useLayoutEffect, useState } from 'react';
+
+function title(root: HTMLElement) {
+  const heading = root.querySelector('.dc-detail .dc-pane:not([hidden]) h1, .dc-saved h1');
+  document.title = (heading?.textContent || 'Каталог') + ' · ЛигаЛап';
+}
+
+// Update only the badges of the pack acknowledged by the server. In
+// particular, a box purchase is still counted in individual units here.
+export function markPack(controls: HTMLElement) {
+  const card = controls.closest('.dc-card');
+  const id = controls.dataset.actions;
+  if (!card || !id) return;
+  const pack = card.querySelector<HTMLElement>('[data-pack="' + CSS.escape(id) + '"]');
+  if (!pack) return;
+  const qty = controls.querySelector<HTMLInputElement>('.dc-step [name=qty]')?.value;
+  const liked = controls.querySelector<HTMLInputElement>('[name=favoriteState]')?.value === '0';
+  if (!qty && !liked) {
+    delete pack.dataset.saved;
+    pack.removeAttribute('aria-label');
+    return;
+  }
+  pack.dataset.saved = [qty && '×' + qty, liked && '♥'].filter(Boolean).join(' ');
+  pack.setAttribute('aria-label', [pack.textContent.trim(), qty && 'В корзине · ' + qty, liked && 'В избранном']
+    .filter(Boolean).join(', '));
+}
+
+function syncLink(root: HTMLElement, pane: HTMLElement) {
+  const link = pane.querySelector<HTMLAnchorElement>('a.dc-photo');
+  const dots = [...pane.querySelectorAll('[data-image]')];
+  const index = dots.findIndex(dot => dot.getAttribute('aria-pressed') === 'true');
+  const url = new URL(link?.href || location.href);
+  url.searchParams.set('id', pane.dataset.item!);
+  if (index > 0) url.searchParams.set('pic', String(index + 1));
+  else url.searchParams.delete('pic');
+  if (link) {
+    link.href = url.href;
+    const heading = pane.querySelector<HTMLAnchorElement>('h2 a');
+    if (heading) heading.href = url.href;
+    return;
+  }
+  history.replaceState(history.state, '', url);
+  const field = root.querySelector<HTMLInputElement>('.shop-city [name=returnTo]');
+  if (field) {
+    url.searchParams.delete('page');
+    field.value = url.pathname + url.search;
+  }
+  title(root);
+}
+
+type Pack = { card: HTMLElement; id: string };
+function displayPack(root: HTMLElement, { card, id }: Pack, remember: boolean) {
+  const panes = [...card.querySelectorAll<HTMLElement>('.dc-pane')];
+  const target = panes.find(pane => pane.dataset.item === id);
+  if (!target) return;
+  for (const pane of panes) pane.hidden = pane !== target;
+  for (const control of card.querySelectorAll<HTMLElement>('[data-pack]'))
+    control.setAttribute('aria-pressed', String(control.dataset.pack === id));
+  if (remember && card.dataset.product !== id) enter(card);
+  card.dataset.product = id;
+  if (card.classList.contains('dc-detail')) {
+    for (const path of root.querySelectorAll<HTMLElement>('[data-crumbs-for]'))
+      path.hidden = path.dataset.crumbsFor !== id;
+    syncLink(root, target);
+  } else if (remember && card.dataset.group) {
+    const dcPacks = { ...history.state?.dcPacks, [card.dataset.group]: id };
+    history.replaceState({ ...history.state, dcPacks }, '', location.href);
+  }
+}
+
+// The SSR response contains one image per pane. Keep that image, its
+// responsive candidates and the links in sync without fetching other slides.
+function showImage(event: Event) {
+  if (event.target instanceof HTMLImageElement) enter(event.target);
+}
+
+type Slide = { gallery: HTMLElement; index: number; focus: boolean };
+function displaySlide(root: HTMLElement, { gallery, index, focus }: Slide) {
+  const pane = gallery.closest<HTMLElement>('.dc-pane');
+  const img = gallery.querySelector<HTMLImageElement>('.dc-photo img');
+  const dots = [...gallery.querySelectorAll<HTMLElement>('[data-image]')];
+  const dot = dots[index];
+  if (!pane || !img || !dot?.dataset.image) return;
+  if (dot.getAttribute('aria-pressed') !== 'true') {
+    delete img.dataset.failed;
+    img.dataset.original = dot.dataset.original || dot.dataset.image;
+    img.addEventListener('load', showImage, { once: true });
+    img.fetchPriority = 'high';
+    if (dot.dataset.srcset) img.srcset = dot.dataset.srcset;
+    else img.removeAttribute('srcset');
+    img.src = dot.dataset.image;
+    for (const d of dots) d.setAttribute('aria-pressed', String(d === dot));
+    syncLink(root, pane);
+  }
+  if (focus) dot.focus({ preventScroll: true });
+  const strip = dot.parentElement!;
+  if (strip.scrollWidth > strip.clientWidth) {
+    const offset = dot.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    strip.scrollLeft += Math.min(0, offset) || Math.max(0, offset + dot.offsetWidth - strip.clientWidth);
+  }
+}
+
+function fallback(img: HTMLImageElement) {
+  const { original, failed } = img.dataset;
+  if (!original || failed || img.src === original) return;
+  img.dataset.failed = '1';
+  img.removeAttribute('srcset');
+  img.src = original;
+}
+
+type Gesture = { start: PointerEvent; target: HTMLElement };
+
+export function useCatalogMedia(root: HTMLElement) {
+  const [pack, setPack] = useState<Pack | null>(null);
+  const [slide, setSlide] = useState<Slide | null>(null);
+  const [zoom, setZoom] = useState<HTMLButtonElement | null>(null);
+
+  const restorePacks = useCallback((container: HTMLElement) => {
+    const packs = history.state?.dcPacks;
+    for (const card of container.querySelectorAll<HTMLElement>('.dc-card[data-group]')) {
+      const id = packs?.[card.dataset.group!];
+      if (id && id !== card.dataset.product && !card.classList.contains('dc-detail'))
+        displayPack(root, { card, id }, false);
+      for (const controls of card.querySelectorAll<HTMLElement>('.dc-actions')) markPack(controls);
+    }
+  }, [root]);
+
+  // Install synchronously so the back-navigation scroll anchor uses the
+  // actual pack height, including when a previously scrolled page is restored.
+  const setupMedia = useCallback(() => {
+    setZoom(null);
+    setSlide(null);
+    setPack(null);
+    title(root);
+    restorePacks(root);
+    for (const img of root.querySelectorAll<HTMLImageElement>('img[data-original]'))
+      if (img.complete && !img.naturalWidth) fallback(img);
+  }, [root, restorePacks]);
+
+  useLayoutEffect(() => {
+    if (pack && root.contains(pack.card)) displayPack(root, pack, true);
+  }, [pack, root]);
+
+  useLayoutEffect(() => {
+    if (slide && root.contains(slide.gallery)) displaySlide(root, slide);
+  }, [slide, root]);
+
+  // A native modal keeps the focus trap and Escape behaviour. Move the
+  // same gallery so the active image survives opening and closing the modal.
+  useLayoutEffect(() => {
+    const gallery = zoom?.closest<HTMLElement>('.dc-gallery');
+    const img = zoom?.querySelector('img');
+    if (!zoom || !gallery || !img || !root.contains(gallery)) return;
+    const sizes = img.sizes;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'dc-lightbox';
+    dialog.setAttribute('aria-label', 'Фотографии товара');
+    gallery.before(dialog);
+    dialog.append(gallery);
+    img.sizes = '(max-width: 970px) 100vw, 970px';
+    zoom.setAttribute('aria-label', 'Закрыть фото');
+    const close = () => setZoom(null);
+    dialog.addEventListener('close', close);
+    dialog.showModal();
+    return () => {
+      dialog.removeEventListener('close', close);
+      dialog.close();
+      dialog.replaceWith(gallery);
+      img.sizes = sizes;
+      zoom.setAttribute('aria-label', 'Увеличить фото');
+      if (zoom.isConnected) zoom.focus({ preventScroll: true });
+    };
+  }, [zoom, root]);
+
+  // One delegated set of events also covers newly appended pages. The
+  // browser owns vertical scrolling and pinch zoom via CSS touch-action.
+  useLayoutEffect(() => {
+    const events = new AbortController();
+    const { signal } = events;
+    let gesture: Gesture | undefined;
+    let swiped: HTMLElement | undefined;
+    function go(gallery: HTMLElement, delta: number, focus = false) {
+      const dots = [...gallery.querySelectorAll('[data-image]')];
+      if (dots.length < 2) return;
+      const active = dots.findIndex(dot => dot.getAttribute('aria-pressed') === 'true');
+      setSlide(previous => {
+        const current = previous?.gallery === gallery ? previous.index : active;
+        return { gallery, index: (current + delta + dots.length) % dots.length, focus };
+      });
+    }
+    function choose(dot: HTMLElement) {
+      const gallery = dot.closest<HTMLElement>('.dc-gallery');
+      if (!gallery) return;
+      const index = [...gallery.querySelectorAll('[data-image]')].indexOf(dot);
+      if (index >= 0) setSlide({ gallery, index, focus: false });
+    }
+    root.addEventListener('error', event => {
+      if (event.target instanceof HTMLImageElement) fallback(event.target);
+    }, { capture: true, signal });
+
+    root.addEventListener('pointerdown', start => {
+      gesture = swiped = undefined;
+      if (!(start.target instanceof Element) || !start.isPrimary || start.button !== 0) return;
+      const target = start.target.closest<HTMLElement>('[data-image],.dc-photo,.dc-grid h2 a[data-dc-link]');
+      if (!target) return;
+      if (start.pointerType !== 'touch') {
+        if (target.matches('[data-image]') || !target.closest('.dc-gallery')?.querySelector('[data-image]')) return;
+        if (start.pointerType === 'mouse') target.setPointerCapture(start.pointerId);
+      }
+      gesture = { start, target };
+    }, { signal });
+    root.addEventListener('pointercancel', () => { gesture = undefined; }, { signal });
+    root.addEventListener('pointerup', event => {
+      if (!gesture || event.pointerId !== gesture.start.pointerId) return;
+      const { start, target } = gesture;
+      gesture = undefined;
+      const dx = event.clientX - start.clientX, dy = event.clientY - start.clientY;
+      const tap = Math.hypot(dx, dy) < 9;
+      if (target.matches('[data-image]')) {
+        if (tap) choose(target);
+        return;
+      }
+      // Chromium may suppress a tap after a swipe. Dispatch a single click
+      // and consume any compatibility click on the same photo.
+      if (event.pointerType === 'touch' && target.matches('a[data-dc-link],button.dc-photo') &&
+          !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
+          event.timeStamp - start.timeStamp < 500 && tap) {
+        swiped = target;
+        target.click();
+        return;
+      }
+      const gallery = target.closest<HTMLElement>('.dc-gallery');
+      if (!gallery || Math.abs(dx) < Math.max(Math.min(40, target.clientWidth / 3), Math.abs(dy) * 1.5)) return;
+      swiped = target;
+      go(gallery, dx < 0 ? 1 : -1);
+    }, { signal });
+    root.addEventListener('keydown', event => {
+      if (!(event.target instanceof Element) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      const gallery = event.target.closest<HTMLElement>('.dc-gallery');
+      if (!gallery) return;
+      event.preventDefault();
+      go(gallery, event.key === 'ArrowRight' ? 1 : -1, event.target.matches('[data-image]'));
+    }, { signal });
+    root.addEventListener('click', event => {
+      const target = event.target;
+      if (!(target instanceof Element) || event.defaultPrevented) return;
+      if (target.matches('.dc-lightbox')) { setZoom(null); return; }
+      if (swiped && event.detail && swiped.contains(target)) {
+        swiped = undefined;
+        event.preventDefault();
+        return;
+      }
+      const control = target.closest<HTMLElement>('[data-pack],[data-image],[data-slide],button.dc-photo');
+      if (!control) return;
+      if (control instanceof HTMLAnchorElement && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button)) return;
+      event.preventDefault();
+      if (control.dataset.pack) {
+        const card = control.closest<HTMLElement>('.dc-card');
+        if (card) setPack({ card, id: control.dataset.pack });
+      } else if (control.dataset.image) choose(control);
+      else if (control.dataset.slide) {
+        const gallery = control.closest<HTMLElement>('.dc-gallery');
+        if (gallery) go(gallery, Number(control.dataset.slide));
+      } else if (control instanceof HTMLButtonElement)
+        setZoom(active => active === control ? null : control);
+    }, { signal });
+    return () => events.abort();
+  }, [root]);
+
+  return { setupMedia, restorePacks };
+}

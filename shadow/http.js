@@ -14,10 +14,9 @@ const repeats=require('./deskRepeat');
 const changes=require('./orderChanges');
 const v2=require('./v2Checkout');
 const {css,purchases}=require('./styles');
-const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
 const ui = require('./uiAssets');
 const brandAssets=new Map([
-  ['/catalogPage.js',{type:'text/javascript',body:ui.read('catalog')}],
+  ['/catalogClient.js',{type:'text/javascript',body:ui.read('catalog')}],
   ['/discountAdminClient.js',{type:'text/javascript',body:discountAdmin.client}],
   ['/applicationChoices.js',{type:'text/javascript',body:require('./applicationChoices').asset()}],
   ['/staffClient.js',{type:'text/javascript',body:ui.read('staff')}],
@@ -28,7 +27,7 @@ const brandAssets=new Map([
   ['/cartClient.js',{type:'text/javascript',body:ui.read('cart')}],
   ['/filterAdminClient.js',{type:'text/javascript',body:ui.read('filters')}],
   ['/invitationClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/invitationClient.js')}],
-  ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
+  ['/shopCityClient.js',{type:'text/javascript',body:ui.read('shopHeader')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
   ['/shadow-shell.css',{type:'text/css',body:fs.readFileSync(__dirname+'/shell.css')}],
   ['/brand/cat.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/../public/brand/cat.svg')}],
@@ -91,7 +90,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   // cart, catalog responses and session refreshes always remain private.
   const files=new Map([...brandAssets,...v2.assets,...logistics?.assets||[],
     ['/purchases.css',{body:purchases,type:'text/css'}],
-    ['/style.css',{body:css,type:'text/css'}],['/catalogClient.js',{body:catalogClient,type:'text/javascript'}]]);
+    ['/style.css',{body:css,type:'text/css'}]]);
   const versions=new Map();
   for(const [name,file] of files){
     if(/\.(css|js)$/.test(name)||logistics?.assets.has(name))versions.set(name,String(digest(file.body).readUIntBE(0,6)));

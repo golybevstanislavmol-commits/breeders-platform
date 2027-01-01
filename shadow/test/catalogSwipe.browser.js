@@ -39,10 +39,8 @@ test('Фото листаются в обе стороны в плитке, сп
       const body=mode?handle({...options,mode,send:(_,html)=>html}):catalog({...options,catalogNonce:'local'});
       return route.fulfill({contentType:'text/html; charset=utf-8',body});
     }
-    if(['/uiRuntime.js','/catalogPage.js'].includes(url.pathname))
+    if(['/uiRuntime.js','/catalogClient.js'].includes(url.pathname))
       return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read(url.pathname==='/uiRuntime.js'?'runtime':'catalog')});
-    if(url.pathname==='/catalogClient.js')
-      return route.fulfill({contentType:'text/javascript',body:readFileSync(__dirname+'/../catalogClient.js')});
     if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     return route.fulfill({status:204});
   });
@@ -145,5 +143,30 @@ test('Фото листаются в обе стороны в плитке, сп
   await photo.tap();
   await page.locator('.dc-detail').waitFor();
   assert.deepEqual(opened,['1','2','1']);
+  await check(1);
+  // Changing packs in place must update the deep link without losing the
+  // previous pack's photo. Keyboard selection follows the active dot.
+  await card.locator('[data-pack="2"]').tap();
+  await card.locator('[data-item="2"]:not([hidden])').waitFor();
+  await check(0);
+  assert.equal(new URL(page.url()).searchParams.get('id'),'2');
+  assert.equal(new URL(page.url()).searchParams.has('pic'),false);
+  await dots.first().focus();
+  await page.keyboard.press('ArrowLeft');
+  await check(2);
+  assert.ok(await dots.nth(2).evaluate(dot=>dot===document.activeElement));
+  assert.equal(new URL(page.url()).searchParams.get('pic'),'3');
+  await card.locator('[data-pack="1"]').tap();
+  await card.locator('[data-item="1"]:not([hidden])').waitFor();
+  await check(1);
+  assert.equal(new URL(page.url()).searchParams.get('id'),'1');
+  assert.equal(new URL(page.url()).searchParams.get('pic'),'2');
+  assert.deepEqual(opened,['1','2','1']);
+  // A missing resized photo falls back to its original only for this slide.
+  const img=photo.locator('img');
+  await img.evaluate(el=>el.dispatchEvent(new Event('error')));
+  assert.equal(await img.getAttribute('src'),await dots.nth(1).getAttribute('data-original'));
+  assert.equal(await img.getAttribute('srcset'),null);
+  await gallery.locator('.dc-photo-next').tap();await check(2);
   assert.deepEqual(errors,[]);
 });

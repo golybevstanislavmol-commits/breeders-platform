@@ -1,3 +1,4 @@
+import { enter } from './motion';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hydrateRoot } from 'react-dom/client';
@@ -108,6 +109,7 @@ function install(next: HTMLElement) {
   const replacements = parts.map(selector => ({old: find(selector), fresh: find(selector, next)}));
   if (replacements.some(p => !p.fresh || !p.old)) throw Error('list');
   for (const {old, fresh} of replacements) old.replaceWith(fresh);
+  enter(find('[data-results]'));
   form().dataset.page = args.page;
   if (focus) find(focus)?.focus({preventScroll: true});
   return args;

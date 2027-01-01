@@ -639,8 +639,7 @@ function catalog(options){
   return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
-      ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}
-      ${require('./uiAssets').scripts('/catalogPage.js',catalogNonce)}
+      ${require('./uiAssets').entry('/uiRuntime.js',catalogNonce)}
       <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`,embedded);
 }
 function logisticsFrame(title,body,token){

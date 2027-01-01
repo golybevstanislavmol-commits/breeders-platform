@@ -1192,3 +1192,57 @@ test('Товар без цены в заказе с доставкой. Все �
       assert.deepEqual(errors,[]);
     });
 });
+
+test('Каталог и кабинет · смена страницы, отмена устаревшей подсказки и управление с клавиатуры',async t=>{
+  const {login,origin}=await shop(t);
+  for(const [role,mobile] of [['owner',true],['breeder',false]]){
+    const {page,press,errors}=await login(t,role,mobile);
+    const input=page.locator('.dc-search [name=q]');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const searches=[];
+    const hold=Promise.withResolvers();
+    const pending=page.waitForRequest(req=>req.headers()['x-ll-catalog']==='suggest' &&
+      new URL(req.url()).searchParams.get('q')==='Корм');
+    await page.route('**/catalog?**',async route=>{
+      const req=route.request();
+      if(req.headers()['x-ll-catalog']!=='suggest')return route.continue();
+      const q=new URL(req.url()).searchParams.get('q');
+      searches.push(q);
+      if(q==='Корм')await hold.promise;
+      await route.continue();
+    });
+    await input.fill('Корм');
+    await pending;
+    await input.fill('Шампунь');
+    await page.locator('#dc-suggestions a[href*="id=4"]').waitFor();
+    hold.resolve();
+    await input.press('ArrowUp');
+    await input.press('ArrowUp');
+    const option=page.locator('#dc-suggestions [aria-selected=true]');
+    assert.equal(await input.getAttribute('aria-activedescendant'),await option.getAttribute('id'));
+    assert.match(await option.getAttribute('href'),/id=4/);
+    await input.press('Enter');
+    const detail=page.locator('.dc-detail[data-product="4"]');
+    await detail.waitFor();
+    assert.deepEqual(searches,['Корм','Шампунь']);
+    assert.equal(await detail.evaluate(el=>getComputedStyle(el).animationName),'ll-arrive');
+    assert.equal(await page.evaluate(()=>document.activeElement.tagName),'H1');
+    await press(page.locator('.dc-back'));
+    const list=page.locator('.dc-main');
+    await list.waitFor();
+    assert.equal(await list.evaluate(el=>getComputedStyle(el).animationName),'ll-arrive');
+    const header=page.locator('.ll-head');
+    const animation=()=>page.locator('main').evaluate(el=>getComputedStyle(el).animationName);
+    await press(header.locator('.ll-nav a[href="/account"]'));
+    await page.waitForURL(origin+'/account');
+    assert.equal(await animation(),'ll-arrive');
+    assert.equal(await page.locator('script[src^="/uiRuntime.js"]').count(),1);
+    assert.equal(await page.locator('script[src^="/catalogClient.js"]').count(),0);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await press(header.locator('a[href="/cart"]'));
+    await page.waitForURL(origin+'/cart');
+    assert.equal(await animation(),'none');
+    assert.equal(await page.locator('script[src^="/uiRuntime.js"]').count(),1);
+    assert.deepEqual(errors,[]);
+  }
+});

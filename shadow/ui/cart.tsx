@@ -191,9 +191,6 @@ function createQueue(cart: HTMLElement, commit: (steps: Step[]) => void, status:
       if (await flush() && target.isConnected) target.requestSubmit(submitter);
       else if (target.matches('.shop-city')) target.reset();
     }, { signal });
-    window.addEventListener('pageshow', event => {
-      if (event.persisted && location.pathname === '/cart') location.replace('/cart');
-    }, { signal });
     return () => { controller.abort(); clearTimeout(timer); };
   }
   return { enqueue, connect, blur: (form: HTMLFormElement) => { if (pending.has(form)) void flush(); } };

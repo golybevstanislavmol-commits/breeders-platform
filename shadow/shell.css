@@ -210,3 +210,13 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
   .ll-legal h2{break-after:avoid}
   .ll-legal .ll-operator{break-inside:avoid}
 }
+
+/* Keep the previous page visible until the browser or React installs the
+   next one. Opacity never shifts anchors or blocks a pending form action. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  main:not(:has(#ll-catalog)), #ll-catalog :is(.dc-main,.dc-detail),
+  .ll-enter, dialog[open]:not(.dc-sheet) {
+    animation: ll-arrive 160ms ease-out;
+  }
+}
+@keyframes ll-arrive { from { opacity: .6; } to { opacity: 1; } }

@@ -117,7 +117,7 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.equal(changed.to,'/catalog?kind='+role+'&q=XYZ&sort=cheap');
       const qty=role==='owner'?0:3;
       const result=(await check(changed.to,200)).body;
-      assert.match(result,/src="\/shopCityClient\.js\?v=\d+"/);
+      assert.match(result,/src="\/catalogClient\.js\?v=\d+"/);
       assert.ok(result.includes('>'+qty+' шт.</dd>')&&!result.includes('>5 шт.</dd>'));
       await check('/cart/add',303,{kind:role,id:'5',token});
       const cart=(await check('/cart',200)).body;
@@ -219,9 +219,9 @@ test('Шесть изолированных логинов. Доступы вы�
     const saved=await visit('/profile',200,null,into.cookie);
     assert.match(saved.body,/<script src="\/shopCityClient\.js\?v=\d+" nonce="[\w-]+" defer>/);
     const client=(await visit('/shopCityClient.js?v=4',200,null,into.cookie)).body;
-    assert.match(client,/addEventListener\(['"]change['"]/);
-    assert.match(client,/\.requestSubmit\(\)/);
-    assert.match(client,/new FormData\(picker\)/);
+    assert.equal(client,require('../uiAssets').read('shopHeader'));
+    assert.equal(saved.body.split('src="/uiRuntime.js').length,2);
+    assert.doesNotMatch(saved.body,/catalogClient\.js/);
     assert.equal(saved.body.includes('Только владелец'),kind==='owner');
     assert.ok(saved.body.includes('<option value="'+(kind==='owner'?'СПБ':'Краснодар')+'" selected'));
   }

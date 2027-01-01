@@ -46,10 +46,8 @@ async function fixture(t){
         if(mode==='filters')assert.doesNotMatch(body,/dc-card|data-product|dc-photo/);
         return route.fulfill({contentType:'text/html; charset=utf-8',body});
       }
-      if(['/uiRuntime.js','/catalogPage.js'].includes(url.pathname))
+      if(['/uiRuntime.js','/catalogClient.js'].includes(url.pathname))
         return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read(url.pathname==='/uiRuntime.js'?'runtime':'catalog')});
-      if(url.pathname==='/catalogClient.js')
-        return route.fulfill({contentType:'text/javascript',body:readFileSync(__dirname+'/../catalogClient.js')});
       if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});
       return route.fulfill({status:204});
     });
@@ -587,6 +585,90 @@ test('Бренд из умного поиска соответствует од�
     await page.locator('.dc-card').nth(1).waitFor();
     assert.equal(await page.locator('.dc-chips a').count(),0);
     assert.equal(await page.locator('.dc-search [name=q]').inputValue(),'');
+    await page.close();
+  }
+});
+
+test('Пересчёт фильтров. Ошибка допускает повтор, закрытие отменяет запрос и восстанавливает черновик',async t=>{
+  const open=await fixture(t);
+  const rows=['Fint','KLATZ!'].map((brand,i)=>({
+    id:i+1,sku:'F-'+i,name:'Корм',pack:'100 г',brand,cents:13500,linked:true,
+    xmlCatalog:{path:['Корма'],vendor:brand,features:[]}
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',1);
+  for(const [role,width] of [['owner',390],['breeder',1440]]){
+    const page=await open(snapshot,role,width);
+    const toggle=page.locator('.dc-filter-toggle'),dialog=page.locator('#catalog-filters');
+    const search=dialog.locator('[data-brand] input[type=search]');
+    const note=dialog.locator('.dc-filter-bottom small');
+    const isPreview=req=>req.headers()['x-ll-catalog']==='filters';
+    const openBrand=async()=>{
+      await toggle.click();
+      if(!await search.isVisible())await dialog.locator('[data-brand]>summary').click();
+    };
+    let calls=0;
+    const pending=Promise.withResolvers();
+    await page.route('**/catalog?**',async route=>{
+      if(!isPreview(route.request()))return route.fallback();
+      calls++;
+      if(calls===1)return route.fulfill({status:503,body:'offline'});
+      if(calls===3)await pending.promise;
+      return route.fallback();
+    });
+    await openBrand();
+    await search.fill('fin');
+    await note.waitFor();
+    assert.match(await note.textContent(),/временно недоступен/);
+    assert.equal(await search.inputValue(),'fin');
+    await search.fill('fint');
+    await dialog.locator(ready(2)).waitFor();
+    assert.equal(await note.isVisible(),false);
+    assert.ok(await search.evaluate(el=>el===document.activeElement&&el.selectionStart===4));
+    assert.equal(await dialog.locator('[data-brand] .dc-check:visible').count(),1);
+    const request=page.waitForRequest(isPreview);
+    await search.fill('klatz');
+    await request;
+    const cancelled=page.waitForEvent('requestfailed',isPreview);
+    await dialog.locator('.dc-close').click();
+    try { await cancelled; } finally { pending.resolve(); }
+    await openBrand();
+    assert.equal(await search.inputValue(),'');
+    assert.equal(await dialog.locator('[data-brand] .dc-check:visible').count(),2);
+    assert.equal(await dialog.locator(ready(2)).count(),1);
+    assert.equal(page.url(),origin+'/catalog');
+    await page.close();
+  }
+});
+
+test('Изменение веса и цены. Фокус остаётся на ползунке, ошибочную цену нельзя применить, сброс очищает диапазоны',async t=>{
+  const open=await fixture(t);
+  const rows=['400 г','1 кг','10 кг'].map((pack,i)=>({
+    id:i+1,sku:'W-'+i,name:'Корм для кошек',brand:'KLATZ!',pack,pet:'cat',category:'dry',cents:10000*(i+1),linked:true
+  }));
+  const snapshot=build({source:'test',expected:rows.length,readOnly:true,rows},'test',1);
+  for(const [role,width] of [['breeder',390],['owner',1440]]){
+    const page=await open(snapshot,role,width);
+    const dialog=page.locator('#catalog-filters');
+    await page.locator('.dc-filter-toggle').click();
+    const lower=dialog.locator('[aria-label="Вес от"]');
+    if(!await lower.isVisible())await dialog.locator('[data-key=pack]>summary').click();
+    await lower.press('ArrowRight');
+    await dialog.locator(ready(2)).waitFor();
+    assert.equal(await lower.getAttribute('aria-valuetext'),'1 кг');
+    assert.ok(await lower.evaluate(el=>el===document.activeElement));
+    const min=dialog.locator('[name=pmin]'),max=dialog.locator('[name=pmax]');
+    if(!await min.isVisible())await dialog.locator('.dc-extra>summary').click();
+    await min.fill('250');
+    await max.fill('100');
+    await dialog.locator('.dc-apply:disabled').waitFor();
+    assert.match(await dialog.locator('.dc-filter-bottom small').textContent(),/Цена «От»/);
+    await max.fill('350');
+    await dialog.locator(ready(1)).waitFor();
+    await dialog.locator('.dc-reset').click();
+    await dialog.locator(ready(3)).waitFor();
+    for(const key of ['pmin','pmax','wmin','wmax'])assert.equal(await dialog.locator('[name='+key+']').inputValue(),'');
+    assert.equal(await lower.getAttribute('aria-valuetext'),'400 г');
+    assert.equal(page.url(),origin+'/catalog');
     await page.close();
   }
 });

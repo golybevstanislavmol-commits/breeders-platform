@@ -490,7 +490,7 @@ async function checkAddresses(page,client){
   const query=new URLSearchParams((await hint).postData());
   assert.equal(query.get('street'),draft.city+', '+draft.street);
   assert.deepEqual([...query.keys()].sort(),['city','street','token']);
-  await by('#df-parse-address').click();
+  await by('#df-full-address').press('Enter');
   assert.deepEqual(await read(),draft);
   await change();
   assert.ok(Object.values(await read()).every(v=>v===''));

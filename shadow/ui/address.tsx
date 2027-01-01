@@ -110,7 +110,7 @@ type Paste = {
 };
 
 function validatePaste(el: HTMLInputElement) {
-  el.setCustomValidity(el.value.trim() ? 'Нажмите «Разобрать» или очистите строку.' : '');
+  el.setCustomValidity(el.value.trim() ? 'Выберите адрес из подсказок или заполните поля ниже.' : '');
 }
 
 function AddressLine({ form, fields, refresh, ref }: Paste) {
@@ -146,8 +146,6 @@ function AddressLine({ form, fields, refresh, ref }: Paste) {
       return;
     }
     for (const [key, value] of Object.entries(row)) field(form, key)!.value = value;
-    const extra = field(form, 'addr_note');
-    if (extra) extra.value = '';
     fields?.load(row.city, row.street);
     clear();
     setMessage('Проверьте адрес — ' + row.city + ', ' + row.street);
@@ -162,13 +160,15 @@ function AddressLine({ form, fields, refresh, ref }: Paste) {
     const events = new AbortController();
     const { signal } = events;
     const reset = () => setMessage('');
-    for (const key of ['city', 'street']) field(form, key)?.addEventListener('input', reset, { signal });
+    for (const key of ['city', 'street']) field(form, key)?.addEventListener('input', () => {
+      if (input.current?.value) clear();
+      else reset();
+    }, { signal });
     input.current!.addEventListener('change', () => { if (!input.current?.value) reset(); }, { signal });
     return () => events.abort();
   }, [form]);
   useLayoutEffect(() => { if (message) enter(note.current); }, [message]);
-  const parseLine = () => apply(parse(input.current!.value));
-  return <AddressPaste {...{ message, note, offline }} onParse={parseLine} input={{
+  return <AddressPaste {...{ message, note, offline }} input={{
     ref: input,
     onInput(event) {
       validatePaste(event.currentTarget);
@@ -177,7 +177,7 @@ function AddressLine({ form, fields, refresh, ref }: Paste) {
     onKeyDownCapture(event) {
       if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.currentTarget.hasAttribute('aria-activedescendant')) return;
       event.preventDefault();
-      parseLine();
+      apply(parse(event.currentTarget.value));
     }
   }} />;
 }

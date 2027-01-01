@@ -9,6 +9,9 @@ function entry(src, nonce) {
   const {html} = require('./view').helpers;
   return html`<script src="${src}" nonce="${nonce}" defer></script>`;
 }
+function addressScripts(nonce) {
+  return ['/deskAddress.js?v=2', '/deliveryCheckout.js?v=3', '/shopCheckout.js'].map(src => entry(src, nonce));
+}
 function scripts(src, nonce) {
   const {html} = require('./view').helpers;
   return html`${entry('/uiRuntime.js', nonce)}
@@ -23,4 +26,4 @@ function workspace(body,nonce) {
   return body.replace(/<script src="\/uiRuntime\.js"(?: nonce="[\w-]+")? defer(?:="")?><\/script>/g,'')
     .replace('<head>','<head>'+head);
 }
-module.exports = {read, entry, scripts, workspace};
+module.exports = {read, entry, scripts, addressScripts, workspace};

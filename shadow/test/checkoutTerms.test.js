@@ -41,7 +41,7 @@ test('При правке адреса сохраняются введённые
   const html=render({method:'pickup',point:'1',addr:saved.id,addr_edit:'1',intercom:'0023',addr_note:'<у ворот>'});
   assert.match(field(html,'addr_edit'),/value="1"/);
   assert.match(field(html,'intercom'),/value="0023"/);
-  assert.match(field(html,'addr_note'),/value="&lt;у ворот&gt;"/);
+  assert.match(html,/<textarea name="addr_note"[^>]*>&lt;у ворот&gt;<\/textarea>/);
   assert.match(field(html,'method',true),/value="pickup"/);
   const point=field(html,'point',true);
   assert.match(point,/value="1"/);

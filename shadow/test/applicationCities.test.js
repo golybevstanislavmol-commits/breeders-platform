@@ -33,6 +33,7 @@ test('Названия помещаются в поле города и оста
 
 test('Поиск города без ё и дефисов, с приоритетом точного совпадения',()=>{
   const fields=require('../applicationChoices'),index=fields.index(cities);
+  assert.deepEqual(fields.suggest(index,''),index.slice(0,8));
   for(const city of cities)assert.equal(fields.shortText(city),city);
   for(const [query,expected] of [['орел','Орёл'],['Санкт Пет','Санкт-Петербург'],['Москва','Москва']]){
     assert.equal(fields.suggest(index,query)[0].name,expected);

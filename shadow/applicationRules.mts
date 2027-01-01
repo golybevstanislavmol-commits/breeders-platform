@@ -33,6 +33,8 @@ export function index(entries: Entry[], type?: Pet): Item[] {
   });
 }
 
+const alphabet = new Intl.Collator('ru');
+
 export function suggest(entries: Item[], query: string, type?: string, chosen: string[] = []) {
   const q = key(query);
   const skip = new Set(chosen.map(key));
@@ -46,5 +48,9 @@ export function suggest(entries: Item[], query: string, type?: string, chosen: s
       keys.some(k => k.startsWith(q)) ? 2 : keys.some(k => k.includes(q)) ? 3 : -1;
     if (rank >= 0) buckets[rank]!.push(item);
   }
-  return buckets.flat().slice(0, 8);
+  // Cities keep their curated shortlist. The breed directory is browsable
+  // even when the applicant hasn't typed a search term.
+  if (!entries[0]?.type) return buckets.flat().slice(0, 8);
+  for (const bucket of buckets) bucket.sort((a, b) => alphabet.compare(a.name, b.name));
+  return buckets.flat();
 }

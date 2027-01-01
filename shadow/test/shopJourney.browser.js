@@ -37,11 +37,12 @@ async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
     login:async(phone,pw)=>phone.replace(/\D/g,'')==='79990000001'&&pw===adminPassword?owner:null,
     current:async identity=>identity.id===owner.id&&identity.epoch===owner.epoch
   };
+  const hints=new Map();
   let server;
   async function restart(){
     const port=server?.address().port||0;
     if(server)await new Promise(resolve=>{server.close(resolve);server.closeAllConnections()});
-    server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk,suggest:async()=>({choices:[]})});
+    server=web({store,catalog:()=>snapshot,status:()=>({}),access,desk,suggest:async({street})=>({choices:hints.get(street)||[]})});
     await new Promise(resolve=>server.listen(port,'127.0.0.1',resolve));
   }
   await restart();
@@ -85,7 +86,7 @@ async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
     await page.locator(admin?'[data-home=admin]':start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
     return {page,press,errors};
   }
-  return {login,origin,restart,store};
+  return {login,origin,restart,store,hints};
 }
 
 test('Один интерфейс и переходы в кабинетах всех шести ролей',async t=>{
@@ -274,13 +275,13 @@ async function completeCheckout({page,origin,mobile,press}){
   assert.ok(await form.locator('[name=point][value="0"]').isChecked());
   await method('delivery');
   assert.ok(!(await values()).includes('point'));
-  const address=form.locator('#df-full-address'),parse=form.locator('#df-parse-address');
+  const address=form.locator('#df-full-address');
   await address.fill('Москва, ул. Тестовая');
-  await press(parse);
+  await address.press('Enter');
   assert.match(await form.locator('#df-address-result').innerText(),/Проверьте/);
   assert.equal(await field('street').inputValue(),'');
   await address.fill('Москва, ул. Тестовая, д. 7, кв. 12, подъезд 2, этаж 3, домофон 007');
-  await press(parse);
+  await address.press('Enter');
   const parts={city:'Москва',street:'ул. Тестовая, д. 7',flat:'12',entrance:'2',floor:'3',intercom:'007'};
   for(const [name,expected] of Object.entries(parts))assert.equal(await field(name).inputValue(),expected);
   assert.equal(await address.inputValue(),'');
@@ -783,8 +784,9 @@ test('Клиент видит цену и рейсы без служебных �
   await page.goto(origin+'/checkout');
   const form=page.locator('form[data-shop]');
   const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
-  await form.locator('#df-full-address').fill('Казань, ул. Мира, 12, кв. 35, домофон 777');
-  await press(form.locator('#df-parse-address'));
+  const line=form.locator('#df-full-address[role=combobox]');
+  await line.fill('Казань, ул. Мира, 12, кв. 35, домофон 777');
+  await line.press('Enter');
   const response=await next;
   const query=new URLSearchParams(response.request().postData());
   assert.deepEqual([...query.keys()].sort(),['city','goods','street','token']);
@@ -839,13 +841,15 @@ test('Клиент видит цену и рейсы без служебных �
   assert.deepEqual(errors,[]);
 });
 
-test('Адресная книга в оформлении · выбор, тариф, новый адрес и сохранение правок после ошибки',async t=>{
+test('Адресная книга в оформлении и кабинете · подсказки, комментарий, тариф и сохранение правок после ошибки',async t=>{
   const zones={enabled:true,zones:[{active:true,id:'kzn',name:'Первый',warehouse:'Москва',
     include:['Казань'],price:125.25,min:100,freeFrom:2000,days:[1,4]},
     {active:true,id:'msk',name:'Второй',warehouse:'Москва',include:['Москва'],price:75,min:100,days:[2,5]}]};
-  const {login,origin}=await shop(t,zones);
+  const {login,origin,hints}=await shop(t,zones);
   const first={city:'Казань',street:'ул. Мира, 12',flat:'31',entrance:'1',floor:'3',intercom:'73517'};
   const second={city:'Москва',street:'ул. Новая, 8',flat:'42',entrance:'2',floor:'4',intercom:'66824'};
+  const note='Позвонить за 10 минут.\nВойти через арку.';
+  for(const house of [6,8])hints.set('Москва, Новая, '+house,[{city:'Москва',street:'ул. Новая, '+house,hasHouse:true}]);
   for(const role of ['owner','breeder'])for(const mobile of [true,false])await t.test(
     role+' · '+(mobile?'390 touch':'1440 desktop'),async t=>{
     const {page,press,errors}=await login(t,role,mobile);
@@ -872,15 +876,43 @@ test('Адресная книга в оформлении · выбор, тар�
       assert.equal(new URL(page.url()).pathname,'/profile/addresses');
       await fits();
     };
-    for(const address of [{...second,label:'Офис',intercom:''},{...first,label:'Дом'}]){
-      await press(book.locator('.ll-address-add summary'));
+    const comment=edit.locator('textarea[name=note]'),full=edit.locator('#df-full-address[role=combobox]');
+    const checkEditor=async (line,noteField)=>{
+      assert.ok(await line.evaluate(el=>!el.form.querySelector('#df-parse-address') &&
+        el.offsetWidth>=el.closest('[data-address-line]').clientWidth*.95));
+      assert.ok(await noteField.evaluate(el=>el.offsetWidth>=el.closest('.ll-address-edit,#df-address-editor').clientWidth*.83 &&
+        el.offsetHeight>el.form.elements.street.offsetHeight*1.5));
+    };
+    const officeHint=async house=>{
+      const query='Москва, Новая, '+house;
+      const pending=page.waitForRequest(checkout+'/addresses/suggest');
+      await full.fill(query+', кв. 42, подъезд 2, этаж 4, домофон 66824');
+      const params=new URLSearchParams((await pending).postData());
+      assert.deepEqual([...params.keys()].sort(),['city','street','token']);
+      assert.equal(params.get('city'),'');
+      assert.equal(params.get('street'),query);
+      await press(edit.getByRole('option',{name:'Москва, ул. Новая, '+house}));
+      assert.equal(await full.inputValue(),'');
+      assert.equal(await comment.inputValue(),note);
+      for(const [key,value] of Object.entries({...second,street:'ул. Новая, '+house}))
+        assert.equal(await edit.locator('[name='+key+']').inputValue(),value,key);
       await fits();
-      for(const [key,v] of Object.entries(address))await edit.locator('[name='+key+']').fill(v);
-      await action(edit,'create');
-    }
+    };
+    await press(book.locator('.ll-address-add summary'));
+    await checkEditor(full,comment);
+    await edit.locator('[name=label]').fill('Офис');
+    await comment.fill(note);
+    await officeHint(6);
+    await action(edit,'create');
+    await press(book.locator('.ll-address-add summary'));
+    await edit.locator('[name=label]').fill('Дом');
+    await full.fill('Казань, ул. Мира, 12, кв. 31, подъезд 1, этаж 3, домофон 73517');
+    await full.press('Enter');
+    await action(edit,'create');
     assert.equal(await rows.count(),2);
     await action(rows.first(),'edit');
-    await edit.locator('[name=intercom]').fill(second.intercom);
+    assert.equal(await comment.inputValue(),note);
+    await officeHint(8);
     await action(edit,'save');
     await action(rows.last(),'primary');
     assert.match(await rows.first().textContent(),/Дом.*Основной/);
@@ -916,21 +948,23 @@ test('Адресная книга в оформлении · выбор, тар�
     // A different radio is temporarily active while editing. After cancel,
     // both submitted data and courier fee must belong to the original one.
     await change(office);
+    const line=form.locator('#df-full-address[role=combobox]');
+    await checkEditor(line,form.locator('textarea[name=addr_note]'));
+    await check({...second,addr_note:note},office,true);
     await field('flat').fill('77');
     await fee('75');
     await press(form.locator('[data-address-cancel]'));
-    await check(first,home);
+    await check({...first,addr_note:''},home);
     await fee('125.25');
-    const line=form.locator('#df-full-address');
     await choose('new');
     await line.fill('Не разобрали, кв. 27, домофон 56239');
     await choose(office);
     await fee('75');
-    await check(second,office);
+    await check({...second,addr_note:note},office);
     assert.equal(await line.inputValue(),'');
     assert.ok(await line.evaluate(n=>n.validity.valid));
     await choose('new');
-    const empty={city:'Москва',street:'',flat:'',entrance:'',floor:'',intercom:''};
+    const empty={city:'Москва',street:'',flat:'',entrance:'',floor:'',intercom:'',addr_note:''};
     await check(empty,'new');
     assert.ok(await form.locator('.df-submit').isDisabled());
     await page.locator('.shop-city select').selectOption('СПБ');
@@ -940,8 +974,8 @@ test('Адресная книга в оформлении · выбор, тар�
     await field('flat').fill('55');
     await field('intercom').fill('81374');
     await field('addr_label').fill('Офис на Новой');
-    await field('addr_note').fill('Вход со двора');
-    const edited={...second,flat:'55',intercom:'81374',addr_label:'Офис на Новой',addr_note:'Вход со двора'};
+    const edited={...second,flat:'55',intercom:'81374',addr_label:'Офис на Новой',addr_note:'Вход со двора.\nСправа от ворот.'};
+    await field('addr_note').fill(edited.addr_note);
     await page.locator('.shop-city select').selectOption('Варшавка');
     await page.getByRole('status').filter({hasText:'Москва · Остатки обновлены'}).waitFor();
     await fee('75');
@@ -998,7 +1032,7 @@ test('Адресная книга в оформлении · выбор, тар�
     await check({...second,flat:'55',intercom:'81374'},office);
     await choose('new');
     await line.fill('Казань, ул. Мира, 12, кв. 31, подъезд 1, этаж 3, домофон 73517');
-    await press(form.locator('#df-parse-address'));
+    await line.press('Enter');
     await fee('125.25');
     await check(first,'new');
     assert.doesNotMatch(requests.join(' '),/73517|66824|81374|56239|intercom|flat|entrance|floor|email|example.invalid|addr_note|addr_label/);
@@ -1258,8 +1292,9 @@ test('Товар без цены в заказе с доставкой. Все �
       const form=page.locator('form[data-shop]');
       await form.waitFor();
       const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
-      await form.locator('#df-full-address').fill('Казань, ул. Мира, 12');
-      await press(form.locator('#df-parse-address'));
+      const line=form.locator('#df-full-address[role=combobox]');
+      await line.fill('Казань, ул. Мира, 12');
+      await line.press('Enter');
       const {quote}=await (await next).json();
       assert.equal(quote.belowMinimum,true);
       await form.locator('.dc-days [name=suggested_date]:checked').waitFor({state:'attached'});

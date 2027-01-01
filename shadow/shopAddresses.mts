@@ -51,8 +51,11 @@ export function uniqueAddresses<T extends DestinationParts>(items: readonly T[])
 export function read(values: Values, legacy = false): BookAddress | null {
   const result: BookAddress = { label: '', city: '', street: '', flat: '', entrance: '', floor: '', intercom: '', note: '' };
   for (const [k, , max] of fields) {
-    const value = clean(values[k]);
-    if (required(k) && !value && !(legacy && k === 'city') || value.length > max || /[<>\x00-\x1f]/.test(value)) return null;
+    const raw = clean(values[k]);
+    // Native form submissions use CRLF for a single textarea line break.
+    const value = k === 'note' ? raw.replace(/\r\n?/g, '\n') : raw;
+    if (required(k) && !value && !(legacy && k === 'city') || value.length > max) return null;
+    if (/[<>\x00-\x1f]/.test(k === 'note' ? value.replaceAll('\n', '') : value)) return null;
     result[k] = value;
   }
   return result;
@@ -158,6 +161,6 @@ export function sectionProps(profile: { personal: Required<AddressBook>; token: 
   const { addresses: list, addressVersion } = profile.personal;
   return {
     path, token: profile.token, addressVersion, list, form, remove, error,
-    canAdd: list.length < limit, fields: fields.map(([key, label, max]) => ({ key, label, max, required: required(key) }))
+    canAdd: list.length < limit, fields: deliveryFields
   };
 }

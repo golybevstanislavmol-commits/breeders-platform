@@ -29,8 +29,11 @@ export function ApplicationPicker({ name, initial, entries, required = true, dis
   const combined = multiple ? combine(chosen, query) : '';
   const options = useMemo<Choice[]>(() => {
     if (!ready) return [];
+    // The directory and chosen names are already valid. Only check the
+    // remaining space instead of re-parsing the whole list per option.
+    const remaining = limit - (chosen.length ? chosen.join(', ').length + 2 : 0);
     const rows: Choice[] = suggest(entries, query, pet, chosen)
-      .filter(item => !multiple || combine(chosen, item.name));
+      .filter(item => !multiple || item.name.length <= remaining);
     if (multiple && query && breeds(query) && combined &&
         ![...chosen, ...rows.map(row => row.name)].some(text => key(text) === key(query)))
       rows.push({ name: query, custom: true });

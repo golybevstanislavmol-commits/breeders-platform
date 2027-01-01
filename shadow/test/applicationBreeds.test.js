@@ -49,3 +49,19 @@ test('Подбор учитывает питомца, псевдонимы и у
   assert.equal(names('BEAGLE','both')[0],'Бигль');
   assert.ok(names('корги','dog').includes('Вельш-корги-пемброк'));
 });
+
+test('Все породы доступны по алфавиту, а результаты поиска по породам не обрезаются',()=>{
+  const fields=require('../applicationChoices');
+  const all=Object.entries(breeds).flatMap(([type,rows])=>fields.index(rows,type));
+  const names=rows=>rows.map(row=>row.name);
+  for(const pet of ['cat','dog','both',undefined]){
+    const expected=names(all.filter(row=>!pet||pet==='both'||row.type===pet)).sort((a,b)=>a.localeCompare(b,'ru'));
+    assert.deepEqual(names(fields.suggest(all,'',pet)),expected);
+  }
+  const terriers=fields.suggest(all,'терьер','dog',['Йоркширский терьер']);
+  assert.ok(terriers.length>8);
+  assert.ok(!names(terriers).includes('Йоркширский терьер'));
+  for(const item of all.filter(row=>row.type==='dog'&&row.name!=='Йоркширский терьер'&&row.keys.some(k=>k.includes('терьер'))))
+    assert.ok(terriers.includes(item),item.name);
+  assert.equal(fields.suggest(all,'пудель','dog')[0].name,'Пудель');
+});

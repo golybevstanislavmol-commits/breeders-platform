@@ -551,6 +551,17 @@ test('Почта покупателя сохраняется только пос
   assert.doesNotMatch((await go('/purchases')).body,/example\.invalid/i);
 });
 
+test('Переносы строк в комментарии адреса учитываются как один символ, остальные поля однострочные',()=>{
+  const {read}=require('../shopAddresses.mts');
+  const home={city:'Москва',street:'Тестовая, 1'};
+  const text='я'.repeat(298);
+  assert.equal(read({...home,note:text+'\r\nБ'}).note,text+'\nБ');
+  assert.equal(read({...home,note:text+'\r\nБВ'}),null);
+  for(const note of ['а\n<б>','а\tб','а\0б'])assert.equal(read({...home,note}),null);
+  for(const key of ['label','city','street','flat','entrance','floor','intercom'])
+    assert.equal(read({...home,[key]:'а\nб'}),null,key);
+});
+
 test('При оформлении адрес выбирается из личной книги, изменения записываются только с успешным заказом',async()=>{
   const book=require('../shopAddresses.mts');
   const {go,ctx,session,add,review,purchases}=fixture();

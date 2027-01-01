@@ -78,6 +78,14 @@ test('Кабинет заводчика · адреса из истории и �
     await firstBreeds.fill('Сибирская, мейн кун');
     await press(button('Добавить название'));
     await second.fill('Морская звезда');
+    const size='Лунный свет; Морская звезда'.length;
+    assert.equal(await page.locator('.ll-name-actions small').innerText(),`Названия питомников · ${size} из 150 символов`);
+    await press(secondBreeds);
+    const directory=page.locator('#kennelBreeds1-options');
+    await directory.waitFor();
+    assert.equal(await directory.getByRole('option').count(),Object.values(require('../applicationBreeds')).flat().length);
+    await secondBreeds.press('ArrowUp');
+    assert.ok(await directory.evaluate(el=>el.scrollTop>0&&el.lastElementChild.ariaSelected==='true'));
     await secondBreeds.fill('Бигль, бигль');
     await press(button('Добавить название'));
     await page.locator('input[name=kennelExtra2]').fill('лунныйсвет');

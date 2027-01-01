@@ -10,6 +10,7 @@ type Props = {
   kennelBreeds?: KennelBreeds[] | undefined; unassignedBreeds?: string | undefined;
 };
 const limit = 150;
+const namesTooLong = `Сократите названия питомников до ${limit} символов в сумме.`;
 const maxRows = 38;
 
 export function KennelNames({ field, initial, breeds, kennelBreeds, unassignedBreeds }: Props) {
@@ -54,7 +55,7 @@ export function KennelFields({ field, initial, entries }: { field: Field; initia
 
   useLayoutEffect(() => {
     const inputs = names();
-    inputs[0]?.setCustomValidity(tooLong ? 'Сократите список до 150 символов.' : '');
+    inputs[0]?.setCustomValidity(tooLong ? namesTooLong : '');
     if (focus.current === null) return;
     const target = inputs[focus.current];
     focus.current = null;
@@ -113,10 +114,10 @@ export function KennelFields({ field, initial, entries }: { field: Field; initia
           <span aria-hidden="true">+</span> Добавить название
         </button>
         {(full || rows.length > 1) && <small className={tooLong ? 'df-warning' : undefined}>
-          {size} из {limit}
+          Названия питомников · {size} из {limit} символов
         </small>}
       </div>
-      {tooLong && <small role="alert">Сократите список до 150 символов.</small>}
+      {tooLong && <small role="alert">{namesTooLong}</small>}
     </>}
   </div>;
 }

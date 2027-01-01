@@ -4,7 +4,7 @@ import { Icon, type Icons } from './Icon';
 import { EmailField, type EmailFieldProps } from './Legal';
 import { ProductThumb } from './ProductThumb';
 import { ShopQuantity } from './ShopQuantity';
-import { addressLine, CustomerTerms, type CustomerTermsProps } from './CheckoutTerms';
+import { addressLine, CustomerAddressFields, CustomerTerms, type CheckoutRules, type CustomerTermsProps } from './CheckoutTerms';
 
 type Markup = { content: string };
 type City = {
@@ -14,7 +14,7 @@ type City = {
 type Address = Record<string, string | undefined>;
 export type Book = {
   token: string; addressVersion: string; path: string; list: Address[];
-  fields: { key: string; label: string; max: number; required: boolean }[];
+  fields: CheckoutRules['fields'];
   canAdd: boolean; form?: Address; remove?: Address; error?: string;
 };
 
@@ -34,17 +34,23 @@ function CityPicker({ paths, token, returnTo, current, warehouses }: City) {
   </form>;
 }
 
+function AddressStyles() {
+  return <>
+    <link rel="stylesheet" href="/deskForm.css?v=25" />
+    <link rel="stylesheet" href="/deliveryCheckout.css?v=2" />
+  </>;
+}
+
 export function AddressBook({ token, addressVersion, path, fields, list, canAdd, form, remove, error }: Book) {
   const hidden = (id?: string) => <>
     <Hidden name="token" value={token} /><Hidden name="addressVersion" value={addressVersion} />
     {id && <Hidden name="id" value={id} />}
   </>;
   const cancel = <button className="quiet" formNoValidate name="action" value="address-cancel">Отмена</button>;
-  const editor = (a: Address) => <form className="panel ll-address-edit" method="post" action={path} autoComplete="off">
+  const editor = (a: Address) => <form className="panel ll-address-edit" method="post" action={path} autoComplete="off" data-base="/checkout">
+    <AddressStyles />
     {hidden(a.id)}
-    <div className="ll-address-fields">{fields.map(({ key, label, max, required }) =>
-      <label key={key}>{label}<input name={key} defaultValue={a[key] || ''} maxLength={max} required={required}
-        placeholder={key === 'label' ? 'Например, дом или работа' : undefined} /></label>)}</div>
+    <CustomerAddressFields fields={fields} address={a} profile />
     {list.length > 0 && list[0]?.id !== a.id && <label className="ll-address-default">
       <input type="checkbox" name="primary" value="1" defaultChecked={a.primary === '1'} /> Сделать основным</label>}
     <div className="ll-address-buttons">
@@ -208,8 +214,7 @@ function Contacts({ email, comment }: Checkout) {
 function CheckoutForm(props: Checkout) {
   const { token, kind, orderKey, goods, delivery, free, count, total, pending, working, sections } = props;
   return <>
-    <link rel="stylesheet" href="/deskForm.css?v=25" />
-    <link rel="stylesheet" href="/deliveryCheckout.css?v=2" />
+    <AddressStyles />
     <link rel="stylesheet" href="/deskTheme.css?v=3" />
     <div className="shadow-desk">
       <form method="post" action="/checkout" className="df" data-shop="" data-base="/checkout" autoComplete="off"

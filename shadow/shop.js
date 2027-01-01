@@ -194,8 +194,8 @@ function checkoutView({cart,kind,token,quote,values={},addresses=[],addressCity,
     points,values,rules:require('./checkoutTerms.mts')};
   const view=screen({screen:'checkout',...summary(cart,kind,false),token,delivery,free:settings.free_from??'',
     sections,goods:cart.total/100,orderKey:quote.key,email:mail.fieldProps(email),comment:values.comment||'',working});
-  const scripts=['/deskPhone.js?v=2','/deskAddress.js?v=2','/deliveryCheckout.js?v=3','/shopCheckout.js'];
-  return html`${view}${nonce&&scripts.map(src=>require('./uiAssets').entry(src,nonce))}`;
+  const assets=require('./uiAssets');
+  return html`${view}${nonce&&assets.entry('/deskPhone.js?v=2',nonce)}${nonce&&assets.addressScripts(nonce)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));

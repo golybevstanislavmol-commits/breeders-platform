@@ -52,8 +52,8 @@ function restore(form: Form, old: Form) {
     const city = input(old, 'city');
     const useDefault = id === 'new' && !city.dataset.edited && (parsed?.city ?? city.value) === cityOf(old)
       && !line.trim() && ![...old.querySelectorAll<HTMLInputElement>('.df-addr input:not([name=city])')].some(el => el.value.trim());
-    for (const el of old.querySelectorAll<HTMLInputElement>('#df-address-editor input[name],[name=addr_edit]')) {
-      const target = input(form, el.name);
+    for (const el of old.querySelectorAll<Control>('#df-address-editor [name],[name=addr_edit]')) {
+      const target = form.querySelector<Control>('[name="' + el.name + '"]');
       if (!target) continue;
       const value = el.name === 'city' || el.name === 'street' ? parsed?.[el.name] : undefined;
       target.value = el === city && useDefault ? cityOf(form) : value ?? el.value;
@@ -98,19 +98,18 @@ function read<T>(form: Form, path: string, parts: Record<string, string>, signal
   });
 }
 
-function connect(form: Form, refresh: Refresh) {
-  common.deskPhone?.bind(form);
+function connectAddress(form: Form, refresh: Refresh) {
   const fields = common.checkoutAddress?.(form);
   const line = common.deskAddress?.(form, fields, refresh);
   const hints = common.deliveryAddress;
-  const dynamic = !!form.querySelector('[data-delivery-checkout]');
   let close: ReturnType<Common['deliveryAddress']['suggestions']> | undefined;
   if (line && hints) {
     const city = input(form, 'city'), street = input(form, 'street');
     close = hints.suggestions(city, street, refresh, fields, line, {
+      offline: line.offline,
       async search(_input, signal, parts) {
-        const result = await read<{choices: Choice[]}>(form, '/addresses/suggest', parts, signal);
-        return {suggestions: result.choices};
+        const result = await read<{choices: Choice[]; offline?: boolean}>(form, '/addresses/suggest', parts, signal);
+        return {suggestions: result.choices, offline: !!result.offline};
       }
     });
     if (line.input.value) line.input.dispatchEvent(new Event('input'));
@@ -118,6 +117,14 @@ function connect(form: Form, refresh: Refresh) {
       if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
     });
   }
+  return {fields, line, close};
+}
+
+function connect(form: Form, refresh: Refresh) {
+  common.deskPhone?.bind(form);
+  const {fields, line, close} = connectAddress(form, refresh);
+  const hints = common.deliveryAddress;
+  const dynamic = !!form.querySelector('[data-delivery-checkout]');
   const calculator = dynamic ? common.deliveryCheckout?.(form, refresh, fields, line, async (data, job) => {
     const timer = setTimeout(() => job.abort(), 15000);
     try {
@@ -166,7 +173,7 @@ function loadAddress(checkout: Checkout, radio: HTMLInputElement, editing: boole
   input(form, 'addr_edit').value = editing ? '1' : '0';
   delete input(form, 'city').dataset.edited;
   for (const choice of form.querySelectorAll<HTMLInputElement>('[data-missing-city]')) choice.disabled = choice !== radio;
-  for (const el of form.querySelectorAll<HTMLInputElement>('#df-address-editor input[name]')) el.value = values[el.name] || '';
+  for (const el of form.querySelectorAll<Control>('#df-address-editor [name]')) el.value = values[el.name] || '';
   line?.clear();
   fields?.load();
 }
@@ -347,6 +354,9 @@ function mount(form: Form | null, old?: Form) {
   });
   refresh();
 }
+
+const editor = document.querySelector<Form>('form.ll-address-edit');
+if (editor) connectAddress(editor, () => {});
 
 Object.assign(window, {shopCheckout: mount});
 mount(document.querySelector<Form>('form.df[data-shop]'));

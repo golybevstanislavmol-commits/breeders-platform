@@ -23,7 +23,7 @@ test('Подсказки адреса в заказе не подменяют п
       <div id="dc-suggestions">Товары</div>
       <form><label>Город<input name="city" maxlength="80"></label>
         <label>Улица<input name="street" maxlength="200" value="15"></label>
-        <div class="df-address-paste"><label>Строка<input id="df-full-address"></label></div>
+        <label>Строка<input id="df-full-address"></label>
       </form>`);
     for(const entry of ['runtime','delivery'])await page.addScriptTag({content:read(entry)});
     await page.evaluate(()=>{
@@ -136,7 +136,7 @@ test('Присоединение React сохраняет начатый вво�
     assert.equal(await input.inputValue(),'');
     assert.equal(await page.locator('[name=intercom]').inputValue(),'123');
     assert.equal(await page.locator('[name=flat]').inputValue(),'5');
-    assert.equal(await page.locator('#df-parse-address').count(),1);
+    assert.equal(await page.locator('#df-parse-address').count(),0);
     assert.deepEqual(errors,[]);
   });
 });

@@ -148,8 +148,7 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     close();
     const initial = text(input);
     if (initial.length < 2) return;
-    if (input === oneLine?.input) input.closest('.df-address-paste')?.append(list);
-    else input.closest('label')?.after(list);
+    input.closest('label')?.after(list);
     const parts = input === oneLine?.input ? { city: '', street: initial } : {
       city: toHouse(fields?.read().city ?? city.value), street: input === city ? '' : toHouse(street.value)
     };

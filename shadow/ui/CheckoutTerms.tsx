@@ -75,6 +75,18 @@ function AddressInputs({ fields, address }: { fields: CheckoutRules['fields']; a
   </>;
 }
 
+export function CustomerAddressFields({ fields, address, profile = false }: {
+  fields: CheckoutRules['fields']; address: Address; profile?: boolean;
+}) {
+  return <>
+    <label>Название адреса<input name={profile ? 'label' : 'addr_label'} maxLength={40} placeholder="Дом, питомник или работа"
+      defaultValue={address.addr_label ?? address.label ?? ''} /></label>
+    <AddressInputs fields={fields} address={address} />
+    <label>Комментарий к адресу<textarea name={profile ? 'note' : 'addr_note'} rows={4} maxLength={300}
+      placeholder="Например, вход со двора" defaultValue={address.addr_note ?? address.note ?? ''} /></label>
+  </>;
+}
+
 function DestinationsForm({ book, fields, values }: { book: Destinations; fields: CheckoutRules['fields']; values: Address }) {
   const { addresses = [], addressVersion, addressCity } = book;
   const selected = addresses.find(a => a.id === values.addr);
@@ -109,11 +121,7 @@ function DestinationsForm({ book, fields, values }: { book: Destinations; fields
     </div>
     <fieldset id="df-address-editor" hidden={!!selected && !editing}>
       <b data-address-heading="" hidden={!editing}>Изменить адрес</b>
-      <label>Название адреса<input name="addr_label" maxLength={40} placeholder="Дом, питомник или работа"
-        defaultValue={current.addr_label ?? current.label ?? ''} /></label>
-      <AddressInputs fields={fields} address={current} />
-      <label>Комментарий к адресу<input name="addr_note" maxLength={300} placeholder="Например, вход со двора"
-        defaultValue={current.addr_note ?? current.note ?? ''} /></label>
+      <CustomerAddressFields fields={fields} address={current} />
       <small data-address-info="">Адрес сохранится после оформления заказа.</small>
       <div className="df-row" data-address-actions="" hidden={!editing && !addresses.some(a => a.city)}>
         <button type="button" className="df-link" data-address-cancel="">Отмена</button>

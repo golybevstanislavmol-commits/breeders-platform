@@ -93,6 +93,28 @@ function account(role){
   return {profile,render};
 }
 
+test('Для всех ролей выход доступен только в кабинете, шапка без подписи роли',()=>{
+  const roles=require('../roles');
+  for(const role of roles.names){
+    const {profile,render}=account(role);
+    const body=render();
+    const other=roles.staff(role)?require('../view').list({status:{},rows:[],total:0,role,token:profile.token}):
+      fixture(role).go(role==='applicant'?'/club':'/profile').body;
+    for(const page of [body,other]){
+      const header=page.match(/<header\b[^]*?<\/header>/)?.[0];
+      assert.ok(header&&!header.includes(roles.title(role)),role);
+      assert.doesNotMatch(header,/ll-who|ll-exit|\/logout|Выйти/,role);
+    }
+    assert.doesNotMatch(other,/\/logout/,role);
+    assert.equal(body.match(/action="\/logout"/g)?.length,1,role);
+    const main=body.match(/<main\b[^]*?<\/main>/)?.[0];
+    const form=main?.match(/<form\b[^>]*action="\/logout"[^>]*>[^]*?<\/form>/)?.[0];
+    assert.ok(form?.includes('method="post"')&&form.includes('name="token" value="'+profile.token+'"'),role);
+    assert.match(form,/<button\b[^>]*>[^]*?Выйти\s*<\/button>/,role);
+    assert.doesNotMatch(form,/<(?:form|button)\b[^>]*\b(?:hidden|disabled)\b/,role);
+  }
+});
+
 test('В кабинете каждой роли один набор действий и заказов для любой ширины',()=>{
   const roles=require('../roles');
   for(const role of roles.names){

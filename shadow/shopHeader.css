@@ -1,8 +1,6 @@
-/* The catalogue updates the header with each fragment. Other pages keep
-   the same header outside main. Do not constrain their content or trap the
-   sticky administrator toolbar inside a short wrapper. */
+/* The catalogue replaces the buyer header with each fragment. */
 .ll-shop-head{display:contents;--shop-width:calc(100% - 32px)}
-.ll-shop-head :is(.ll-head,.ll-preview-bar){width:var(--shop-width);margin-inline:auto}
+.ll-shop-head .ll-head{width:var(--shop-width);margin-inline:auto}
 :is(#ll-catalog,.ll-shop-head){
   --dc-ink:var(--deep,#174363);--dc-accent:var(--accent,#126e9f);--dc-line:var(--line,#d9eaf3);
   --dc-soft:var(--soft,#eaf6fc);
@@ -10,9 +8,9 @@
 }
 :is(#ll-catalog,.ll-shop-head) [hidden]{display:none!important}
 :is(#ll-catalog,.ll-shop-head) :is(a,button){transition:background-color .13s,color .13s,border-color .13s}
-:is(#ll-catalog,.ll-shop-head) a:not(:where(.ll-brand,.ll-nav a,.ll-who)){color:var(--dc-accent);font-weight:650;text-decoration:none}
-:is(#ll-catalog,.ll-shop-head) a:hover:not(:where(.ll-brand,.ll-nav a,.ll-who)){text-decoration:underline}
-:is(#ll-catalog,.ll-shop-head) :is(button,input,select):not(:where(.ll-exit,.ll-preview-bar button)){font-family:inherit;color:inherit;border:1px solid #bcd7eb;background:white;font-weight:520;min-height:0;margin:0}
+:is(#ll-catalog,.ll-shop-head) a:not(:where(.ll-brand,.ll-nav a)){color:var(--dc-accent);font-weight:650;text-decoration:none}
+:is(#ll-catalog,.ll-shop-head) a:hover:not(:where(.ll-brand,.ll-nav a)){text-decoration:underline}
+:is(#ll-catalog,.ll-shop-head) :is(button,input,select){font-family:inherit;color:inherit;border:1px solid #bcd7eb;background:white;font-weight:520;min-height:0;margin:0}
 :is(#ll-catalog,.ll-shop-head) button{cursor:pointer}
 :is(#ll-catalog,.ll-shop-head) button:disabled{cursor:default;opacity:.55}
 :is(#ll-catalog,.ll-shop-head) button:hover:enabled{background:#eef9ff;border-color:#71b4dc}
@@ -20,9 +18,6 @@
 :is(#ll-catalog,.ll-shop-head) :is(select,input[type=search]){height:36px;padding:6px 12px;border-radius:12px;font-size:14px}
 
 :is(#ll-catalog,.ll-shop-head) .ll-head .ll-bar{width:100%}
-:is(#ll-catalog,.ll-shop-head) .ll-preview-bar{margin-bottom:14px}
-:is(#ll-catalog,.ll-shop-head) .ll-preview-bar>div{width:100%}
-:is(#ll-catalog,.ll-shop-head) .ll-preview-bar a{font-weight:680}
 
 .dc-buyer-row{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}
 .dc-buyer-row,#ll-catalog>.dc-top{margin-bottom:16px}
@@ -65,11 +60,8 @@
   html:has(.ll-shop-head,#ll-catalog .dc-buyer-row){scrollbar-gutter:stable}
   .ll-shop-head,.ll-page:has(#ll-catalog .ll-head){--ll-width:min(1310px,100% - 80px)}
   .ll-shop-head{--shop-width:var(--ll-width)}
-  .ll-page:not(:has(.ll-shop-head)) .ll-account-exit{display:none}
-  .ll-account-exit button{display:inline-flex;align-items:center;gap:8px;margin-top:12px}
   :is(#ll-catalog,.ll-shop-head) .ll-head{border-bottom:1px solid var(--dc-line);margin-bottom:17px;--bar-gap:clamp(18px,2.22vw,32px)}
   :is(#ll-catalog,.ll-shop-head) .ll-bar{min-height:92px;gap:var(--bar-gap)}
-  :is(#ll-catalog,.ll-shop-head) .ll-bar>.ll-who,:is(#ll-catalog,.ll-shop-head) .ll-bar>form,
   :is(#ll-catalog,.ll-shop-head) .ll-nav :is([data-section=catalog],[data-section=profile]){display:none}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row{flex:1;flex-wrap:nowrap;min-width:0;gap:var(--bar-gap);margin:0}
   :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{display:block;width:auto;flex:none}
@@ -93,12 +85,13 @@
   :is(#ll-catalog,.ll-shop-head) .ll-nav sup{position:absolute;top:-7px;right:-12px;min-width:18px;line-height:17px;font-size:10px}
 }
 @media(max-width:1023.98px){
-  .ll-account-exit{display:none}
   :is(#ll-catalog,.ll-shop-head) .ll-head .ll-bar{row-gap:0;flex-wrap:wrap}
   :is(#ll-catalog,.ll-shop-head) .ll-head .ll-brand{min-height:58px;flex:1 0 0;max-width:168px}
-  .dc-buyer-row{order:1;flex-basis:100%;gap:4px 10px}
-  .dc-top{order:3;flex-basis:100%}
-  .dc-buyer-row,#ll-catalog>.dc-top{margin-bottom:12px}
+  .ll-bar>.dc-buyer-row{display:contents}
+  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{margin-left:auto;width:min(182px,58%)}
+  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city label{justify-content:flex-end;gap:5px}
+  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city select{flex:0 1 auto;width:auto;field-sizing:content;max-width:calc(100% - 24px);min-height:44px}
+  .dc-top{order:3;flex-basis:100%;margin-bottom:12px}
   #dc-suggestions{max-height:min(59dvh,480px);padding:5px;border-radius:14px}
   :is(#ll-catalog,.ll-shop-head) .dc-option{padding:10px 8px;gap:8px;font-size:14px;line-height:1.3}
   :is(#ll-catalog,.ll-shop-head) .dc-option.dc-smart,:is(#ll-catalog,.ll-shop-head) .dc-all{font-size:14px}
@@ -108,7 +101,6 @@
 }
 @media(max-width:700px){
   .ll-shop-head{--shop-width:calc(100% - 34px)}
-  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{width:150px}
 }
 @media(max-width:570px){
   .ll-shop-head{--shop-width:calc(100% - 30px)}
@@ -120,5 +112,5 @@
 }
 @media(max-width:370px){
   .ll-shop-head{--shop-width:calc(100% - 24px)}
-  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city{width:142px}
+  :is(#ll-catalog,.ll-shop-head) .dc-buyer-row form.shop-city select{font-size:13px;padding-right:0}
 }

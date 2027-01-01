@@ -18,15 +18,14 @@
 .ll-preview-customer form small {width:100%}
 .ll-preview-customer form button {display:flex;align-items:center;justify-content:center;gap:4px;padding:8px 10px;font-size:13px}
 .ll-preview-customer form:has(small) button {flex:1}
-html:has(.ll-preview-bar) {scroll-padding-top:68px}
 .ll-preview-bar {
-  position:sticky;top:0;z-index:10;flex:none;
+  flex:none;width:100%;
   font:600 13px/1.35 var(--ll-font);color:var(--deep);
-  background:var(--soft);border-block:1px solid var(--line)
+  background:var(--soft);border-bottom:1px solid var(--line)
 }
 .ll-preview-bar>div {
-  display:flex;align-items:center;gap:16px;min-height:54px;
-  width:min(1184px,calc(100% - 40px));margin:auto
+  display:flex;align-items:center;gap:16px;min-height:48px;
+  width:var(--ll-width,min(1184px,calc(100% - 40px)));margin:auto
 }
 .ll-preview-bar>div>div {display:grid;min-width:0;margin-right:auto}
 .ll-preview-bar span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:510}

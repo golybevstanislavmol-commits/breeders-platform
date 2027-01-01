@@ -33,7 +33,10 @@ test('Real, waiting and training lists remain distinguishable',()=>{
   assert.match(out,/name="page" value="3"/);
   assert.match(out,/name="q" value="Тестовый покупатель"/);
   assert.doesNotMatch(out.replace('href="/favicon.ico?v=2"',''),/(?:action|href)="[^"]*(?:Тестовый|9000000000|\?)/);
-  assert.equal(out.match(/name="token" value="tk"/g).length,4);
+  assert.doesNotMatch(out,/action="\/logout"/);
+  const forms=out.match(/<form\b[^]*?<\/form>/g);
+  assert.equal(forms.length,3);
+  for(const form of forms)assert.match(form,/name="token" value="tk"/);
 });
 test('Order shows source identity, item, price after points, history and local draft separately',()=>{
   const row={...sample,training:true,draft:{status:'shipped',total:'425',note:'Локальная заметка'}};

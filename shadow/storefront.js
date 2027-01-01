@@ -231,11 +231,11 @@ function searchTools({kind,city,warehouseId},q=''){
   return html`<div class="dc-buyer-row" data-warehouse="${warehouseId}">${city}${search}</div>`;
 }
 function searchBox(ctx,q){
-  const {kind,profile,token,snapshot}=ctx;
+  const {kind,profile,snapshot}=ctx;
   if(!hasShopHeader(ctx))return searchTools({kind},q);
   const counts=shop.counts(profile,snapshot);
   const tools=searchTools(ctx,q);
-  return require('./view').helpers.header(kind,token,ctx.favoritesPage?'favorites':'catalog',counts,tools);
+  return require('./view').helpers.header(kind,ctx.favoritesPage?'favorites':'catalog',counts,tools);
 }
 function suggestions({snapshot,kind,query,priceOf,stocks,warehouse,warehouseId}){
   const q=(query.get('q')||'').trim().slice(0,100);

@@ -113,6 +113,7 @@ function customer(store,session,history,snapshot){
 // endpoints and permissions are the same as for a direct login to the role.
 function decorate(body,session){
   const banner=view.banner({token:session.token,role:session.role,name:session.profile.customerName}).content;
-  return body.replace('</header>',()=>'</header>'+banner);
+  // Outside the replaceable catalogue, once per complete page.
+  return body.replace(/<body(?:\s[^>]*)?>/i,opening=>opening+banner);
 }
 module.exports={handle,customer,decorate};

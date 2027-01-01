@@ -132,11 +132,10 @@ async function checkShopHeader(page,saved=0){
     const links=[...head.querySelectorAll('.ll-nav a')].filter(a=>a.getClientRects().length);
     const logo=head.querySelector('.ll-brand img').getBoundingClientRect();
     if(!logo.width||!logo.height||logo.left<0||logo.right>innerWidth)errors.push('Логотип');
-    const exit=head.querySelector('.ll-exit')?.getBoundingClientRect();
-    if(exit?.height&&exit.top>=logo.bottom)errors.push('Выход перенесён на другую строку');
+    if(head.querySelector('.ll-who,.ll-exit,[action="/logout"]'))errors.push('Роль или выход в шапке');
     if(document.documentElement.scrollWidth>innerWidth)errors.push('Прокрутка по горизонтали');
     const occupied=[logo];
-    for(const el of [...links,...head.querySelectorAll('.ll-who,.ll-exit,.shop-city,.dc-search')]){
+    for(const el of [...links,...head.querySelectorAll('.shop-city,.dc-search')]){
       const box=el.getBoundingClientRect();
       if(!box.width||!box.height)continue;
       if(occupied.some(other=>box.left<other.right-0.5&&box.right>other.left+0.5&&
@@ -165,7 +164,12 @@ async function checkShopHeader(page,saved=0){
   }
   assert.ok(await header.getByRole('combobox',{name:'Город заказа'}).isVisible());
   assert.ok(await header.getByRole('combobox',{name:'Поиск по каталогу'}).isVisible());
-  if(mobile)return;
+  if(mobile){
+    const logo=await header.locator('.ll-brand').boundingBox();
+    const city=await header.locator('.shop-city').boundingBox();
+    assert.ok(Math.abs(logo.y+logo.height/2-city.y-city.height/2)<2,'Город рядом с логотипом');
+    return;
+  }
   const items=header.locator('.ll-brand,.shop-city,.dc-search,.ll-nav a:visible');
   const boxes=await items.evaluateAll(items=>items.map(el=>el.getBoundingClientRect().toJSON()));
   assert.equal(boxes.length,7);
@@ -178,6 +182,11 @@ async function checkShopHeader(page,saved=0){
 }
 
 async function checkCatalogHeader(page,mobile){
+  assert.equal(await page.locator('.ll-preview-bar').count(),1);
+  assert.ok(await page.locator('body > .ll-preview-bar').evaluate(el=>{
+    const header=document.querySelector('.ll-head');
+    return getComputedStyle(el).position==='static'&&el.getBoundingClientRect().bottom<=header.getBoundingClientRect().top+1;
+  }));
   assert.equal(await page.locator('.ll-preview-bar a[href="/preview"]').isVisible(),true);
   assert.equal(await page.locator('.ll-preview-bar button[value="exit"]').isVisible(),true);
   const size=page.viewportSize();

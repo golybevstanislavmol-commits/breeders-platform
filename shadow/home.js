@@ -143,6 +143,9 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
   }
   if(profile.canSetPassword)shortcut.push(['/password','shield-check','Пароль для входа','Задать или изменить пароль']);
   const hasLinks=shortcut.some(Boolean);
+  const logout=profile.token&&html`<form class="ll-account-exit" method="post" action="/logout">
+    ${tokenField(profile.token)}<button type="submit" class="quiet">${icon('log-out',18)} Выйти</button>
+  </form>`;
   return html`<div class="ll-home" data-home="${role}">
     ${profile.passwordSaved&&html`<p class="ll-hint" role="status">Пароль сохранён. На других устройствах потребуется войти заново.</p>`}
     ${partial&&html`<p class="ll-hint" role="status">Часть заказов временно недоступна.</p>`}
@@ -151,12 +154,11 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       <a href="${primary[0]}">${icon(primary[1],22)} ${primary[2]}</a>
     </section>
     <div class="ll-home-columns"><section>${main}</section>
-    ${(hasLinks||profile.contact)&&html`<aside>
+    ${(hasLinks||profile.contact)?html`<aside>
       ${profile.contact&&html`<h2>Ваш менеджер</h2><p>${profile.contact.name}
         ${profile.contact.phone&&html`<br><a href="tel:${profile.contact.phone}">${profile.contact.phone}</a>`}</p>`}
       ${hasLinks&&html`<h2>Быстрый доступ</h2>${links(shortcut)}`}
-      ${roles.shopper(role)&&html`<div class="ll-account-exit">
-        <button class="quiet" form="ll-logout">${icon('log-out',18)} Выйти</button></div>`}</aside>`}</div>
+      ${logout}</aside>`:logout}</div>
   </div>`;
 }
 module.exports={home};

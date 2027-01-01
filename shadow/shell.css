@@ -13,15 +13,13 @@ body:has(.ll-head){font-family:var(--ll-font);background:white;color:var(--ink);
 .ll-head{border:0;position:static;flex:none;padding:0;box-shadow:none}
 .ll-bar,.ll-nav>div{display:flex;align-items:center;gap:12px;width:min(1184px,calc(100% - 40px));margin:auto}
 .ll-bar{min-height:66px}
-.ll-head a,.ll-head .ll-brand,.ll-head .ll-who,.ll-nav a{display:flex;align-items:center;text-decoration:none;color:var(--deep);margin:0;min-height:44px}
+.ll-head a,.ll-head .ll-brand,.ll-nav a{display:flex;align-items:center;text-decoration:none;color:var(--deep);margin:0;min-height:44px}
 .ll-head .ll-brand{width:168px;min-width:0}
 .ll-head .ll-brand img{display:block;width:100%;height:auto}
 .ll-head svg,.ll-nav svg{flex:none}
-.ll-head .ll-who{margin-left:auto;font-size:13px;gap:6px;font-weight:650;text-align:right}
-.ll-who span,.ll-bubble{background:var(--soft);color:var(--accent);display:grid;place-items:center;flex:none;border-radius:50%;height:32px;width:32px}
+.ll-bubble{background:var(--soft);color:var(--accent);display:grid;place-items:center;flex:none;border-radius:50%;height:32px;width:32px}
 .ll-head form{margin:0}
-.ll-head .ll-exit{display:grid;place-items:center;width:40px;height:44px;border:0;padding:0;color:var(--accent);background:transparent}
-.ll-head .ll-exit:hover,.ll-nav a:hover{background:var(--subtle)}
+.ll-nav a:hover{background:var(--subtle)}
 body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .ll-nav{position:fixed;bottom:0;inset-inline:0;height:var(--nav-height);padding:0 0 env(safe-area-inset-bottom,0px);border-top:1px solid var(--line);z-index:12}
 .ll-nav>div{max-width:850px;gap:4px;height:100%;justify-content:space-evenly}
@@ -32,15 +30,11 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .ll-nav sup{position:absolute;top:-2px;right:-4px;min-width:17px;padding:0 4px;line-height:16px;border-radius:12px;background:var(--accent);color:white;border:1px solid white;font-size:10px}
 @media(max-width:700px){
  .ll-bar{width:calc(100% - 32px);min-height:58px;gap:7px}
- .ll-head .ll-who{font-size:12px;max-width:50%;min-width:min-content;overflow-wrap:normal}
- .ll-head .ll-exit{width:32px}
  .ll-nav>div{width:100%;gap:0}
  .ll-nav a{flex-direction:column;gap:2px;letter-spacing:-.15px;font-size:11.5px;min-height:54px}
 }
 @media(max-width:360px){
  .ll-bar{width:calc(100% - 24px);gap:4px}
- .ll-head .ll-who{font-size:11px;gap:4px}
- .ll-who span{width:25px;height:25px}
  .ll-nav a{font-size:10.5px}
  .ll-nav:has([data-section=favorites]) a{font-size:clamp(9px,2.89vw,10.5px)}
 }
@@ -59,7 +53,6 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 }
 
 /* The same navigation is used in the V2 editor and on every role page. */
-.shadow-desk .ll-head form{display:none}
 @media(min-width:1024px){
  :root{--nav-height:0px;--ll-width:min(1344px,100% - 80px)}
  html:has(.ll-head){scroll-padding-bottom:20px}
@@ -87,18 +80,12 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .ll-head .ll-nav a:is(:hover,[aria-current=page]){color:var(--accent)}
  .ll-head .ll-nav:has([data-section=create][aria-current=page]) [data-section=orders]::after,
  .ll-head .ll-nav a[aria-current=page]::after{content:'';position:absolute;bottom:0;left:0;right:0;height:3px;background:currentColor;border-radius:3px}
- .ll-head .ll-who{font-size:14px;gap:10px;line-height:1.25;max-width:175px;min-width:min-content;overflow-wrap:normal;letter-spacing:-.25px}
- .ll-head .ll-who span{width:40px;height:40px}
- .ll-head .ll-who svg,.ll-head .ll-exit svg{width:22px;height:22px}
- .ll-head form,.shadow-desk .ll-head form{display:block;flex:none;margin:0}
- .ll-head .ll-exit{width:32px;border-radius:8px;min-width:0}
 }
 @media(min-width:1024px) and (max-width:1200px){
  .ll-head .ll-bar{gap:12px}
  .ll-head .ll-brand{width:164px}
  .ll-head .ll-nav>div{gap:1.45vw}
  .ll-head .ll-nav a{font-size:14px}
- .ll-head .ll-who{font-size:13px;max-width:168px}
 }
 
 /* Staff order controls shared by all receipts. */

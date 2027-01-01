@@ -108,6 +108,9 @@ for(const alias of [null,'manager','lead'])test(
   };
   await page.goto(origin+base);
   assert.equal(await by('.ll-preview-bar').count(),alias?1:0);
+  assert.equal(await by('.ll-head .ll-who,[action="/logout"]').count(),0);
+  if(alias)assert.ok(await by('body > .ll-preview-bar').evaluate(el=>
+    getComputedStyle(el).position==='static'&&el.getBoundingClientRect().bottom<=document.querySelector('header').getBoundingClientRect().top+1));
   const form=await by('form[data-shadow]').elementHandle();
   assert.equal(await by('#df-amount').innerText().then(s=>s.replace(/\D/g,'')),'0');
   await by('[name=order_manager]').selectOption('7:1');

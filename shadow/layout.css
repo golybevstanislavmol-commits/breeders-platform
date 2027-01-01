@@ -13,6 +13,8 @@
    background:#0871a6;color:white;padding:11px 26px;border-radius:12px;font-weight:700;font-size:17px;min-width:242px}
  .ll-welcome a:hover{background:#085886}
  .ll-home-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(20px,2.2vw,34px);margin-top:18px}
+ .ll-home .ll-account-exit{display:flex;justify-content:flex-start;padding-top:12px;margin:12px 0 0;border-top:1px solid var(--line)}
+ .ll-home .ll-account-exit button{display:inline-flex;gap:8px;align-items:center;justify-content:center;min-height:44px;font-size:14px;padding:8px 16px}
  .ll-home-columns>aside>h2{margin:6px 0}
  .ll-home .ll-home-columns h2{font-size:clamp(20px,1.75vw,26px);font-weight:770;letter-spacing:-.04em}
  .ll-home-columns .ll-links a{font-size:clamp(14px,1.14vw,17px);line-height:1.25;letter-spacing:-.25px;gap:14px;padding-block:11px}

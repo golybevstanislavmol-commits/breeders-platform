@@ -62,7 +62,7 @@ function page(req,res,title,body){
     <link rel="stylesheet" href="/kennel-cabinet.css">
     ${script(nonce,'/deskPhone.js')}${script(nonce,'/kennel-cabinet.js')}
     </head><body class="ll-page ll-kennel" data-view="account">
-    ${raw(header('breeder',token,'account',counts).content)}
+    ${raw(header('breeder','account',counts).content)}
     <main id="content" class="wrap page">
       ${message&&html`<p class="kennel-note" role="${message.type==='error'?'alert':'status'}">${message.text}</p>`}
       ${req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"')&&html`<p class="kennel-note">Название подставлено из профиля. Его можно изменить для сайта.</p>`}

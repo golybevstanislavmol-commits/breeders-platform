@@ -49,7 +49,7 @@ function icon(key,size=20){
   if(!Object.hasOwn(paths,key))throw Error('UNKNOWN_ICON');
   return html`<svg width="${size}" height="${size}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${new Markup(paths[key])}</svg>`;
 }
-function header(role,token,active,counts,tools){
+function header(role,active,counts,tools){
   const outside=counts?.tools&&!tools;
   const logo=html`<img src="/brand/ligalap.svg?v=2" width="626" height="117" alt="ЛигаЛап">`;
   const bar=html`<header class="ll-head"><div class="ll-bar">
@@ -57,8 +57,6 @@ function header(role,token,active,counts,tools){
       html`<a class="ll-brand" href="${role?'/catalog':'/'}" aria-label="ЛигаЛап">${logo}</a>`}
     ${tools||counts?.tools}
     ${nav(role,active,counts)}
-    ${role&&html`<span class="ll-who"><span>${icon('user-round',17)}</span>${roles.title(role)}</span>`}
-    ${token&&html`<form id="ll-logout" method="post" action="/logout">${tokenField(token)}<button class="ll-exit" aria-label="Выйти" title="Выйти">${icon('log-out',18)}</button></form>`}
     </div></header>`;
   return outside?html`<div class="ll-shop-head">${bar}</div>${counts.scripts}`:bar;
 }
@@ -102,7 +100,7 @@ function frame(title, content, token, canCreate=false, role, counts, active=acti
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>${title} · ЛигаЛап</title>${favicon}${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}</head>
 <body class="ll-page" data-view="${active}"><a class="skip" href="#content">К содержанию</a>
-${!embeddedHeader&&header(role,token,currentSection(title,active,role),counts)}
+${!embeddedHeader&&header(role,currentSection(title,active,role),counts)}
 ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}
 <main id="content" class="wrap">${content}</main>
 ${active!=='catalog'&&active!=='legal'&&!content?.content?.includes('href="/privacy"')&&require('./privacy').footer()}

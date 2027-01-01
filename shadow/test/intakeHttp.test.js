@@ -248,7 +248,7 @@ test('Главный назначает менеджера без кода. Ад
   const admin=await login('administrator','/roles');
   const issue=await visit('/roles',200,admin,{action:'issue',role:'manager',version:'none'});
   const password=issue.body.match(/<label>Пароль<input value="([\w-]{43})"/)[1];
-  const local=await login('shadow.manager','/applications',password);
+  const local=await visit('/applications',200,await login('shadow.manager','/account',password));
   assert.doesNotMatch(local.body,/Иван|Лесная сказка/);
   const approve={action:'approve',id:inbox[0].id,manager:'27'};
   await visit('/applications',409,local,{action:'approve',id:approve.id});

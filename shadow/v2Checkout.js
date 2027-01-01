@@ -71,7 +71,7 @@ function layout(content,role,token){
     <link rel="stylesheet" href="/v2Ord.css"><link rel="stylesheet" href="/shadow-shell.css?v=4">
     <link rel="stylesheet" href="/deskTheme.css?v=3"></head>
     <body class="iam shadow-desk">
-    ${shell?raw(header(role,token,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
+    ${shell?raw(header(role,'create').content):html`<a class="desk-back" href="/">К заказам</a>`}
     <main class="iam-page wrap" id="content">
     ${content}</main>${raw(require('./privacy').footer().content)}
     </body></html>`);

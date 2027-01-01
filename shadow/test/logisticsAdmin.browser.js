@@ -81,17 +81,11 @@ test('Администратор открывает карту, настраив
     await page.locator('.login [name=password]').fill(password);
     await press(page.locator('.login button'));
     await page.waitForURL(origin+'/account');
-    if(!mobile){
-      for(const w of [1024,1180,width]){
-        await page.setViewportSize({width:w,height:812});
-        const label=await page.locator('.ll-who').evaluate(async el=>{
-          await document.fonts.ready;
-          const range=document.createRange();
-          range.selectNodeContents(el.lastChild);
-          return [range.getClientRects().length,document.documentElement.scrollWidth<=innerWidth];
-        });
-        assert.deepEqual(label,[1,true],'Цельная подпись роли при ширине '+w);
-      }
+    for(const w of mobile?[width]:[1024,1180,width]){
+      await page.setViewportSize({width:w,height:812});
+      assert.equal(await page.locator('.ll-head .ll-who,.ll-head form[action="/logout"]').count(),0);
+      assert.equal(await page.locator('main form[action="/logout"] button:visible').count(),1);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
     await press(page.locator('.ll-links a[href="/admin/delivery"]'));
     await page.waitForURL(origin+'/admin/delivery');

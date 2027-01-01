@@ -149,7 +149,8 @@ test('Вход открывает единый экран, поиск клиен
   assert.equal(html.split('id="df-picker"').length,2);
   assert.equal(html.split('id="df-cart"').length,2);
   assert.equal((html.match(/<form\b[^>]* data-shadow\b/g)||[]).length,1);
-  assert.ok(html.match(/<form\b[^>]*action="\/logout"[^>]*>[^]*?<\/form>/)?.[0].includes(token));
+  assert.doesNotMatch(html,/action="\/logout"|ll-who/);
+  assert.ok(html.match(/<form\b[^>]* data-shadow\b[^>]*>[^]*?<\/form>/)?.[0].includes(token));
   assert.match(html,/name="orderWarehouse"/);
   assert.ok(html.indexOf('name="orderWarehouse"')<html.indexOf('id="df-picker-open"'),
     'Склад заказа выбирают до подбора товаров');

@@ -42,6 +42,10 @@ function install(root: HTMLElement, doc: HTMLElement, { url, mode, origin }: Job
     const from = new URL(location.href);
     const dcAnchor = origin && { id: origin.dataset.product, top: origin.getBoundingClientRect().top };
     if (dcAnchor && url.searchParams.has('page')) from.searchParams.set('page', url.searchParams.get('page')!);
+    // The browser otherwise restores the tall grid's offset on the shorter
+    // product page just after popstate, before the fresh grid has arrived.
+    // Set this on the entry we are leaving, before pushState copies its mode.
+    history.scrollRestoration = 'manual';
     history.replaceState({ ...history.state, dcScroll: scrollY, dcAnchor }, '', from);
     history.pushState({ dcFromCard: dcAnchor ? from.pathname : null }, '', url);
   }
@@ -66,13 +70,14 @@ function install(root: HTMLElement, doc: HTMLElement, { url, mode, origin }: Job
     return;
   }
   if (mode === 'navigate') {
-    window.scrollTo(0, 0);
+    window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
     root.querySelector<HTMLElement>('.dc-detail .dc-pane:not([hidden]) h1')?.focus({ preventScroll: true });
   } else {
     const anchor = history.state?.dcAnchor;
     const card = anchor && Array.from(root.querySelectorAll<HTMLElement>('.dc-grid .dc-card'))
       .find(el => el.dataset.product === anchor.id);
-    window.scrollTo(0, card ? scrollY + card.getBoundingClientRect().top - anchor.top : history.state?.dcScroll || 0);
+    const top = card ? scrollY + card.getBoundingClientRect().top - anchor.top : history.state?.dcScroll || 0;
+    window.scrollTo({ left: 0, top, behavior: 'instant' });
     if (card) card.querySelector('.dc-pane:not([hidden]) h2 a')?.focus({ preventScroll: true });
   }
 }
@@ -115,6 +120,8 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
     document.documentElement.classList.remove('dc-init');
     const controller = new AbortController();
     const { signal } = controller;
+    // Full-document visits, including cart and checkout, retain native restoration.
+    window.addEventListener('pagehide', () => { history.scrollRestoration = 'auto'; }, { signal });
     window.addEventListener('popstate', () => load(location.href, 'back'), { signal });
     root.addEventListener('submit', event => {
       if (event.target instanceof HTMLFormElement && event.target.matches('.dc-search') && !event.defaultPrevented) {

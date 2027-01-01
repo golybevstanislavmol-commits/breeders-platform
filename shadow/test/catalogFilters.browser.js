@@ -264,6 +264,58 @@ test('Страница товара открывается по фото и на
   }
 });
 
+test('Возврат с товара не прокручивает описание до загрузки каталога',async t=>{
+  const open=await fixture(t);
+  const rows=Array.from({length:36},(_,i)=>({
+    id:i+1,sku:'LONG-'+i,name:'Товар '+i,cents:10000,image:photoUrl(i+1),linked:true,
+    description:'Длинное описание товара. '.repeat(100)
+  }));
+  const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
+  for(const width of [390,1440])for(const link of [false,true])await t.test(
+    width+' · '+(link?'ссылка':'кнопка браузера'),async t=>{
+      const page=await open(snapshot,width<600?'owner':'breeder',width);
+      t.after(()=>page.close());
+      const card=page.locator('.dc-grid .dc-card').nth(23);
+      const name=card.locator('h2 a');
+      await name.evaluate(el=>el.scrollIntoView({block:'center'}));
+      const top=await card.evaluate(el=>el.getBoundingClientRect().top);
+      assert.ok(await page.evaluate(()=>scrollY>innerHeight));
+      const press=el=>width<600?el.tap():el.click();
+      await press(name);
+      await page.locator('.dc-detail h1').waitFor();
+      assert.ok(await page.evaluate(()=>scrollY===0&&document.documentElement.scrollHeight>innerHeight+150));
+
+      // Hold the list while Chromium tries to restore the previous entry's
+      // scroll position. The eventual position alone cannot detect the flash.
+      const gate=Promise.withResolvers();
+      await page.route('**/catalog*',async route=>{
+        if(route.request().headers()['x-ll-catalog']==='list')await gate.promise;
+        await route.fallback();
+      });
+      const frames=await page.locator('.dc-detail').evaluateHandle(el=>{
+        const offsets=new Set();
+        function sample(){
+          if(!el.isConnected)return;
+          offsets.add(scrollY);
+          requestAnimationFrame(sample);
+        }
+        sample();
+        return offsets;
+      });
+      try{
+        const pending=page.waitForRequest(req=>req.headers()['x-ll-catalog']==='list');
+        await Promise.all([pending,link?press(page.locator('.dc-back')):page.goBack()]);
+        await page.evaluate(async()=>{
+          for(let i=0;i<5;i++)await new Promise(requestAnimationFrame);
+        });
+      }finally{gate.resolve()}
+      await name.waitFor();
+      assert.deepEqual(await frames.evaluate(offsets=>[...offsets]),[0]);
+      assert.ok(Math.abs(await card.evaluate(el=>el.getBoundingClientRect().top)-top)<2);
+      assert.ok(await name.evaluate(el=>el===document.activeElement));
+    });
+});
+
 test('Длинные параметры XML доступны через страницы и поиск без отправки всего списка в браузер',async t=>{
   const open=await fixture(t);
   const rows=Array.from({length:90},(_,i)=>({

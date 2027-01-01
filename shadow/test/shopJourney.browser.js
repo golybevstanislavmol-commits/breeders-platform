@@ -530,6 +530,68 @@ test('Удаление со старым количеством в другой 
   assert.deepEqual(errors,[]);
 });
 
+test('Корзина ждёт подтверждения, не повторяет запись при потере ответа и позволяет сверить состав',async t=>{
+  const {origin,login}=await shop(t);
+  const {page,press,errors}=await login(t,'breeder',true);
+  const cart=origin+'/cart';
+  await press(page.locator('[data-item="3"] .dc-add button'));
+  await page.locator('[data-item="3"] .dc-step').waitFor();
+  await page.goto(cart);
+  await page.locator('.shop-enhanced').waitFor();
+  const qty=page.locator('.shop-step input');
+  await qty.fill('1000');
+  await press(page.locator('.shop-buy'));
+  assert.equal(page.url(),cart);
+  assert.equal(await qty.evaluate(el=>el.validity.rangeOverflow),true);
+  const sent=[];
+  page.on('request',req=>{
+    if(req.url()===cart&&req.method()==='POST')sent.push(new URLSearchParams(req.postData()).get('qty'));
+  });
+  const gate=Promise.withResolvers();
+  await page.route(cart,async route=>{
+    const result=await route.fetch();
+    assert.equal(result.status(),200);
+    await gate.promise;
+    await route.abort();
+  },{times:1});
+  try{
+    await qty.fill('4');
+    await press(page.locator('.shop-buy'));
+    await page.locator('.shop-cart[aria-busy=true]').waitFor();
+    assert.equal(page.url(),cart);
+    await totals(page,1,300);
+  }finally{gate.resolve()}
+  const notice=page.locator('.shop-cart-status[role=alert]');
+  await notice.waitFor();
+  assert.match(await notice.innerText(),/Не удалось подтвердить/);
+  assert.equal(await qty.inputValue(),'1');
+  await totals(page,1,300);
+  assert.equal(await page.locator('.shop-buy[href]').count(),0);
+  assert.equal(await page.locator('.shop-lines form').evaluate(form=>form.inert),true);
+  await press(notice.locator('a'));
+  await totals(page,4,1200);
+  assert.deepEqual(sent,['4']);
+  assert.deepEqual(errors,[]);
+});
+
+test('Без скрипта корзины можно изменить количество штатной POST-формой',async t=>{
+  const {origin,login}=await shop(t);
+  const {page,press,errors}=await login(t,'owner',false);
+  await press(page.locator('[data-item="3"] .dc-add button'));
+  await page.locator('[data-item="3"] .dc-step').waitFor();
+  await page.route('**/cartClient.js*',route=>route.abort());
+  await page.goto(origin+'/cart');
+  assert.equal(await page.locator('.shop-enhanced').count(),0);
+  await page.locator('.shop-step input').fill('3');
+  const [sent]=await Promise.all([
+    page.waitForRequest(req=>req.url()===origin+'/cart'&&req.method()==='POST'),
+    press(page.locator('.shop-save'))
+  ]);
+  assert.equal(sent.headers()['x-ll-cart'],undefined);
+  await totals(page,3,900);
+  assert.deepEqual(errors,[]);
+});
+
 test('Уведомление о повторе исчезает при удалении единственной позиции',async t=>{
   const {origin,login}=await shop(t);
   for(const role of ['owner','breeder'])for(const mobile of [true,false]){
@@ -693,6 +755,23 @@ test('Клиент видит цену и рейсы без служебных �
   await form.locator('#df-fee').filter({hasText:'125,25'}).waitFor();
   assert.equal((await data()).expected_delivery,'125.25');
   assert.equal(await money(form.locator('#df-amount')),'425,25₽');
+  assert.equal(await form.locator('.df-submit').isDisabled(),false);
+  // A warehouse replacement reuses the loaded checkout module, while a trip
+  // through the cart must leave only the current page's handlers attached.
+  const scripts=async(own,absent)=>{
+    assert.equal(await page.locator('script[src^="/uiRuntime.js"]').count(),1);
+    assert.equal(await page.locator('script[src^="/'+own+'.js"]').count(),1);
+    assert.equal(await page.locator('script[src^="/'+absent+'.js"]').count(),0);
+  };
+  await scripts('shopCheckout','cartClient');
+  await press(form.locator('.shop-back'));
+  await page.waitForURL(origin+'/cart');
+  await scripts('cartClient','shopCheckout');
+  await press(page.locator('.shop-buy'));
+  await page.waitForURL(origin+'/checkout');
+  await scripts('shopCheckout','cartClient');
+  await press(form.locator('label:has([name=method][value=pickup])'));
+  assert.equal((await data()).expected_delivery,'0');
   assert.equal(await form.locator('.df-submit').isDisabled(),false);
   assert.deepEqual(errors,[]);
 });

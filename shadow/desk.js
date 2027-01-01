@@ -108,6 +108,7 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
     <section class="desk-check" id="desk-check" hidden aria-live="polite">
       <b>${changing?'Проверить перед изменением':'Проверить перед созданием'}</b><span></span>
     </section>
+    <script src="/uiRuntime.js" defer></script>
     ${form({base,token:session.token,key,cfg,managers,actorId,client,repeat})}
     <div class="desk-review" hidden><div><small></small><strong></strong></div>
       <button type="button">Проверить</button></div>

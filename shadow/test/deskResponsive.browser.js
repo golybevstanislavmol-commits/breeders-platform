@@ -88,7 +88,13 @@ for(const alias of [null,'manager','lead'])test(
       const asset=assets.get(path);
       if(asset)return route.fulfill({contentType:asset.type+'; charset=utf-8',body:asset.body});
       if(path===base+'/addresses')return route.fulfill({json:{items:[]}});
-      if(path===base+'/products')return route.fulfill({json:{items:[url.searchParams.get('q')===priced.sku?priced:sku],total:1}});
+      if(path===base+'/products'){
+        const q=url.searchParams.get('q');
+        if(q==='pages')return route.fulfill({json:url.searchParams.has('offset')?
+          {items:[priced],total:2,next:null}:{items:[sku],total:2,next:1}});
+        if(q==='changed')return route.fulfill({json:{items:[{...priced,sku:'changed'}],total:1}});
+        return route.fulfill({json:{items:[q===priced.sku?priced:sku],total:1}});
+      }
       if(path===base+'/product-series')return route.fulfill({json:{items:[{...sku,series:[lot],stock:2,
         supply:true,tracked:true,limit:2,units:1,availableUnits:2},{...priced,stockOnly:true,stock:5,limit:5,units:1}]}});
       if(path===base+'/new'&&req.method()==='POST'){
@@ -326,6 +332,27 @@ for(const alias of [null,'manager','lead'])test(
     assert.equal(body.get('phone'),'');
     assert.deepEqual(JSON.parse(body.get('lines')),[{id:2,sku:sku.sku,qty:2},{id:3,sku:'01210',qty:3}]);
     for(const field of ['payment','street','r_phone','orderWarehouse','order_manager'])assert.ok(!body.has(field));
+  });
+  if(!alias)await t.test('Подбор с клавиатуры. Догрузка переводит фокус, смена артикула не меняет исходную позицию',async()=>{
+    await resize(1280);
+    await page.goto(origin+base);
+    await by('#df-picker-open').click();
+    await by('#df-product').fill('pages');
+    await by('.df-more').waitFor();
+    await by('#df-product').press('ArrowDown');
+    assert.ok(await by('#df-products .df-add').evaluate(button=>button===document.activeElement));
+    await by('.df-more').press('Enter');
+    const next=by('#df-products .df-item').nth(1);
+    await next.waitFor();
+    assert.ok(await next.evaluate(row=>row.contains(document.activeElement)));
+    await next.locator('.df-add').click();
+    await next.locator('.dd-plus').click();
+    await by('#df-product').fill('changed');
+    await by('#df-products .df-info small').filter({hasText:'changed'}).waitFor();
+    assert.equal(await by('#df-products .dd-plus:visible').count(),0);
+    await by('#df-products .df-add').click();
+    assert.equal(await by('#df-cart .df-controls input').inputValue(),'2');
+    assert.match(await by('#df-cart .df-info').textContent(),/01210/);
   });
   assert.deepEqual(unexpected,[]);
 });

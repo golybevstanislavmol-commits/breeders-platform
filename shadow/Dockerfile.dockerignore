@@ -1,5 +1,6 @@
 shadow/v2Memory.js
 shadow/test
+shadow/dist
 shadow/node_modules
 node_modules
 data/

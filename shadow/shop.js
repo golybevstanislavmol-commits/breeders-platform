@@ -228,7 +228,7 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
   const {settings,points,configured}=quote;
   const count=countText(cart.rows.reduce((n,p)=>n+p.qty,0));
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
-  const scripts=['deskPhone','checkoutAddress','deskAddress','deliveryCheckout','shopCheckout'];
+  const scripts=['deskPhone','checkoutAddress','deskAddress','deliveryCheckout'];
   return html`<link rel="stylesheet" href="/deskForm.css?v=25">
     <link rel="stylesheet" href="/deliveryCheckout.css?v=2">
     <link rel="stylesheet" href="/deskTheme.css?v=3">
@@ -262,7 +262,8 @@ function checkoutView({cart,kind,hidden,quote,values={},addresses=[],addressCity
       </aside>
     </form>
     </div>
-    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='shopCheckout'?5:name==='deliveryCheckout'?3:2}" nonce="${nonce}" defer></script>`)}`;
+    ${nonce&&scripts.map(name=>html`<script src="/${name}.js?v=${name==='deliveryCheckout'?3:2}" nonce="${nonce}" defer></script>`)}
+    ${nonce&&require('./uiAssets').scripts('/shopCheckout.js',nonce)}`;
 }
 function allowed(b,fields){
   return Object.keys(b).every(k=>k==='token'||k==='kind'||fields.includes(k));
@@ -423,7 +424,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       ${cartView({cart:currentCart,kind,hidden,undo:state.undo})}</div>`;
     if(cartUpdate)return active()?send(error?status:200,view.content):send(403);
     return page('Корзина',html`${view}
-      ${cityNonce&&html`<script src="/cartClient.js?v=4" nonce="${cityNonce}" defer></script>`}`,error?status:200);
+      ${cityNonce&&require('./uiAssets').scripts('/cartClient.js',cityNonce)}`,error?status:200);
   };
   if(!post&&path==='/cart'){
     const result=showCart();

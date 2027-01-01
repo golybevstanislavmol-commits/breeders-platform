@@ -15,16 +15,18 @@ const changes=require('./orderChanges');
 const v2=require('./v2Checkout');
 const {css,purchases}=require('./styles');
 const catalogClient=fs.readFileSync(__dirname+'/catalogClient.js','utf8');
+const ui = require('./uiAssets');
 const brandAssets=new Map([
+  ['/catalogPage.js',{type:'text/javascript',body:ui.read('catalog')}],
   ['/discountAdminClient.js',{type:'text/javascript',body:discountAdmin.client}],
   ['/applicationChoices.js',{type:'text/javascript',body:require('./applicationChoices').asset()}],
-  ['/staffClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/staffClient.js')}],
+  ['/staffClient.js',{type:'text/javascript',body:ui.read('staff')}],
   ['/paymentClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/../public/tbank-copy.js')}],
   ['/brand/ligalap.svg',{type:'image/svg+xml',body:fs.readFileSync(__dirname+'/brand/ligalap.svg')}],
   ['/favicon.ico',{type:'image/x-icon',body:fs.readFileSync(__dirname+'/brand/favicon.ico')}],
-  ['/shopCheckout.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCheckout.js')}],
-  ['/cartClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/cartClient.js')}],
-  ['/filterAdminClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/filterAdminClient.js')}],
+  ['/shopCheckout.js',{type:'text/javascript',body:ui.read('checkout')}],
+  ['/cartClient.js',{type:'text/javascript',body:ui.read('cart')}],
+  ['/filterAdminClient.js',{type:'text/javascript',body:ui.read('filters')}],
   ['/invitationClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/invitationClient.js')}],
   ['/shopCityClient.js',{type:'text/javascript',body:fs.readFileSync(__dirname+'/shopCityClient.js')}],
   ['/brand/desktopPets.webp',{type:'image/webp',body:fs.readFileSync(__dirname+'/desktopPets.webp')}],
@@ -231,7 +233,7 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
       // Third-level sites have no access to cabinet cookies, APIs or order pages.
       return kennel.handle({req,res});
     }
-    if(!post&&versions.has(assetPath)&&(checkout||!v2.assets.has(assetPath)||assetPath==='/deskPhone.js')){
+    if(!post&&versions.has(assetPath)&&(checkout||!v2.assets.has(assetPath)||assetPath==='/deskPhone.js'||assetPath==='/uiRuntime.js')){
       const file=files.get(assetPath),version=versions.get(assetPath);
       const gzip=file.body.length>=1024&&(req.headers['accept-encoding']||'').split(',').some(part=>
         /^gzip(?:\s*;\s*q=(?:1(?:\.0{0,3})?|0?\.(?=\d*[1-9])\d{1,3}))?$/i.test(part.trim()));

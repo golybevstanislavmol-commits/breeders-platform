@@ -12,9 +12,9 @@ test('Заказы коллеги из кабинета, списка отдел
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
   const buyer={id:15,role:'breeder',name:'Тест',phone:'+79000000015',verified:[],epoch:4};
   const managers=[{id:10,name:'Ответственный'},{id:11,name:'Коллега'}];
-  const rows=Array.from({length:18},(_,n)=>({id:String(60-n),events:[],related:{buyer},
+  const rows=Array.from({length:32},(_,n)=>({id:String(60-n),events:[],related:{buyer},
     order:{id:60-n,user_id:buyer.id,onec_manager_id:n?11:10,items:[],total:100,
-      details:{kind:'breeder',method:'courier',date:n===1?'2027-02-20':'2027-02-21',
+      details:{kind:'breeder',method:'courier',date:n===1||n>=18?'2027-02-20':'2027-02-21',
         city:'Москва',street:'Тестовая, д. 1',addr_note:'Вход через арку',requestedDate:n===16},
       status:'new',created_at:new Date(Date.UTC(2027,0,30-n)).toISOString()}}));
   store.page(rows);store.publish({count:rows.length,readOnly:true,source:'test'},new Date().toISOString());
@@ -50,6 +50,7 @@ test('Заказы коллеги из кабинета, списка отдел
     const res=await page.request.post(origin+'/login',{form:{phone:role,password:'fixture'},headers:{origin},maxRedirects:0});
     assert.equal(res.status(),303);
     const list=page.locator('li.sl-orders'),scope=page.locator('select[name=scope]');
+    const ready=page.locator('.sl[data-hydrated=true]');
     const target=page.locator('li a[href="/orders/44"]');
     // A visible input can be used before the deferred mask has loaded.
     // Block that request until the browser starts navigating away.
@@ -72,8 +73,10 @@ test('Заказы коллеги из кабинета, списка отдел
     assert.equal(await scope.inputValue(),'all');
     assert.equal(await page.inputValue('.sl input[name=q]'),'№ 44');
     assert.equal(await list.count(),1);
-    await page.goto(origin+'/clients');await page.fill('.sl input[name=q]','№ 44');
+    await page.goto(origin+'/clients');await ready.waitFor();
+    await page.fill('.sl input[name=q]','№ 44');
     await page.waitForSelector('.sl-last a[href="/orders/44"]');
+    assert.equal(await page.evaluate(()=>document.activeElement.name),'q');
     assert.equal(await page.isVisible('li.sl-clients .sl-manager'),true);
     assert.match(await page.innerText('li.sl-clients .sl-manager'),/Ответственный/);
     await page.click('.sl-name a[href="/history/u15"]');
@@ -82,10 +85,23 @@ test('Заказы коллеги из кабинета, списка отдел
     await page.goBack();
     await page.click('.sl-last a[href="/orders/44"]');
     await page.waitForURL(origin+'/orders/44');
-    await page.goto(origin+'/');assert.equal(await scope.inputValue(),'mine');
+    await page.goto(origin+'/');await ready.waitFor();assert.equal(await scope.inputValue(),'mine');
     await scope.selectOption('all');await target.waitFor();
+    await page.click('.sl-pages [name=page][value="2"]');
+    await page.waitForSelector('.sl-pages [aria-current=page][value="2"]');
+    assert.equal(await list.count(),2);
+    assert.equal(await page.evaluate(()=>scrollY),0);
+    await page.route(origin+'/search',route=>route.fulfill({status:503}),{times:1});
     await page.fill('.sl input[name=q]','44');
-    await page.waitForFunction(()=>document.querySelectorAll('li.sl-orders').length===1);
+    await page.waitForSelector('.sl [data-error]');
+    assert.equal(await list.count(),2);
+    await page.press('.sl input[name=q]','Enter');
+    await target.waitFor();
+    assert.equal(await page.locator('.sl [data-error]').count(),0);
+    assert.equal(await page.getAttribute('.sl form','data-page'),'1');
+    await page.fill('.sl input[name=q]','44222');
+    await page.fill('.sl input[name=q]','44');
+    await page.waitForFunction(()=>!document.querySelector('.sl[aria-busy]')&&document.querySelectorAll('li.sl-orders').length===1);
     const shown=searches;
     for(const selector of ['[data-close]','[data-apply]']){
       await page.click('.sl-filters');
@@ -95,7 +111,7 @@ test('Заказы коллеги из кабинета, списка отдел
     }
     assert.equal(searches,shown);
     await page.click('[data-empty]');
-    await page.waitForFunction(()=>document.querySelectorAll('li.sl-orders').length===18);
+    await page.waitForFunction(()=>document.querySelectorAll('li.sl-orders').length===30);
     await page.click('.sl-filters');
     await page.locator('dialog').getByText('Коллега',{exact:true}).click();
     await page.fill('input[data-date=due]','2027-02-21');

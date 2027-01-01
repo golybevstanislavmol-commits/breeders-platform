@@ -6,13 +6,14 @@
   if(!root)return;
   const select=(css,el=root)=>el.querySelector(css);
   const all=(css,el=root)=>[...el.querySelectorAll(css)];
-  let asking,timer,keyboard=-1;
+  let asking,timer,keyboard=-1,page;
   const status=document.createElement('p');
   status.className='dc-status';
   status.setAttribute('role','status');
   status.hidden=true;
   root.before(status);
   function message(s=''){
+    if(page)return page.message(s);
     status.hidden=!s;
     status.textContent=s;
   }
@@ -102,8 +103,7 @@
   }
   root.addEventListener('error',event=>fallback(event.target),true);
   for(const img of all('img[data-original]'))if(img.complete&&!img.naturalWidth)fallback(img);
-  let listing,observer,asList=false;
-  try{asList=localStorage.getItem('ll:catalog:view')==='list'}catch{}
+  if (!window.LigaCatalog) return;
   const pending=[];
   let writes=Promise.resolve(),revision=0;
   async function settled(){
@@ -131,77 +131,6 @@
     if(moved){
       select('[name=wmin]',weight).value=lower.value==='0'&&lower.value!==upper.value?'':a;
       select('[name=wmax]',weight).value=Number(upper.value)===stops.length-1&&lower.value!==upper.value?'':b;
-    }
-  }
-  function nextPage(){
-    observer?.disconnect();
-    const more=select('.dc-more');
-    if(!more||!window.IntersectionObserver)return;
-    observer=new IntersectionObserver(entries=>{
-      if(entries.some(item=>item.isIntersecting))load(more.href,'more');
-    },{rootMargin:'280px'});
-    observer.observe(more);
-  }
-  async function load(path,operation='navigate',originCard){
-    const u=new URL(path,location.href);
-    if(u.origin!==location.origin||!['/catalog','/favorites'].includes(u.pathname))return;
-    if(u.pathname.length+u.search.length>3500)return message('Слишком много условий. Снимите часть фильтров.');
-    const append=operation==='more';
-    if(!append)closeFilters();
-    observer?.disconnect();close();message();
-    listing?.abort();
-    const ctrl=listing=new AbortController();
-    root.setAttribute('aria-busy','true');
-    try{
-      // Navigation and infinite scroll must never install a snapshot from
-      // before the last click, even if its response arrived much later.
-      let doc,start;
-      do{
-        await settled();
-        if(ctrl.signal.aborted)return;
-        start=revision;
-        doc=await read(u.href,append?'more':'list',ctrl.signal);
-      }while(start!==revision);
-      if(ctrl.signal.aborted)return;
-      if(append){
-        counts(doc);
-        const grid=select('.dc-grid'),extra=select('.dc-grid',doc),more=select('.dc-more',doc);
-        if(!grid||!extra||Number(extra.dataset.page)!==Number(grid.dataset.page)+1)
-          throw Error('Каталог изменился. Обновите страницу.');
-        grid.dataset.page=extra.dataset.page;
-        restorePacks(extra);
-        grid.append(...extra.children);
-        if(more)select('.dc-more').replaceWith(more);
-        else select('.dc-more').remove();
-      }else{
-        if(operation==='navigate'){
-          // Retain the originating page even for a card appended by scrolling.
-          const from=new URL(location.href);
-          const dcAnchor=originCard&&{id:originCard.dataset.product,top:originCard.getBoundingClientRect().top};
-          if(dcAnchor&&u.searchParams.has('page'))from.searchParams.set('page',u.searchParams.get('page'));
-          history.replaceState({...history.state,dcScroll:window.scrollY,dcAnchor},'',from);
-          history.pushState({dcFromCard:dcAnchor?from.pathname:null},'',u);
-        }
-        root.replaceChildren(...doc.children);
-        setup();
-        if(operation==='navigate'){
-          window.scrollTo(0,0);
-          select('.dc-detail .dc-pane:not([hidden]) h1')?.focus({preventScroll:true});
-        }
-        if(operation==='back'){
-          const anchor=history.state?.dcAnchor;
-          const card=anchor&&all('.dc-grid .dc-card').find(el=>el.dataset.product===anchor.id);
-          window.scrollTo(0,card?window.scrollY+card.getBoundingClientRect().top-anchor.top:history.state?.dcScroll||0);
-          if(card)select('.dc-pane:not([hidden]) h2 a',card)?.focus({preventScroll:true});
-        }
-      }
-      nextPage();
-    }catch(error){
-      if(ctrl.signal.aborted)return;
-      const detail=error instanceof TypeError?'Не удалось загрузить товары. Проверьте подключение.':error.message;
-      message(detail);
-    }finally{
-      if(!ctrl.signal.aborted)root.removeAttribute('aria-busy');
     }
   }
   function formPath(form){
@@ -769,22 +698,11 @@
       select('summary',section).scrollIntoView({block:'start'});
       previewFilters(button.form);
     }
-    if(button.matches('.dc-view-toggle')){
-      asList=button.dataset.view==='list';
-      try{localStorage.setItem('ll:catalog:view',button.dataset.view)}catch{}
-      display();
-    }
     if(button.dataset.unit)chooseUnit(button.closest('.dc-actions'),button.dataset.unit);
     if(button.dataset.pack)choose(button.closest('.dc-card'),button.dataset.pack);
     if(button.dataset.slide)stepPhoto(button.closest('.dc-gallery'),Number(button.dataset.slide));
     if(button.dataset.image)showPhoto(button);
   });
-  function display(){
-    select('.dc-grid')?.classList.toggle('is-list',asList);
-    for(const button of all('.dc-view-toggle')){
-      button.setAttribute('aria-pressed',String((button.dataset.view==='list')===asList));
-    }
-  }
   function setup(){
     for(const units of all('.dc-units'))chooseUnit(units.closest('.dc-actions'),'1');
     pageTitle();
@@ -796,11 +714,10 @@
       panel.classList.add('dc-sheet');
       panel.addEventListener('cancel',event=>{event.preventDefault();closeFilters()});
     }
-    display();
   }
-  window.addEventListener('popstate',()=>load(location.href,'back'));
   setup();
   root.classList.add('dc-ready');
   document.documentElement.classList.remove('dc-init');
-  nextPage();
+  page=window.LigaCatalog({root,status,read,counts,restorePacks,setup,close,closeFilters,settled,revision:()=>revision});
+  const {load}=page;
 })();

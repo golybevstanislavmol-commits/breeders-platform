@@ -640,6 +640,7 @@ function catalog(options){
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${roles.shopper(role)&&require('./shopCity').client(catalogNonce)}
+      ${require('./uiAssets').scripts('/catalogPage.js',catalogNonce)}
       <script defer src="/catalogClient.js" nonce="${catalogNonce}"></script>`,embedded);
 }
 function logisticsFrame(title,body,token){

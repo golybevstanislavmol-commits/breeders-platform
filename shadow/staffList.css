@@ -25,6 +25,7 @@
 .sl-tools{padding:18px var(--pad);gap:12px}
 .sl-search,.sl button.sl-filters,.sl-sort,.sl input[type=date],.sl-find{border:1px solid #c6d8e5;min-height:44px;border-radius:11px;padding:0 14px;background:white;gap:9px}
 .sl-search{flex:1;min-width:0;color:var(--grey);padding-right:2px}
+.sl-search [data-entry]{display:contents}
 .sl-search:focus-within,.sl-sort:focus-within,.sl-options label:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .sl-search input{flex:1;height:42px;padding:0;border:0;outline:none;background:none;color:var(--deep);font-size:14px}
 .sl-search input::-webkit-search-cancel-button{display:none}

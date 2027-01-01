@@ -46,6 +46,8 @@ async function fixture(t){
         if(mode==='filters')assert.doesNotMatch(body,/dc-card|data-product|dc-photo/);
         return route.fulfill({contentType:'text/html; charset=utf-8',body});
       }
+      if(['/uiRuntime.js','/catalogPage.js'].includes(url.pathname))
+        return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read(url.pathname==='/uiRuntime.js'?'runtime':'catalog')});
       if(url.pathname==='/catalogClient.js')
         return route.fulfill({contentType:'text/javascript',body:readFileSync(__dirname+'/../catalogClient.js')});
       if(url.pathname==='/style.css')return route.fulfill({contentType:'text/css',body:style});

@@ -31,7 +31,8 @@ test('Настройка фильтров на телефоне и ПК сохр
       return route.fulfill({contentType:'text/html; charset=utf-8',body:html});
     }
     const path=new URL(req.url()).pathname;
-    if(path==='/filterAdminClient.js')return route.fulfill({contentType:'text/javascript',body:readFileSync(__dirname+'/../filterAdminClient.js')});
+    if(path==='/uiRuntime.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('runtime')});
+    if(path==='/filterAdminClient.js')return route.fulfill({contentType:'text/javascript',body:require('../uiAssets').read('filters')});
     if(path==='/style.css')return route.fulfill({contentType:'text/css',body:style});
     if(['/brand/latin.woff2','/brand/cyrillic.woff2'].includes(path))
       return route.fulfill({contentType:'font/woff2',body:readFileSync(__dirname+'/../../public/brand/montserrat/'+path.split('/').pop())});
@@ -52,6 +53,19 @@ test('Настройка фильтров на телефоне и ПК сохр
   for(const width of [360,1280]){
     await p.setViewportSize({width,height:780});
     assert.equal(await save.isDisabled(),true);
+    assert.equal(await scope.locator('[value=all]').textContent(),'Все · 11');
+    assert.equal(await row(10).locator('h2').textContent(),labels[10]);
+    const last=row(10).locator('[type=number]');
+    await last.fill('1');
+    assert.equal(await p.locator('.fa-row').last().getAttribute('data-key'),'key10');
+    await last.fill('12');
+    await last.press('Enter');
+    assert.equal(await last.inputValue(),'11');
+    assert.equal(await save.isDisabled(),true);
+    await find.fill('СТРАНА произ');
+    assert.equal(await scope.locator('[value=all]').textContent(),'Все · 1');
+    assert.equal(await scope.locator('[value=enabled]').textContent(),'В фильтрах · 0');
+    await find.fill('');
     await row(4).locator('[type=number]').fill('2');
     assert.equal(await save.isEnabled(),true);
     await Promise.all([p.waitForEvent('load'),save.click()]);

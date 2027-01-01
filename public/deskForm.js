@@ -3,7 +3,8 @@
   const form = document.querySelector('form.df');
   if (!form) return;
   const { base, client, delivery, free } = form.dataset;
-  const shadow=form.hasAttribute('data-shadow');
+  // Vite eliminates the legacy renderer from the V2 bundle.
+  const shadow = typeof __LL_V2__ === 'undefined' ? form.hasAttribute('data-shadow') : __LL_V2__;
   const trialEdit=shadow&&form.hasAttribute('data-trial-edit');
   let awaitingApproval=false;
   const pendingBuyer=()=>shadow&&awaitingApproval;
@@ -183,7 +184,7 @@
     document.addEventListener('visibilitychange',()=>{if(document.hidden)draft.flushLast()});
     // Never expose the previous user's form via the back/forward cache.
     window.addEventListener('pagehide',()=>{draft.flushLast();form.hidden=true});
-    window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
+    if(!shadow)window.addEventListener('pageshow',event=>{if(event.persisted)location.reload()});
     return draft;
   }
 
@@ -658,6 +659,13 @@
       } else page?.controller.abort();
       return request(path, {signal});
     };
+    if (shadow) return pickerView.load({
+      choose: suggestion => picker.choose(suggestion),
+      fetchPage(offset) {
+        if (offset !== null) params.set('offset', offset);
+        return load();
+      }
+    });
     const { items, suggestions = [], total, next, preview } = await load();
     if (signal.aborted) return;
 
@@ -726,7 +734,10 @@
         pickerDialog.showModal();
         sizePicker();
         if (!results.hasChildNodes()) update(true);
-        else refreshSeries();
+        else {
+          if (shadow) pickerView.sync();
+          refreshSeries();
+        }
       });
       el('picker-close').addEventListener('click', closePicker);
       el('picker-done').addEventListener('click', closePicker);
@@ -736,11 +747,15 @@
         if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) closePicker();
       });
     }
+    function message(text) {
+      if (shadow && picker) pickerView.message(text);
+      else results.textContent = text;
+    }
     function clear() {
       clearTimeout(timer);
       controller?.abort();
       if(!isClient)resetSeries();
-      results.replaceChildren();
+      message('');
     }
     function update(browse = false) {
       clear();
@@ -751,24 +766,21 @@
         if (!pickerDialog.open) return;
       } else if (!q) return;
       if (q.length === 1) {
-        results.textContent = 'Введите хотя бы два символа';
+        message('Введите хотя бы два символа');
         return;
       }
       timer = setTimeout(async () => {
         controller = new AbortController();
         const { signal } = controller;
-        results.textContent = 'Ищем…';
+        if (!shadow || !picker) message('Ищем…');
         try {
           if (picker) return await loadProducts(picker, signal, render);
-          const phone = window.deskBuyerLookup?.isPhone(q);
-          const body = new URLSearchParams(phone ? {phone:q,search:'1'} : {q});
-          body.set('token',field('token').value);
-          const { items, conflict } = await request(phone ? '/clients?info=phone' : '/clients', { signal, method:'POST', body });
+          const { items, empty } = await findClients(q, signal);
           if (signal.aborted) return;
           results.replaceChildren(...items.map(render));
-          if (!items.length) results.textContent = conflict ? window.deskBuyerLookup.unavailable : 'Среди доступных клиентов совпадений нет.';
+          if (!items.length) results.textContent = empty;
         } catch (e) {
-          if (!signal.aborted) results.textContent = searchError(e);
+          if (!signal.aborted) message(searchError(e));
         }
       }, isClient ? 250 : browse ? 0 : 150);
     }
@@ -787,7 +799,8 @@
       }
       // Навигация использует кнопки, Enter выбирает только при фокусе на кнопке.
       if (isClient || e.isComposing || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-      const options = [input, ...results.querySelectorAll('button')];
+      if (shadow && e.target.matches('.dd-input')) return;
+      const options = [input, ...Array.from(results.querySelectorAll('button:enabled')).filter(b => b.getClientRects().length)];
       if (options.length === 1) return;
       e.preventDefault();
       const index = options.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
@@ -912,14 +925,39 @@
       : 'Без ответственного · после создания заказа клиент закрепится за вами'),
     !c.stopped && (c.hasAddresses || c.addresses?.length > 0) && 'Есть адрес доставки',
     c.stopped && 'Не связываться'].filter(Boolean).join(' · ');
+  function describe(c) {
+    const names = kennelNames(c);
+    return {
+      name: clientName(c),
+      summary: clientText(c),
+      warning: c.alternatePhone ? 'Найден по дополнительному номеру. В заказ попадёт основной телефон, указанный выше.' : '',
+      kennels: names.length ? (names.length === 1 ? 'Питомник' : 'Питомники') + ' · ' + names.join('; ') : ''
+    };
+  }
   function clientInfo(c) {
     if (!c) return [];
-    const info = [node('b', '', clientName(c)), node('small', '', clientText(c))];
-    if (c.alternatePhone) info.push(node('small','df-warning','Найден по дополнительному номеру. В заказ попадёт основной телефон, указанный выше.'));
-    const names = kennelNames(c);
-    if (names.length) info.push(node('small', '', (names.length === 1 ? 'Питомник' : 'Питомники') + ' · ' + names.join('; ')));
+    const {name, summary, warning, kennels} = describe(c);
+    const info = [node('b', '', name), node('small', '', summary)];
+    if (warning) info.push(node('small', 'df-warning', warning));
+    if (kennels) info.push(node('small', '', kennels));
     return info;
   }
+  async function findClients(q, signal) {
+    const phone = window.deskBuyerLookup?.isPhone(q);
+    const body = new URLSearchParams(phone ? {phone:q,search:'1'} : {q});
+    body.set('token',field('token').value);
+    const { items, conflict } = await request(phone ? '/clients?info=phone' : '/clients', { signal, method:'POST', body });
+    return { items, empty: conflict && !items.length ? window.deskBuyerLookup.unavailable : 'Среди доступных клиентов совпадений нет.' };
+  }
+  const buyers = shadow && window.LigaDesk.createBuyers({
+    form, base, describe, selectClient, findClients, searchError,
+    canRepeat: !repeat && !edit,
+    hasLines: () => cart.size > 0,
+    history(subject, signal) {
+      const body = new URLSearchParams({token:field('token').value, subject});
+      return request('/history', {method:'POST', body, signal});
+    }
+  });
   const loyalty = edit||shadow ? null : window.deskPoints({form, field, el, request, totals, money});
   const offers = shadow?null:window.deskOffers({form, el, node, money, cart, loyalty, saved:savedOffer});
   const notes = window.deskNotes?.(form,edit||trialEdit);
@@ -972,52 +1010,8 @@
     if (!edit) field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = trialEdit ? form.dataset.kennel||'' : '';
     show('kennels', !!c && !c.stopped && !c.kennel?.trim() && (!shadow || !fresh || priceKind === 'breeder'));
-    el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
-    if(shadow&&c&&!fresh&&!pendingBuyer()&&!repeat&&!edit&&!c.stopped){
-      const area=el('selected').querySelector('.df-info');
-      const history=button('Выбрать прошлый заказ',async()=>{
-        history.disabled=true;
-        try{
-          const body=new URLSearchParams({token:field('token').value,subject:c.subject});
-          const data=await request('/history',{method:'POST',body});
-          if(!history.isConnected)return;
-          const choices=node('div','df-results');
-          const date=node('select');
-          date.setAttribute('aria-label','Дата прошлого заказа');
-          date.append(new Option('Все даты · '+data.items.length,''));
-          for(const day of new Set(data.items.map(r=>r.day).filter(Boolean)))date.append(new Option(day,day));
-          function list(){
-            const rows=date.value?data.items.filter(row=>row.day===date.value):data.items;
-            choices.replaceChildren();
-            choices.scrollTop=0;
-            if(!rows.length)choices.textContent='Нет заказов для повтора.';
-            let start=0;
-            function more(){
-              const batch=rows.slice(start,start+20);
-              start+=batch.length;
-              for(const row of batch){
-                const a=node('a','df-match',[row.label,row.day,'Повторить заказ'].filter(Boolean).join(' · '));
-                a.href=base+'/new?'+new URLSearchParams({repeat:row.ref,subject:c.subject});
-                a.addEventListener('click',event=>{
-                  if(cart.size&&!confirm('Заменить текущий состав товарами из прошлого заказа?'))event.preventDefault();
-                });
-                choices.append(a);
-              }
-              if(start<rows.length)choices.append(button('Показать ещё · '+(rows.length-start),event=>{
-                event.currentTarget.remove();
-                more();
-              }));
-            }
-            more();
-          }
-          date.addEventListener('change',list);
-          list();
-          if(date.options.length>2)history.before(date);
-          history.replaceWith(choices);
-        }catch{history.disabled=false;history.textContent='Загрузить заказы ещё раз'}
-      });
-      area.append(history);
-    }
+    if (shadow) buyers.select(c);
+    else el('selected').querySelector('.df-info').replaceChildren(...clientInfo(c));
     if (!shadow && c && !c.firstOrder && !fresh && !repeat && !edit) {
       const orders=node('a','df-history','Выбрать прошлый заказ');
       orders.href=base+'?view=all&subject='+encodeURIComponent(c.subject);
@@ -1037,7 +1031,7 @@
     if (loyalty) loyalty.refresh(true);
     else totals();
   }
-  const clearClients = !edit ? search(el('client'), el('clients'), true, c => {
+  const clearClients = !shadow && !edit ? search(el('client'), el('clients'), true, c => {
     const btn = button('', () => selectClient(c), 'df-match');
     btn.append(...clientInfo(c));
     return btn;
@@ -1092,6 +1086,9 @@
     return {price:breeder === owner ? owner : base, rates, breeder, owner};
   }
   const automaticPrice = p => deskQuote(p).price;
+  function productContext() {
+    return {money, priceKind, stores, warehouse: orderWarehouse.value, deskQuote, stockText};
+  }
   function product(p, inCart = false) {
     const info = node('div', 'df-info');
     const name=p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? p.brand+' · '+p.name : p.name;
@@ -1158,25 +1155,33 @@
     const label = el('in-order-' + id);
     if (label && label.textContent !== inOrder(qty)) label.textContent = inOrder(qty);
   }
-  const clearProducts = search(el('product'), el('products'), false, p => {
+  function prepareProduct(p) {
     const saved = savedProducts.get(p.id);
     if (saved && (saved.sku || '') === (p.sku || '')) {
       p.price = saved.price;
       p.unavailable = saved.unavailable;
     }
+  }
+  function addProduct(p) {
+    const current = cart.get(p.id);
+    if (current && (current.p.sku || '') !== (p.sku || '')) return error('Артикул изменился. Удалите прежний товар из заказа.', el('product'));
+    if (!current && cart.size >= 100) return error('В заказе может быть до 100 позиций.', el('product'));
+    const qty = (current?.qty || 0) + 1;
+    const maxQty = quantityLimit(p);
+    if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
+    if (current && current.p.price !== p.price) current.previousPrice = current.p.price;
+    cart.set(p.id, { ...current, p, qty });
+    // Оставляем выдачу, прокрутку и фокус на выбранной позиции.
+    renderCart(current?.previousPrice != null ? p.id : undefined);
+  }
+  const pickerView = shadow && window.LigaDesk.createPicker({
+    root: el('products'), context: productContext, prepare: prepareProduct, add: addProduct,
+    pending: pendingBuyer, cart, refreshSeries, searchError
+  });
+  const clearProducts = search(el('product'), el('products'), false, p => {
+    prepareProduct(p);
     const row = product(p);
-    const add = button('+ Добавить', () => {
-      const current = cart.get(p.id);
-      if (current && (current.p.sku || '') !== (p.sku || '')) return error('Артикул изменился. Удалите прежний товар из заказа.', el('product'));
-      if (!current && cart.size >= 100) return error('В заказе может быть до 100 позиций.', el('product'));
-      const qty = (current?.qty || 0) + 1;
-      const maxQty = quantityLimit(p);
-      if (qty > maxQty) return error('В одной строке до ' + maxQty + ' шт.', el('product'));
-      if (current && current.p.price !== p.price) current.previousPrice = current.p.price;
-      cart.set(p.id, { ...current, p, qty });
-      // Оставляем выдачу, прокрутку и фокус на выбранной позиции.
-      renderCart(current?.previousPrice != null ? p.id : undefined);
-    }, 'df-link df-add');
+    const add = button('+ Добавить', () => addProduct(p), 'df-link df-add');
     const count = node('span', 'df-in-order', inOrder(cart.get(p.id)?.qty));
     count.id = 'df-in-order-' + p.id;
     count.setAttribute('aria-live', 'polite');
@@ -1195,6 +1200,10 @@
   function renderCart(focusId) {
     error('');
     const list = el('cart');
+    if (shadow) return window.LigaDesk.renderLines({
+      list, cart, focusId, initialLines, savedOffer, ctx: productContext(), pending: pendingBuyer(),
+      quantityLimit, automaticPrice, unitPrice, renderCart, totals, pickerOpen: el('picker-open')
+    });
     let focus;
     list.replaceChildren();
     for (const [id, line] of cart) {
@@ -1243,9 +1252,6 @@
         notice.append(explanation, accept);
         row.append(notice);
         if (focusId === id) focus = accept;
-      } else if (shadow && p.manualPrice && line.price>0) {
-        row.querySelector('.df-info').append(node('small','df-change-price',
-          'В прошлом заказе · '+money(+line.price)+' за шт. Укажите текущую цену.'));
       } else if (line.price != null && +line.price !== +p.price) {
         row.querySelector('.df-info').append(node('small', 'df-change-price',
           'Цена за шт. изменилась с ' + money(+line.price) + ' до ' + money(+p.price)));
@@ -1263,11 +1269,9 @@
       price.autocomplete = 'off';
       price.required = true;
       price.setAttribute('aria-label', 'Цена за шт., ₽ — ' + title);
-      const manual=shadow&&p.manualPrice;
       const automatic = automaticPrice(p);
       const badge = row.querySelector('.df-discount');
-      const original = manual?'':String(automatic).replace('.', ',');
-      if(pendingBuyer()){price.disabled=true;pricing.hidden=amount.hidden=true;}
+      const original = String(automatic).replace('.', ',');
       price.value = line.customPrice ?? original;
       label.append(price);
       function setPrice(value) {
@@ -1278,7 +1282,7 @@
         totals();
       }
       const reset = button('Вернуть ' + money(automatic), () => setPrice(original));
-      const warning = node('small', 'df-warning', shadow?'Укажите цену за упаковку больше нуля.':'Введите цену от 0 ₽ с точностью до копейки.');
+      const warning = node('small', 'df-warning', 'Введите цену от 0 ₽ с точностью до копейки.');
       price.addEventListener('input', () => setPrice(price.value));
       pricing.append(label, reset, warning);
       row.append(pricing);
@@ -1311,7 +1315,7 @@
         price.setCustomValidity(value === null ? warning.textContent : '');
         price.setAttribute('aria-invalid', String(value === null));
         warning.hidden = value !== null;
-        reset.hidden = !!manual || (shadow ? line.customPrice == null : value === automatic);
+        reset.hidden = value === automatic;
         if (badge) badge.hidden = line.customPrice != null;
         amount.textContent = amount.dataset.original = !qty.validity.valid || value === null ? '—'
           : value === 0 ? 'Подарок' : money(line.qty * Math.round(value * 100) / 100);
@@ -1434,6 +1438,7 @@
     el('fee').textContent = routed ? calc?.caption || 'Обновите страницу' : fee == null ? 'Уточнить' : fee ? money(fee) : 'Бесплатно';
     el('caption').textContent = pendingBuyer() ? 'Заявка без цен' : empty ? 'Итого' : blocked ? 'Промежуточно' : fee == null ? 'Без доставки' : edit ? 'К оплате' : 'Итого';
     el('amount').textContent = pointsConflict ? '—' : money(amount);
+    if (shadow && pickerDialog.open) pickerView.sync();
     return { fee, keep, points, quote };
   }
   form.addEventListener('input', e => {

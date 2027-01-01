@@ -110,7 +110,7 @@ function pager({state:{page},pages,total,size}){
   ${page<pages&&link(page+1,'Далее')}</div></nav>`;
 }
 const listKey=token=>createHash('sha256').update(token||'').digest('hex').slice(0,20);
-const listScript=nonce=>nonce&&html`<script src="/staffClient.js?v=6" nonce="${nonce}" defer></script>`;
+const listScript=nonce=>nonce&&require('./uiAssets').scripts('/staffClient.js',nonce);
 function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const {state:s,config,kind,clients,counts,rows,applications}=m,{role,token}=session;
  const title=clients?'Клиенты':'Заказы';
@@ -119,25 +119,26 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
  const key=listKey(token);
  return frame(title,html`<section class="sl" data-kind="${kind}" data-key="${key}">
  <form method="post" action="${clients?'/clients':'/search'}" role="search" autocomplete="off" data-page="${s.page}">
- ${tokenField(token)}<input type="hidden" name="filters" value="${JSON.stringify(s.f)}"><input type="hidden" name="tab" value="${s.tab}">
+ <div data-meta>${tokenField(token)}<input type="hidden" name="filters" value="${JSON.stringify(s.f)}"><input type="hidden" name="tab" value="${s.tab}">
  <div class="sl-heading"><h1>${title}</h1>
  ${(m.mine||s.scope==='mine'||!clients&&role!=='admin')&&select('scope','Область просмотра',clients?{all:'Весь отдел',mine:'Мои клиенты'}:{mine:'Мои заказы',all:'Заказы отдела'},s.scope)}
  ${!clients&&html`<a class="new-order" href="/manager/v2-orders">${icon('plus',19)}Создать заказ</a>`}</div>
  ${partial&&html`<p role="status">Часть заказов временно недоступна. Обновите страницу позже.</p>`}
  ${role==='admin'&&status?.source==='error'&&html`<p role="alert">Показаны данные последней успешной синхронизации.</p>`}
  ${role==='admin'&&status?.failed>0&&html`<p role="alert">Не удалось обновить документы 1С · ${status.failed}. Сведения могут быть неполными.</p>`}
+ </div>
  <div class="sl-panel">
   <div class="sl-tabs">${Object.entries(config.tabs).map(([k,t])=>html`<button type="submit" name="pick" value="${k}" aria-pressed="${String(s.tab===k)}">
     <span>${t}</span><b>${counts[k]}</b></button>`)}</div>
   <div class="sl-tools">
    <div class="sl-search">${icon('search',19)}
-    <input type="search" name="q" value="${s.q}" maxlength="120" placeholder="${prompt}" aria-label="${prompt}">
-    <button type="button" aria-label="Очистить поиск" data-empty ${!s.q&&'hidden'}>×</button></div>
+    <span data-entry><input type="search" name="q" value="${s.q}" maxlength="120" placeholder="${prompt}" aria-label="${prompt}"><button type="button" aria-label="Очистить поиск" data-empty ${!s.q&&'hidden'}>×</button></span></div>
    <button type="button" class="sl-filters">${icon('sliders-horizontal',18)}Фильтры${n>0&&html`<b>${n}</b>`}</button>
    ${select('sort','Сортировка',config.sorts,s.sort)}
    <noscript><button>Найти</button></noscript>
   </div>
-  ${chips(m)}
+  <div data-notice></div>
+  <div data-results>${chips(m)}
   <div class="sl-count" role="status" data-total="${m.total}">Найдено · ${m.total}</div>
   ${rows.length?html`${headers(kind,{byNumber:!!rows[0].matchedOrders})}
     <ul>${rows.map(r=>clients?client(r,buyers.get(r.subject),s.tab==='idle'||s.sort==='idle'):order(r))}</ul>`:
@@ -147,15 +148,15 @@ function list(m,{buyers,session,phoneNonce,status,direct,partial}){
    html`<div class="sl-none"><h2>Совпадений нет</h2>
      <p>${!clients&&s.scope==='mine'?'Измените условия поиска или выберите «Заказы отдела».':'Измените запрос или условия отбора.'}</p>
      ${!n&&(s.q||s.tab!=='all')&&html`<button type="button" data-all>Сбросить поиск</button>`}</div>`}
-  ${pager(m)}
+  ${pager(m)}</div>
  </div>
  ${drawer(m)}
  </form>
- ${!clients&&html`${require('./historyView').controls({direct},role)}
+ <div data-extra>${!clients&&html`${require('./historyView').controls({direct},role)}
   ${applications?.length>0&&html`<details class="panel"><summary>Заявки без цен · ${applications.length}</summary>
     ${applications.map(r=>html`<p><a href="/manager/v2-orders/${r.id}">${r.buyer} · ${time(r.created)}</a></p>`)}</details>`}
   ${role==='admin'&&html`<div class="actions"><a href="/cjm#integrations">Проверка интеграций</a><a href="/cjm">Сверка CJM</a></div>`}`}
- </section>
+ </div></section>
  ${listScript(phoneNonce)}`,token,false,role);
 }
 module.exports={list,headers,order,listKey};

@@ -1,7 +1,6 @@
 'use strict';
 
 const {createHash,randomUUID}=require('node:crypto');
-const {readFileSync}=require('node:fs');
 const {html,frame,tokenField,icon}=require('./view').helpers;
 const {productCount}=require('./catalogView');
 const {productPicker,productFilters}=require('../src/deskPicker');
@@ -10,8 +9,7 @@ const {ready}=require('./catalog');
 const path='/admin/discounts';
 // Browsers cache this script for a day. Invalidate it when the picker
 // or the embedded server price formula changes, including on redeploy.
-const source=readFileSync(__dirname+'/discountAdminClient.js','utf8');
-const client=Buffer.from('('+source+')('+require('./discountPrice').reduce.toString()+');');
+const client=Buffer.from(require('./uiAssets').read('discounts'));
 const clientVersion=createHash('sha256').update(client).digest().readUIntBE(0,6);
 const key='catalog/discounts/v1';
 const roles={owner:'Владелец',breeder:'Заводчик'};
@@ -110,7 +108,7 @@ function editor(token,revision,c,index){
     </div>
     <div class="da-dates">${scope('Кому',roles,c.roles)}${scope('Где',channels,c.channels)}</div>
     <div class="da-selection">
-      <div class="heading"><h2 id="da-count" aria-live="polite">Товары</h2><div class="df">${picker}</div></div>
+      <div class="heading"><h2 id="da-count" aria-live="polite"></h2><div class="df">${picker}</div></div>
       <p>Выберите нужные фасовки. Цену со скидкой округляем до копейки за единицу товара.</p>
       <div id="da-items"></div>
     </div>
@@ -171,7 +169,7 @@ function handle({post,session,store,b,send,redirect,snapshot,nonce,authorName,no
       }):html`<p class="panel">Пока нет скидок. Создайте первую и выберите товары из каталога.</p>`}
     </section>`,token,false,session.role,0,'account',edit&&html`<link rel="stylesheet" href="/deskForm.css?v=25">
       <script src="/deskFilters.js" defer nonce="${nonce}"></script>
-      <script src="/discountAdminClient.js?v=${clientVersion}" defer nonce="${nonce}"></script>`));
+      ${require('./uiAssets').scripts('/discountAdminClient.js?v='+clientVersion,nonce)}`));
   }
   if(!post)return page(200);
   const fields=['token','action','revision','id'];

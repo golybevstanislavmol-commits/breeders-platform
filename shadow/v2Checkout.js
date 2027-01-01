@@ -4,10 +4,14 @@ const base='/manager/v2-orders';
 const {html,raw,rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
-const assets=new Map(['deskLots.css','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskForm.js','deskDraft.js',
+const assets=new Map(['deskLots.css','checkoutAddress.js','deskNotes.js','deskBuyerLookup.js','deskDraft.js',
   'style.css','club.css','deskForm.css','deskAddress.js','deliveryCheckout.js','deliveryCheckout.css','v2Address.js','deskPrice.js','deskFilters.js','v2DeskPicker.js','v2Ord.css','v2Ord.js','v2Ship.js'].map(file=>
   [file==='style.css'?'/v2Base.css':'/'+file,{body:readFileSync(__dirname+'/../public/'+file,'utf8'),
     type:file.endsWith('.css')?'text/css':'text/javascript'}]));
+
+const ui = require('./uiAssets');
+assets.set('/uiRuntime.js', {type:'text/javascript', body:ui.read('runtime')});
+assets.set('/deskForm.js', {type:'text/javascript', body:ui.read('desk')});
 
 // Use the same integer arithmetic in the manager picker and on the server.
 assets.get('/deskPrice.js').body+='\ndeskPrice.reduce = '+require('./discountPrice').reduce.toString()+';\n';

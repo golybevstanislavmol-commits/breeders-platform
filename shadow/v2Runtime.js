@@ -62,7 +62,10 @@ async function create(env,{archiveService,store,smsRequest,connect=work=>databas
       await registrationSms.prune(db);
     });
     await report(db);
-    if(last.confirmed)await require('./priceOrders').reconcile(db,store);
+    if(last.confirmed){
+      await require('./priceOrders').reconcile(db,store);
+      if(store?.summary)await require('./savedCart').reconcile(db,store);
+    }
   });
   async function cycle(){
     if(!configured||stopped)return;

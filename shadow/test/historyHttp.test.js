@@ -475,11 +475,26 @@ test('Повтор без проведённых покупок сохраняе
   assert.match((await visit('/history/a51',200,manager)).body,/Найти клиента/);
 });
 
+test('Контроль платной доставки требует совпадения документа и итога с доставкой',async t=>{
+  const {store,snapshot,history}=await fixture(t),index=history.current();
+  const row=index.byId.get('100').row,ref=randomUUID();
+  Object.assign(row.order.details,{method:'courier',delivery_price:350});
+  row.related.ut={ref};
+  row.ut={ref,posted:true,totalCents:35100};
+  const check=async()=> (await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot})).delivery;
+  assert.deepEqual(await check(),{checked:1,paid:1,provisional:0,postedWithSameTotal:1});
+  row.ut.totalCents--;
+  assert.equal((await check()).postedWithSameTotal,0);
+  row.ut.totalCents++;
+  row.ut.ref=randomUUID();
+  assert.equal((await check()).postedWithSameTotal,0);
+});
 test('Одна карточка и одна сумма для покупателя и отдела, без служебных действий у покупателя',async t=>{
   const {store,snapshot,history,visit,admin,issue,u}=await fixture(t);
   const buyer=await issue(u),index=history.current();
   const check=await require('../historyProbe').orderCards(index,{store,catalog:()=>snapshot});
   assert.deepEqual(check,{cards:3,unique:3,documentReview:0,repeat:2,editable:0,paymentChanges:0,customers:1,
+    delivery:{checked:0,paid:0,provisional:0,postedWithSameTotal:0},
     buyerCards:3,breeder:3,owner:0,lines:2,photos:2,buyerPhotos:2,noImage:0,unmatched:0,links:2,buyerLinks:2,buyerStats:0,withNotes:1,withDeliveryNotes:1,named:0,adminOnly:true,diagnostics:0,mismatch:0,errors:0});
   const users=new Map(index.users);
   users.set(u.id,{...u,role:null});

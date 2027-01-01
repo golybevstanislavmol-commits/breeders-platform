@@ -264,6 +264,7 @@ async function orderCards(base,{store,catalog,cache}){
   const {cover}=require('./catalogView');
   out.noImage=out.unmatched=out.links=out.buyerLinks=out.buyerStats=0;
   out.withNotes=out.withDeliveryNotes=out.named=0;
+  out.delivery={checked:0,paid:0,provisional:0,postedWithSameTotal:0};
   const productLinks=(page,kind,ids)=>{
     const links=Array.from(page.matchAll(/<a class="oc-product" href="\/catalog\?kind=(breeder|owner)&amp;id=(\d+)">/g));
     if(links.length!==ids.length||links.some(([,k,id],i)=>k!==kind||+id!==ids[i]))out.mismatch++;
@@ -281,6 +282,20 @@ async function orderCards(base,{store,catalog,cache}){
     try{
       const p=require('./staffList').project(e,index,session.role),row=order(p).content;
       const original=base.byId.get(e.ref)?.row;
+      if(['courier','delivery'].includes(original?.order?.details?.method)){
+        const sums=require('./amount').amounts(original.order);
+        if(sums){
+          out.delivery.checked++;
+          if(sums.provisional)out.delivery.provisional++;
+          if(sums.fee>0){
+            out.delivery.paid++;
+            const doc=original.ut;
+            if(!original.failed&&!original.pending&&doc?.posted&&!doc.deleted&&doc.ref&&
+                doc.ref===original.related?.ut?.ref&&doc.totalCents===sums.total)
+              out.delivery.postedWithSameTotal++;
+          }
+        }
+      }
       const state=original?changes.site(store,original):require('./orderActions').archive(e);
       const body=original?view.detail({row:{...e.row,training:false},original,edit:state?.canPay?{...state,options:[]}:state,
         uid:e.uid,staffEntry:p,token:session.token,role:session.role,snapshot}):views.archive(e,index,session,'',snapshot).content;
@@ -405,7 +420,7 @@ function onReady(history,status,checkChanges,options){
       clearInterval(timer);
       if(probe)probe.then(r=>console.log('Shadow order edits '+JSON.stringify({
         saved:!!r.edited,payment:!!r.methodChanged,sameSource:!!r.unchanged,
-        manual:!!r.manual,series:!!r.lot,failed:r.failed||r.missing
+        manual:!!r.manual,seriesAvailable:r.lotAvailable,series:r.lotAvailable?!!r.lot:null,failed:r.failed||r.missing
       }))).catch(()=>console.warn('Shadow order edits check failed'));
     }catch{clearInterval(timer);console.log('Shadow staff lists check failed')}
   },4000);

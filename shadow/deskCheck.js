@@ -104,7 +104,8 @@ async function check({store,snapshot,desk,checkout,editOnly=false}){
     const bag=lines.find(l=>l.sku==='34100028');
     const state=stock.items.find(i=>i.id===bag.id);
     const lot=state?.series?.find(l=>l.packs>0);
-    if(lot&&state.tracked&&!state.unknown&&!state.stale&&!state.stockOnly&&!state.stockUnknown)
+    result.lotAvailable=!!(lot&&state.tracked&&!state.unknown&&!state.stale&&!state.stockOnly&&!state.stockUnknown);
+    if(result.lotAvailable)
       bag.seriesChoice=[{key:lot.key,packs:1}];
     const zero=stock.items.filter(i=>!i.stockUnknown&&i.availableUnits===0);
     result.zero=zero.length;

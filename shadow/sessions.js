@@ -2,6 +2,7 @@
 const roles=require('./roles');
 const minute=60000,day=1440*minute;
 const cookieId=/^[\w-]{43}$/;
+const currentDraft=(draft,now=Date.now())=>Number.isSafeInteger(draft?.savedAt)&&draft.savedAt>now-day;
 
 // One process owns the Shadow volume. Never put a usable browser cookie in
 // SQLite. Bind each encrypted record to its index and its expiration time.
@@ -36,16 +37,30 @@ function vault(db,{seal,open,hash}){
       const id=index(sid),row=read.get(id,now);
       if(!row)return null;
       const {expires}=row;
-      const saved=open(label(id,expires),row.data);
+      const {edits,...saved}=open(label(id,expires),row.data);
+      // An autosave is only input to a newly authorized edit. No HTTP
+      // request can present a Symbol as a previously issued form key.
+      if(roles.staff(saved.role)&&edits?.length){
+        saved.forms=new Map(edits.filter(e=>currentDraft(e.draft,now))
+          .map(e=>[Symbol(),{...e,flushed:true}]));
+      }
       return {...saved,expires};
     },
-    save(sid,{origin,identity,role,token,expires,admin,customer}){
-      // Persist access only. No rendered profiles, carts, order histories,
-      // form drafts, checkout authorizations or customer contact details.
+    save(sid,{origin,identity,role,token,expires,admin,customer,forms},now=Date.now()){
       const id=index(sid);
       const login=!admin&&roles.loginName(role)===identity.id?trial(identity.id):null;
       const data={origin,identity,role,token,admin,
         customer:customer&&{role,subject:customer.subject,stamp:customer.stamp}};
+      // Only the bounded, parsed edit payload and its binding. Never store
+      // the original POST, form keys, checkout rights or rendered profiles.
+      if(roles.staff(role)&&forms?.size){
+        const edits=[];
+        for(const {draftRevision,repeat,draft,change,done} of forms.values()){
+          if(!done&&draftRevision&&currentDraft(draft,now))
+            edits.push({draftRevision,repeat,draft,change:change&&{source:change.source}});
+        }
+        if(edits.length)data.edits=edits;
+      }
       write.run(id,login,expires,seal(label(id,expires),data));
     },
     delete:sid=>remove.run(index(sid)),
@@ -59,6 +74,15 @@ function create({storage,training,clock}){
   // The cache holds transient forms and mutable request state. Its eviction
   // cannot sign out another browser. Stale async requests compare by reference.
   const cache=new Map();
+  function remember(id,s){
+    if(storage&&!training&&roles.staff(s.role)){
+      Object.defineProperty(s,'saveDrafts',{configurable:true,value:()=>{
+        const now=clock();
+        if(cache.get(id)===s&&s.expires>now)storage.save(id,s,now);
+      }});
+    }
+    cache.set(id,s);
+  }
   let nextSweep=0;
   function resume(sid,origin,now){
     if(now>=nextSweep){
@@ -81,23 +105,23 @@ function create({storage,training,clock}){
           s.workspaces=new Map([[s.role,{version,profile:s.profile,temporary:temporary&&version}]]);
         }
       }
-      cache.set(sid,s);
+      remember(sid,s);
     }
     if(s.origin!==origin||s.expires<=now)return null;
     s.lastSeen=now;
     return s;
   }
   function set(id,session){
-    storage?.save(id,session);
+    storage?.save(id,session,clock());
     session.lastSeen=clock();
-    cache.set(id,session);
+    remember(id,session);
   }
   function renew(id,s){
     const expires=clock()+ttl;
     // Coalesce clicks, parallel requests and typing into at most one write
     // per minute. A role switch always persists the new scope and form token.
     if(training||expires-s.expires<minute)return false;
-    storage?.save(id,{...s,expires});
+    storage?.save(id,{...s,expires},clock());
     s.expires=expires;
     return true;
   }
@@ -113,4 +137,4 @@ function create({storage,training,clock}){
     }
   };
 }
-module.exports={vault,create};
+module.exports={vault,create,currentDraft};

@@ -318,6 +318,40 @@ test('Свободный текст после номера дома не рас
 
 const managerOnly=c=>c.entity==='Document_ЗаказКлиента'&&c.fields==='Ref_Key,Менеджер_Key';
 const targeted=c=>managerOnly(c)&&c.ids.length>0;
+test('После перезапуска при 403 сохраняются только проверенные пары документа и действующего менеджера',async t=>{
+  let denied=false;
+  const cache=new Map(),source=report({siteRefs:new Set([fresh]),blockedRefs:new Set([fresh])});
+  fake(t,{respond:()=>denied?{status:403}:null});
+  const restart=(data=source,at=now,settings=env)=>create(settings,{clock:()=>at,cache}).refresh(data);
+  const loaded=await restart();
+  assert.equal(loaded.siteManagers.get(fresh).managerId,2);
+  assert.equal(cache.size,1);
+  assert.doesNotMatch(JSON.stringify([...cache]),/example\.invalid|fixture|Менеджер|Иванова|79000000010/);
+  denied=true;
+  const saved=await restart();
+  assert.equal(saved.direct.state,'unavailable');
+  assert.equal(saved.direct.cached,2);
+  assert.equal(saved.orders.length,1);
+  assert.equal(saved.orders[0].managerId,2);
+  assert.equal(saved.siteManagers.get(fresh).managerId,2);
+  const removed=await restart({...source,managers:[]});
+  assert.equal(removed.siteManagers.size,0);
+  assert.equal(removed.orders[0].managerRef,null);
+  assert.equal((await restart(report({blockedRefs:new Set([legacy])}))).orders[0].managerRef,null);
+  assert.equal((await restart(source,now+3*86400000)).siteManagers.size,0);
+  assert.equal((await restart(source,now,{...env,SHADOW_ONEC_USER:'other'})).siteManagers.size,0);
+});
+test('Снятие назначения в 1С не позволяет восстановить старую привязку из хранилища',async t=>{
+  const cache=new Map();
+  let pass=0;
+  fake(t,{rows:[],respond:c=>pass===2?{status:403}:pass&&managerOnly(c)?
+    {body:{value:[{Ref_Key:legacy,Менеджер_Key:null}]}}:null});
+  for(const expected of [manager,null,null]){
+    const result=await create(env,{clock:()=>now+pass*300000,cache}).refresh(report());
+    assert.equal(result.orders[0].managerRef,expected);
+    pass++;
+  }
+});
 test('Менеджеры заказов сайта читаются по точной связи без импорта документов и обращений по платёжным ссылкам',async t=>{
   const previous=randomUUID(),extra=randomUUID(),payment=randomUUID();
   const source=report({siteRefs:new Set([fresh,previous,extra]),

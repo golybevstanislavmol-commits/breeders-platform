@@ -20,6 +20,21 @@ function acceptance({server,sync,history,desk,status,access,store}){
       catalog:async()=>({...await require('./catalogCheck').check(snapshot),
         xmlAt:snapshot.xmlAt,xmlSource:snapshot.xmlSource,priceTimestamp:!!snapshot.pricesAt}),
       manager:()=>require('./managerProbe').check({...scope,access}),
+      inventory:async()=>{
+        // Exercise the same warehouse selector and quantity check as the
+        // order form. A manually priced SKU need not have a selectable lot.
+        const {warehouses,storesChecked,pickerChecked,samplePositive,sampleWithSeries,
+          sampleLotChecked,lotChecked}=await require('./desk').diagnostics(desk,snapshot);
+        return {warehouses,storesChecked,pickerChecked,samplePositive,sampleWithSeries,
+          sampleLotChecked,lotChecked};
+      },
+      assignments:()=>{
+        const index=history.current(),direct=index.direct;
+        return {source:direct?.state,stage:direct?.stage,partial:direct?.partial,
+          assigned:index.visible.filter(row=>row.manager?.trim()&&row.managerRef).length,
+          waiting:index.visible.filter(row=>row.managerPending).length,
+          cached:direct?.cached||0};
+      },
       buyers:async()=>{
         const result=await require('./shopProbe').check(scope);
         const {ok,failed,owner,breeder}=result;

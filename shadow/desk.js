@@ -16,8 +16,8 @@ async function optionsFor(desk){
 const stamp=value=>createHash('sha256').update(JSON.stringify(value)).digest('base64url');
 const writer=session=>stamp([session.token,session.role,session.identity?.id,session.admin?.id]);
 
-// Keep draft data in the same bounded, transient map as the form. Session
-// persistence deliberately excludes forms, including on a role switch.
+// A reopened form must match the authorized revision and writer even if
+// the encrypted session carried the edit through a process restart.
 function openDraft(session,entry,repeat,client){
   entry.writer=writer(session);
   const source=entry.change?.source||'trial';
@@ -26,7 +26,7 @@ function openDraft(session,entry,repeat,client){
   let draft;
   for(const old of session.forms.values()){
     if(!old.draftRevision||old.repeat!==entry.repeat||(old.change?.source||'trial')!==source)continue;
-    if(old.draftRevision===revision&&!old.done&&old.draft&&repeat.restoreLines){
+    if(old.draftRevision===revision&&!old.done&&require('./sessions').currentDraft(old.draft)&&repeat.restoreLines){
       entry.draft=old.draft;
       draft={...old.draft,lines:repeat.restoreLines(old.draft.lines)};
     }
@@ -46,6 +46,7 @@ function editDraft(session,b){
     return {error:'Форма устарела. Откройте заказ заново.',lockLost:true};
   if(b.op==='discard'&&!entry.pending){
     session.forms.delete(b.key);
+    session.saveDrafts?.();
     return {ok:true};
   }
   const parsed=b.op==='draft'&&require('../src/orderDraft').parse(b);
@@ -62,6 +63,7 @@ function editDraft(session,b){
   if(entry.fixed?.point)delete parsed.fields.point;
   entry.seq=Number(b.seq);
   entry.draft={...parsed,address,savedAt:Date.now()};
+  session.saveDrafts?.();
   entry.flushed=b.final==='1';
   if(entry.flushed)entry.finishDraft?.();
   return {savedAt:entry.draft.savedAt};
@@ -376,12 +378,15 @@ async function submit(ctx){
   }).finally(()=>{
     delete entry.pending;
     if(!entry.done)delete entry.digest;
-    else if(entry.writer)for(const form of session.forms.values()){
-      if(form.writer===entry.writer&&form.repeat===entry.repeat&&form.editVersion===entry.editVersion&&
-        form.change?.source===entry.change?.source&&form.change?.origin===entry.change?.origin){
-        delete form.draft;
-        delete form.draftRevision;
+    else if(entry.writer){
+      for(const form of session.forms.values()){
+        if(form.writer===entry.writer&&form.repeat===entry.repeat&&form.editVersion===entry.editVersion&&
+          form.change?.source===entry.change?.source&&form.change?.origin===entry.change?.origin){
+          delete form.draft;
+          delete form.draftRevision;
+        }
       }
+      session.saveDrafts?.();
     }
   });
   return entry.pending;

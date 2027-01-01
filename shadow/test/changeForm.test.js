@@ -185,3 +185,68 @@ test('Быстрое обновление принимает последнюю 
   assert.match(await next,/Послали при закрытии страницы/);
   assert.ok(editDraft(ctx.session,{...b,seq:'3'}).error);
 });
+
+async function persisted(t){
+  const secret=()=>require('node:crypto').randomBytes(32).toString('base64url');
+  const store=require('../store').openStore(':memory:',secret());
+  t.after(()=>store.close());
+  const ctx=await fixture(),sid=secret(),origin='https://shadow.invalid';
+  let now=Date.now();
+  const start=()=>require('../sessions').create({storage:store.sessions,clock:()=>now});
+  Object.assign(ctx.session,{origin,expires:now+3*86400000});
+  const sessions=start();
+  sessions.set(sid,ctx.session);
+  const b=autosave(ctx);
+  assert.ok(editDraft(ctx.session,{...b,password:'not-a-field'}).savedAt);
+  const restart=(elapsed=0)=>{
+    now+=elapsed;
+    ctx.session=start().resume(sid,origin,now);
+    return ctx.session;
+  };
+  return {ctx,b,restart,sessions,sid};
+}
+
+test('Перезапуск сохраняет черновик на сутки, но старая форма ничего не отправляет. Отказ сохраняется',async t=>{
+  const {ctx,b,restart}=await persisted(t);
+  const session=restart();
+  const [saved]=session.forms.values();
+  assert.deepEqual(Object.keys(saved).sort(),['change','draft','draftRevision','flushed','repeat']);
+  assert.doesNotMatch(JSON.stringify(saved),/not-a-field/);
+  assert.equal(editDraft(session,b).lockLost,true);
+  assert.match((await submit(ctx)).error,/устарела/);
+  assert.match(await reopened(ctx),/Правка до обновления/);
+  const key=[...session.forms.keys()].at(-1);
+  assert.deepEqual(editDraft(session,{...b,key,op:'discard'}),{ok:true});
+  restart();
+  assert.doesNotMatch(await reopened(ctx),/Правка до обновления/);
+});
+test('После перезапуска просроченная или изменённая ревизия не восстанавливается',async t=>{
+  const {ctx,restart}=await persisted(t);
+  restart();
+  ctx.change.version++;
+  assert.doesNotMatch(await reopened(ctx),/Правка до обновления/);
+  ctx.change.version--;
+  restart(86401000);
+  assert.doesNotMatch(await reopened(ctx),/Правка до обновления/);
+});
+test('После смены роли или выхода запоздалое сохранение не возвращает старый доступ',async t=>{
+  const {ctx,sessions,sid,restart}=await persisted(t);
+  const stale=ctx.session;
+  sessions.set(sid,{...stale,role:'owner',identity:{id:12},token:randomUUID(),forms:undefined});
+  stale.saveDrafts();
+  const session=restart();
+  assert.equal(session.role,'owner');
+  assert.equal(session.forms,undefined);
+  sessions.delete(sid);
+  stale.saveDrafts();
+  assert.equal(restart(),null);
+});
+test('Завершённая правка снимает черновик и после перезапуска',async t=>{
+  const {ctx,restart}=await persisted(t);
+  const worker=checkout();
+  t.after(()=>worker.close());
+  const result=await submit({...ctx,checkout:worker,revise:async()=>({url:'/done'})});
+  assert.equal(result.url,'/done');
+  restart();
+  assert.doesNotMatch(await reopened(ctx),/Правка до обновления/);
+});

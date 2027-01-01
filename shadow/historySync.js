@@ -4,7 +4,7 @@ const {readOnly}=require('./source');
 const {readHistory,clientAdded,applicationApproved}=require('./historySource');
 const refreshMs=300000;
 function create(store,env,{clock=Date.now,read=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work),
-    direct=require('./historyDirect').create(env),load=readHistory}={}){
+    direct=require('./historyDirect').create(env,{clock,cache:store.summary?store.profiles:null}),load=readHistory}={}){
   let generation,revision,index,timer,pending,stopped=false,state='waiting';
   const reading=new Set();
   const fresh=()=>generation&&clock()-generation.at<3*refreshMs;

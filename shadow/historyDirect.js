@@ -1,7 +1,7 @@
 'use strict';
 
-// Between the daily archive imports only. No exchange gateway, queue, production
-// environment variables or writable store. Every request is built here.
+// Between the daily archive imports only. No exchange gateway, queue or
+// writable 1C connection. Every request is built here.
 const onecRead=require('./onecRead');
 const {createHash}=require('node:crypto');
 const {ref}=require('../src/onec/identity');
@@ -276,6 +276,7 @@ async function load(env,now,report,previous,history,run){
           history.exact.clear();
           history.scanned.clear();
           history.complete=true;
+          history.checkedAt=now;
           break;
         }
       }
@@ -288,6 +289,10 @@ async function load(env,now,report,previous,history,run){
   if(history.complete){
     const missing=[...archived,...siteRefs].filter(k=>tracked(k)&&!history.refs.has(k)&&!recent.has(k));
     if(missing.length)await optional('historyManagers',()=>missingManagers(get,missing,history,run));
+    for(const [key,id] of recent)if(tracked(key)){
+      history.refs.set(key,id);
+      history.exact.delete(key);
+    }
   }
   const mapped=directory(report.managers);
   const unknown=[...new Set([...recent.values(),...history.refs.values()])].filter(k=>k&&!mapped.get(k)?.name&&!history.labels.has(k));
@@ -300,14 +305,49 @@ async function load(env,now,report,previous,history,run){
   return {docs,recent,products,stores,currencies,at:now};
 }
 
-function merge(report,fresh,history,stage){
+// A restart during a temporary read outage must not erase yesterday's
+// verified assignments. Keep only exact reference pairs in the encrypted V2
+// store. No names, order bodies, permissions or extra 1C requests.
+function assignments(env,cache){
+  const slot='history/managers-v1';
+  const scope=createHash('sha256').update(JSON.stringify([env.SHADOW_ONEC_URL,env.SHADOW_ONEC_USER])).digest('hex');
+  let prior,signature,scannedAt;
+  function fallback(now,history){
+    if(!cache||history.complete)return;
+    if(!prior){
+      prior=new Map();
+      const saved=cache.get(slot);
+      if(saved?.scope!==scope||!Number.isSafeInteger(saved.at)||saved.at>now||!Array.isArray(saved.refs))return;
+      scannedAt=saved.at;
+      for(const [key,id] of saved.refs)if(ref(key)&&ref(id))prior.set(key,id);
+    }
+    return now-scannedAt<=2*day?prior:undefined;
+  }
+  function save(history){
+    if(!cache||!history.complete)return;
+    const at=history.checkedAt;
+    const rows=[...history.refs].filter(([key,id])=>ref(key)&&ref(id));
+    const fingerprint=createHash('sha256').update(JSON.stringify([at,rows])).digest('hex');
+    if(signature===fingerprint)return;
+    cache.set(slot,{scope,at,refs:rows});
+    signature=fingerprint;
+    prior=null;
+  }
+  return {fallback,save};
+}
+
+function merge(report,fresh,history,stage,prior){
   const mapped=directory(report.managers),known=report.excludedCount?new Set(report.contacts.map(c=>c.phone)):null;
   const exactManagers=new Set();
-  let managerCount=0;
+  let managerCount=0,cached=0;
   function manager(key,site=false){
     key=ref(key);
     const recent=fresh?.recent.has(key);
-    const id=!site&&report.blockedRefs.has(key)?null:recent?fresh.recent.get(key):history.refs.get(key);
+    const blocked=!site&&report.blockedRefs.has(key);
+    let id=blocked?null:recent?fresh.recent.get(key):history.refs.get(key);
+    if(!blocked&&!recent&&!history.refs.has(key)&&mapped.get(prior?.get(key))){
+      id=prior.get(key);cached++;
+    }
     if(!site&&id&&!recent&&history.exact.has(key))exactManagers.add(key);
     const user=mapped.get(id),name=user?.name||history.labels.get(id)||'';
     if(!site&&name)managerCount++;
@@ -315,7 +355,8 @@ function merge(report,fresh,history,stage){
   }
   const siteManagers=new Map();
   for(const key of report.siteRefs||[]){
-    if(report.blockedRefs.has(key)&&(fresh?.recent.has(key)||history.refs.get(key)!==undefined))
+    if(report.blockedRefs.has(key)&&(fresh?.recent.has(key)||history.refs.get(key)!==undefined||
+        !history.refs.has(key)&&mapped.get(prior?.get(key))))
       siteManagers.set(key,manager(key,true));
   }
   const archived=new Set(report.orders.map(o=>o.ref));
@@ -335,10 +376,11 @@ function merge(report,fresh,history,stage){
   }
   if(seen.size)result.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
   return {...report,orders:result,siteManagers,exactManagers,direct:{state:fresh?'ok':'unavailable',count:seen.size,managerCount,partial:!!(fresh&&stage),...(stage&&{stage}),
-    syncedAt:fresh?new Date(fresh.at).toISOString():null}};
+    ...(cached&&{cached}),syncedAt:fresh?new Date(fresh.at).toISOString():null}};
 }
 
-function create(env,{clock=Date.now}={}){
+function create(env,{clock=Date.now,cache}={}){
+  const saved=assignments(env,cache);
   let next=0,pending,fresh,stage;
   const history={offset:0,next:0,refs:new Map(),labels:new Map(),denied:new Map(),
     scanned:new Set(),exact:new Set(),complete:false};
@@ -355,6 +397,7 @@ function create(env,{clock=Date.now}={}){
         const run={stage:'config'};
         pending=load(env,now,report,fresh,history,run).then(data=>{
           fresh=data;stage=run.issue;
+          try{saved.save(history)}catch{stage||='managerCache'}
           if(run.pause)next=now+3600000;
         }).catch(e=>{
           fresh=null;stage=run.stage;
@@ -363,7 +406,9 @@ function create(env,{clock=Date.now}={}){
       }
       if(pending)await pending;
       if(fresh&&now-fresh.at>=interval)fresh=null;
-      return merge(report,fresh,history,stage);
+      let prior;
+      try{prior=saved.fallback(now,history)}catch{stage||='managerCache'}
+      return merge(report,fresh,history,stage,prior);
     }catch{return unavailable('unavailable')}
   }
   return {refresh};

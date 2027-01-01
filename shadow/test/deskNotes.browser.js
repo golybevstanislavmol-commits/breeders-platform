@@ -5,14 +5,14 @@ const assert=require('node:assert/strict');
 const {existsSync}=require('node:fs');
 const {chromium}=require('playwright');
 const {read}=require('../uiAssets');
-const {form}=require('../../src/deskForm');
+const {page:deskPage}=require('../desk');
 const {config}=require('../../src/checkout');
 const {templates,print}=require('../../public/deskNotes');
 
 function markup(courier) {
   const cfg=config(JSON.stringify({courier,pickup:true,pickup_points:['Москва, Тестовая, 1 · 10–18']}));
-  cfg.shadow={working:true,warehouses:[],managers:[]};
-  const body=String(form({base:'/manager/v2-orders',cfg,token:'local',key:'order',managers:[]}));
+  const body=deskPage({working:true,settings:cfg,warehouses:[],pickup:require('../../src/pickup').locations(cfg)},
+    {role:'manager',token:'local'});
   return body.match(/<form class="df"[\s\S]*?<\/form>/)[0];
 }
 

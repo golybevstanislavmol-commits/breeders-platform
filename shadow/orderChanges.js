@@ -191,9 +191,9 @@ async function payment(ctx,b,send,redirect){
   return redirect(path(s));
 }
 function failed(s,ctx,send,message=conflict){
-  const {frame,html}=require('./view').helpers;
-  return send(409,frame('Проверьте заказ',html`<p role="alert">${message}</p>
-    <a href="${path(s)}">Вернуться к заказу</a>`,ctx.session.token,false,ctx.session.role));
+  const {frame,reactScreen}=require('./view').helpers;
+  return send(409,frame('Проверьте заказ',reactScreen('staffNotice',{screen:'order',message,href:path(s)}),
+    ctx.session.token,false,ctx.session.role));
 }
 
 // Render a staff-only projection. Keep original payment evidence in the

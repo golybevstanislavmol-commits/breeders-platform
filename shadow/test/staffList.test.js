@@ -6,6 +6,15 @@ const {directory}=require('../clients');
 
 const now=Date.parse('2026-12-30T08:00:00Z');
 const session={role:'manager',identity:{role:'manager',live:true,id:'10'},token:'test'};
+test('При обновлении данных сохраняются название раздела и активная вкладка',async()=>{
+ for(const [kind,title] of [['orders','Заказы'],['clients','Клиенты']]){
+  const result=await handle({kind,session,index:null,send:(status,body)=>({status,body})});
+  assert.equal(result.status,503);
+  assert.ok(result.body.includes('<h1>'+title+'</h1>'));
+  assert.match(result.body,/<p role="status">Обновляем данные/);
+  assert.ok(result.body.match(/<a\b[^>]*aria-current="page"[^>]*>/g).some(link=>link.includes('data-section="'+kind+'"')));
+ }
+});
 function fixture(){
  const people=Array.from({length:34},(_,i)=>({id:i+1,name:'Клиент '+i,phone:'+7900000'+(1001+i),role:'breeder',
     kennel:i===0?'Тест <Лапы>':'',city:i===30?'Тула':'Москва'}));

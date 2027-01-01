@@ -134,7 +134,8 @@ for(const alias of [null,'manager','lead'])test(
   await by('.desk-places summary').click();
   await by('[name=point][value="0"]').check();
   assert.equal(await by('#df-picker-open').isVisible(),true);
-  assert.equal(await by('#df-add-products').isVisible(),false);
+  assert.equal(await by('#df-add-products').count(),0);
+  assert.equal(await by('button[aria-controls="df-picker"]').count(),1);
   await by('#df-picker-open').click();
   await by('#df-product').fill(sku.sku);
   await by('#df-products .dd-series').getByText(/Серия А/).waitFor();

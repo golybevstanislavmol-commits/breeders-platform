@@ -8,7 +8,7 @@ const {transaction}=require('./v2Ledger');
 const {normalize}=require('./deskPhone');
 const {orderScope}=require('./liveAccess');
 const roles=require('./roles');
-const {html,frame,staffTasks,time,phoneMask}=require('./view').helpers;
+const {reactScreen,frame,staffTasks,time,phoneMask}=require('./view').helpers;
 const one=async(db,sql,params)=>(await db.query(sql,params)).rows[0];
 const check=(ok,text,status=422)=>{if(!ok)cal.stop(status,text)};
 const changed='Задача уже изменилась. Откройте список заново.';
@@ -273,8 +273,8 @@ function create({connect,env,store,clock=Date.now,archiveService}){
       return send(200,page(data,session,phoneNonce));
     }catch(e){
       if(!e.iamStatus)throw e;
-      return send(e.iamStatus,frame('Задачи',html`<section class="panel">
-        <p role="alert">${e.message}</p><a href="/tasks">К задачам</a></section>`,session.token,true,session.role,{},'tasks'));
+      return send(e.iamStatus,frame('Задачи',reactScreen('staffNotice',{screen:'tasks',message:e.message}),
+        session.token,true,session.role,{},'tasks'));
     }
   }
   return {count,counters,contact,handle};

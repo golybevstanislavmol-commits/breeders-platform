@@ -41,7 +41,7 @@ function GalleryViewer() {
     function open(event: MouseEvent) {
       const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[data-lb]');
       if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const group = link.closest('.k-gal,.k-photos') ?? document;
+      const group = link.closest('.k-gal,.k-photos,.k-kid-img') ?? document;
       const photos = Array.from(group.querySelectorAll<HTMLAnchorElement>('a[data-lb]'));
       event.preventDefault();
       setGallery({ photos, opener: link, position: photos.indexOf(link) });

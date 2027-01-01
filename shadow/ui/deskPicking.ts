@@ -136,7 +136,6 @@ export function deskPicking(desk: Desk, options: Options) {
     }, browse ? 0 : 150);
   }
   function sync() { if (picker.open) view.sync(); }
-  el('add-products').addEventListener('click', () => open.click(), { signal });
   open.addEventListener('click', () => {
     stop();
     picker.showModal();

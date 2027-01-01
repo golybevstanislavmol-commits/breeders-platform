@@ -1,6 +1,7 @@
 import { flagLabels, type Flag } from '../discountRules.mts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Icon, type Icons } from './Icon';
+import { ProductPicker, ProductFilters, type PickerProps } from './ProductDialogs';
 
 type Request = { path: string; token: string; revision: number };
 type Options = Record<string, string>;
@@ -14,7 +15,7 @@ type Campaign = {
   history: { event: string; author: string; at: string; changes: string[] }[];
 };
 type EditorProps = {
-  draft: Draft; roles: Options; channels: Options; picker: string; filters: string;
+  draft: Draft; roles: Options; channels: Options; sorts: PickerProps['sorts'];
 };
 type Props = Request & {
   title: string; paths: Icons; available: boolean; error?: string; saved?: string;
@@ -37,9 +38,7 @@ function Scope({ title, options, selected }: { title: string; options: Options; 
   </fieldset>;
 }
 
-// The two dialogs come from the order desk's static templates. Keep its
-// standalone filter form outside the campaign POST and all draft data in JSX.
-function Editor({ path, token, revision, draft, roles, channels, picker, filters }: Request & EditorProps) {
+function Editor({ path, token, revision, draft, roles, channels, paths, sorts }: Request & EditorProps & PickerProps) {
   return <>
     <form id="da-editor" className="panel" action={path} method="post" autoComplete="off">
       <Fields token={token} revision={revision} id={draft.id} />
@@ -77,7 +76,7 @@ function Editor({ path, token, revision, draft, roles, channels, picker, filters
       <div className="da-selection">
         <div className="heading">
           <h2 id="da-count" aria-live="polite" />
-          <div className="df" dangerouslySetInnerHTML={{ __html: picker }} />
+          <div className="df"><ProductPicker purpose="discount" paths={paths} sorts={sorts} /></div>
         </div>
         <p>Выберите нужные фасовки. Цену со скидкой округляем до копейки за единицу товара.</p>
         <div id="da-items" />
@@ -89,7 +88,7 @@ function Editor({ path, token, revision, draft, roles, channels, picker, filters
       <noscript><p role="alert">Включите JavaScript для подбора товаров и сохранения скидки.</p></noscript>
       <div className="actions"><button name="action" value="save" disabled>Сохранить скидку</button></div>
     </form>
-    <div dangerouslySetInnerHTML={{ __html: filters }} />
+    <ProductFilters />
   </>;
 }
 

@@ -36,9 +36,6 @@ function products(lines,staff,options){
 function repeatUrl(key,subject){
   return base+'/new?repeat='+key+(subject?'&subject='+subject:'');
 }
-function repeat(key,subject){
-  return reactScreen('orderRepeat',{href:repeatUrl(key,subject)});
-}
 const day=value=>/^\d{4}-\d\d-\d\d$/.test(value)?value.split('-').reverse().join('.'):value;
 function render(p,{title,kind,staff=false,admin=false,prior,snapshot,items=[],actions,badges,notices,edit,token,customer=[],delivery=[],
     deliveryNote,processing=[],instructions,extra,price=[],goods,fee,settlement,payment,below,amount,meta,unavailable=false}={}){
@@ -82,4 +79,4 @@ function purchase(order,{actions,title,kind}){
     title,kind,below:actions,items:order.items,fee:order.fee,
     goods:order.fee!=null&&order.total!=null?order.total-order.fee:null});
 }
-module.exports={render,purchase,products,productRows,pairs,repeat,repeatUrl};
+module.exports={render,purchase,products,productRows,pairs,repeatUrl};

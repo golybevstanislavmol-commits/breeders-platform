@@ -495,8 +495,11 @@ test('При повторном выборе покупателя доступн
   assert.deepEqual(list.items[0],{label:'Из черновика заказа',...destination});
   assert.equal(list.items.length,2);
   const repeat=await (await visit(newPath+'?repeat='+url.split('/').pop())).text();
-  for(const [key,value] of Object.entries(destination))
-    assert.ok(repeat.includes('name="'+key+'" maxlength="'+require('../../src/checkoutFields').ADDR_FIELDS.find(f=>f[0]===key)[2]+'" value="'+value+'"'),key);
+  for(const [key,value] of Object.entries(destination)){
+    const input=repeat.match(/<input\b[^>]*>/g).find(tag=>tag.includes('name="'+key+'"'));
+    const length=require('../../src/checkoutFields').ADDR_FIELDS.find(f=>f[0]===key)[2];
+    assert.ok(input?.includes('value="'+value+'"')&&input.toLowerCase().includes('maxlength="'+length+'"'),key);
+  }
   const edit=await (await visit(newPath+'?edit='+first.key)).text();
   const key=edit.match(/name="key" value="([^"]+)"/)[1];
   await saved(await visit(newPath,{...send,key,repeat_id:first.key,intercom:'0012'}));
@@ -743,7 +746,7 @@ test('Заявка без цен после одобрения использу�
   const first=await (await visit(resume)).text(),second=await (await visit(resume)).text();
   assert.match(first,/из заявки/);
   assert.match(first,/value="СПБ"/);
-  const lines=JSON.parse(first.match(/name="repeat_id"[^>]*data-lines="([^"]+)"/)[1].replaceAll('&quot;','"'));
+  const lines=JSON.parse(first.match(/<input\b(?=[^>]*name="repeat_id")[^>]*data-lines="([^"]+)"/)[1].replaceAll('&quot;','"'));
   assert.deepEqual(lines.map(l=>[l.qty,l.price,l.p.price]),[[3,null,1111],[2,null,0]]);
   const lots=async store=>(await (await visit(base+'/product-series?'+new URLSearchParams({ids:'2',store,date:''}))).json()).items[0].series;
   assert.deepEqual(await lots(warehouse),[lot]);

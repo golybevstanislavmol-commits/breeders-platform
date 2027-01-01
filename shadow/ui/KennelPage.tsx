@@ -1,16 +1,20 @@
+import { calendarViews } from './KennelCalendar';
+import { inquiryViews } from './KennelInquiries';
+import { animalViews } from './KennelAnimals';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Token } from './Login';
+import { breedingViews } from './KennelBreeding';
+import { editorViews } from './KennelEditor';
+import { publicViews } from './KennelPublic';
+import { EditorAccess, Policy, type Access, type Notice, type Resources } from './KennelShared';
 
-type Context = { token: string; siteId?: number };
-type Notice = { message?: { type: string; text: string }; prefilled: boolean };
-type Consent = { version: string; proof: string };
-type Recipient = { origin: string; title: string };
-
-export function kennelFields({ token, siteId }: Context) {
-  return renderToStaticMarkup(<>
-    <Token value={token} />
-    {siteId != null && <input type="hidden" name="kennelContext" value={siteId} />}
-  </>);
+// The shared routes still own queries, input validation, photo visibility and writes.
+// Private views compose React nodes until the request-scoped form context is known.
+export function kennelViews(resources: Resources, origin: string, nonce: () => string) {
+  return {
+    siteViews: { helpers: resources.helpers, ...editorViews(resources), ...animalViews(resources), ...publicViews(resources, origin, nonce) },
+    breedingViews: { ...breedingViews(resources), ...inquiryViews(resources), ...calendarViews(resources) }
+  };
 }
 
 export function kennelStyles() {
@@ -21,30 +25,12 @@ export function kennelStyles() {
   </>);
 }
 
-export function kennelNotice({ message, prefilled }: Notice) {
-  return renderToStaticMarkup(<>
+type EditorPage = { access: Access; origin: string; message?: Notice; prefilled: boolean; body: ReactNode };
+export function kennelContent({ access, origin, message, prefilled, body }: EditorPage) {
+  return renderToStaticMarkup(<EditorAccess value={access}>
     {message && <p className="kennel-note" role={message.type === 'error' ? 'alert' : 'status'}>{message.text}</p>}
     {prefilled && <p className="kennel-note">Название подставлено из профиля. Его можно изменить для сайта.</p>}
-  </>);
-}
-
-export function kennelPreviewOnly() {
-  return renderToStaticMarkup(<p>Для этого кабинета доступен только предпросмотр.</p>);
-}
-
-export function kennelPolicy({ origin, footer }: { origin: string; footer?: boolean }) {
-  const link = <a href={origin + '/privacy'} target="_blank" rel="noopener noreferrer"><u>Политика обработки персональных данных</u></a>;
-  return renderToStaticMarkup(footer ? <p className="muted small">{link}</p> : link);
-}
-
-export function kennelConsentFields({ version, proof }: Consent) {
-  return renderToStaticMarkup(<>
-    <input type="hidden" name="consentVersion" value={version} />
-    <input type="hidden" name="consentRecipient" value={proof} />
-  </>);
-}
-
-export function kennelConsentText({ origin, title }: Recipient) {
-  return renderToStaticMarkup(<>Даю <a href={origin + '/consent/kennel'} target="_blank" rel="noopener noreferrer">
-    <u>согласие на обработку персональных данных</u></a> и передачу данных заявки владельцу питомника «{title}», чтобы он мог ответить мне.</>);
+    {body}
+    <Policy origin={origin} />
+  </EditorAccess>);
 }

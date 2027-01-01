@@ -41,6 +41,26 @@ export function navigation(props: NavProps) {
   return renderToStaticMarkup(<Navigation {...props} />);
 }
 
+export function reviewNavigation() {
+  return renderToStaticMarkup(<nav className="wrap actions">
+    <a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a>
+  </nav>);
+}
+
+type Notice = { message: string } & (
+  { screen: 'tasks' } | { screen: 'order'; href: string } | { screen: 'loading'; title: string }
+);
+export function staffNotice(props: Notice) {
+  switch (props.screen) {
+    case 'loading': return renderToStaticMarkup(<><h1>{props.title}</h1><p role="status">{props.message}</p></>);
+    case 'tasks': return renderToStaticMarkup(<section className="panel">
+      <p role="alert">{props.message}</p><a href="/tasks">К задачам</a>
+    </section>);
+    case 'order': return renderToStaticMarkup(<><p role="alert">{props.message}</p>
+      <a href={props.href}>Вернуться к заказу</a></>);
+  }
+}
+
 export function header({ href, tools, nav, outside }: {
   href?: string; tools: Fragment; nav: Fragment; outside: boolean;
 }) {

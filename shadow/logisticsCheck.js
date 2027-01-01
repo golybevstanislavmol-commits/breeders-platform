@@ -16,9 +16,11 @@ async function inspect({desk,connect,settings,geo,page}){
       priced:active.filter(z=>z.price>0).length,providers:geo.status});
     trace.stage='forms';
     const pseudo={token:'preview',nonce:'preview'};
-    const admin=page('/admin/delivery',require('./logisticsMap').render({...pseudo,
-      config:zones,revision:state.zoneRevision,status:geo.status}),pseudo.token);
-    const pickup=page('/admin/checkout',require('./logisticsPickup').render({...state,...pseudo}),pseudo.token);
+    const mapPage=page('/admin/delivery',pseudo.token,pseudo.nonce);
+    const pickupPage=page('/admin/checkout',pseudo.token,pseudo.nonce);
+    const admin=mapPage.frame(require('./logisticsMap').render({...pseudo,
+      config:zones,revision:state.zoneRevision,status:geo.status},mapPage.layout));
+    const pickup=pickupPage.frame(require('./logisticsPickup').render({...state,...pseudo},pickupPage.layout));
     trace.map=admin.includes('id="delivery-admin"')&&admin.includes('logisticsMapLocal.js');
     trace.pickupForm=pickup.includes('name="courier_price"')&&pickup.includes('name="pickup_address_0"');
     trace.stage='runs';
@@ -26,7 +28,8 @@ async function inspect({desk,connect,settings,geo,page}){
       const stats=await runs.summary({db});
       const day=stats.latestDay||stats.historicalDay||'pending';
       const one=await runs.summary({db,day});
-      const screen=await runs.render({db,day});
+      const report=page('/admin/delivery/runs',pseudo.token,pseudo.nonce);
+      const screen=report.frame(await runs.render({db,day},report.layout));
       trace.runs={active:stats.activeOrders,day,orders:one.orders,groups:one.runs,
         historical:one.historicalOrders,rendered:screen.includes('Заказы по рейсам'),
         filters:screen.includes('name="warehouse"')&&screen.includes('name="route"')};

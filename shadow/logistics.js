@@ -30,13 +30,13 @@ function matches(path,post=false){
   return params.size>0;
 }
 
-function page(path,content,token,nonce){
+function page(path,token,nonce){
   const [active,label]=tabs.find(([p])=>path.split('?')[0]===p);
   const scope=createHash('sha256').update(token).digest('hex').slice(0,24);
-  const view=require('./view');
-  const body=view.helpers.reactScreen('logisticsScreen',{screen:'page',scope,active,tabs,main:active===main,nonce,
-    content:{content}});
-  return view.logisticsFrame(label,body.content,token);
+  return {
+    layout:{scope,active,tabs,main:active===main,nonce},
+    frame:content=>require('./view').logisticsFrame(label,content,token)
+  };
 }
 async function settings(db){
   const state=await read(db);
@@ -90,13 +90,6 @@ function create(env,{connect,geo=require('./logisticsGeo').service(env)}={}){
   async function handle({path,post,b,nonce,session,send,redirect,suggest,secure,current}){
     const token=session.token;
     const json=(code,data)=>send(code,JSON.stringify(data),'application/json');
-    const screen=(content,code=200)=>current()?send(code,page(path,content,token,nonce)):send(403);
-    if(path.startsWith(runPath)){
-      const params=new URLSearchParams(path.split('?')[1]);
-      const day=params.has('day')?params.get('day')||'pending':undefined;
-      const warehouse=params.get('warehouse')||undefined,route=params.get('route')||undefined;
-      return screen(await connect(db=>runs.render({db,day,warehouse,route,viewerId:session.identity.id})));
-    }
     if(post&&path!==main&&path!==checkoutPath){
       if(!allowed(session))return json(429,{error:'Слишком много запросов. Повторите через минуту.'});
       const query=typeof b.query==='string'?b.query.trim():'';
@@ -116,15 +109,23 @@ function create(env,{connect,geo=require('./logisticsGeo').service(env)}={}){
       const result=await geo.check(query,zones,Number(String(goods).replace(',','.')),b.compare===true);
       return current()?json(result.error?422:200,result):send(403);
     }
+    const {layout,frame}=page(path,token,nonce);
+    const screen=(content,code=200)=>current()?send(code,frame(content)):send(403);
+    if(path.startsWith(runPath)){
+      const params=new URLSearchParams(path.split('?')[1]);
+      const day=params.has('day')?params.get('day')||'pending':undefined;
+      const warehouse=params.get('warehouse')||undefined,route=params.get('route')||undefined;
+      return screen(await connect(db=>runs.render({db,day,warehouse,route,viewerId:session.identity.id},layout)));
+    }
     const {state,status,error}=post?await connect(db=>save(db,path,b,current)):{state:await connect(settings),status:200};
     if(status===403||!current())return send(403);
     if(path===checkoutPath){
       if(post&&!error)return redirect(checkoutPath);
-      return screen(pickup.render({...state,token,error,values:status===422?b:undefined}),status);
+      return screen(pickup.render({...state,token,error,values:status===422?b:undefined},layout),status);
     }
     const data={config:state.zones,revision:state.zoneRevision};
     if(post)return json(status,error?{error}:{ok:true,...data});
-    return screen(map.render({...data,token,status:geo.status,nonce}));
+    return screen(map.render({...data,token,status:geo.status,nonce},layout));
   }
   let last;
   function probe(desk){

@@ -1,7 +1,7 @@
 'use strict';
 const {normalize}=require('./access');
 const base='/manager/v2-orders';
-const {html,rub}=require('../src/html');
+const {rub}=require('../src/html');
 const {readFileSync}=require('node:fs');
 
 const assets=new Map(['deskLots.css','style.css','club.css','deskForm.css','deliveryCheckout.css'].map(file=>
@@ -69,14 +69,8 @@ function layout(content,role){
     content,footer:require('./privacy').footer()
   });
 }
-function frame(content,role,token,working=false,editor){
-  // The shared template also serves the old site. V2 already registers the
-  // phone conflict check and price parser with the React buyer picker. The
-  // address and single-line entry fields mount from a single React script.
-  const form=String(html`${content}`)
-    .replace(/<script defer src="\/checkoutAddress\.js\?v=\d+"><\/script>/g,'')
-    .replace(/<script src="\/(?:deskBuyerLookup|deskPrice)\.js\?v=\d+" defer><\/script>/g,'');
-  return layout(screen({screen:'form',form:{content:form},working,editor}),role);
+function frame(props,role){
+  return layout(screen({...props,base,screen:'form'}),role);
 }
 function receipt(order,role,token,edit,index,snapshot){
   if(order.draft)return layout(screen({screen:'pending',buyer:order.buyer,phone:order.phone,items:order.items,
@@ -110,4 +104,4 @@ function checkout(){
   const {place,preflight}=require('./checkoutQuote');
   return {place,preflight,verify:preflight,close(){}};
 }
-module.exports={frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};
+module.exports={layout,frame,checkout,assets,receipt,buyerOf,priorAddresses,pathFor,base};

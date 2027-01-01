@@ -3,7 +3,7 @@
 const {createHash,randomUUID}=require('node:crypto');
 const {html,frame,discountAdmin}=require('./view').helpers;
 const {productCount}=require('./catalogView');
-const {productPicker,productFilters}=require('../src/deskPicker');
+const {SORTS}=require('../src/catalog');
 const {flagLabels,flagOf,isFlag}=require('./discountRules.mts');
 const lookup=require('./deskLookup');
 const {ready}=require('./catalog');
@@ -81,15 +81,13 @@ function changes(previous,c){
   diff('Убраны',old,c.items);
   return edits;
 }
-// Both dialogs are the same static, trusted templates as in the order desk.
-const picker=String(productPicker()),filters=String(productFilters());
 function editor(c,index){
   const choices=c.items.map(p=>{
     const current=index.get(p.id);
     return current&&stamp(current)===stamp(p)?choice(current):{...item(p),stamp:stamp(p),missing:true};
   });
   const {id,name,percent,start,end,enabled}=c;
-  return {picker,filters,roles,channels,draft:{id,name,percent,start,end,enabled,flag:flagOf(c.flag),
+  return {sorts:SORTS,roles,channels,draft:{id,name,percent,start,end,enabled,flag:flagOf(c.flag),
     roles:c.roles,channels:c.channels,choices:JSON.stringify(choices)}};
 }
 function groups(campaigns,now){

@@ -180,6 +180,14 @@ test('Логистика на ПК и телефоне работает с ло�
   await p.fill('#da-zone .da-editor:not([hidden]) [name=name]','Новый маршрут');
   await p.fill('#da-zone .da-editor:not([hidden]) [name=price]','350');
   await p.fill('#da-zone .da-editor:not([hidden]) [name=min]','1000');
+  const current=p.locator('#da-zone .da-editor:not([hidden])');
+  const calendar=current.locator('[data-calendar=extra]');
+  await calendar.locator('input').fill('2029-05-19');
+  await calendar.locator('button').first().tap();
+  await tab('summary');
+  await tab('zones');
+  assert.equal(await current.locator('[name=price]').inputValue(),'350');
+  assert.equal(await calendar.locator('.da-chips button').innerText(),'19.05.2029 ×');
   await p.click('#da-zone .da-editor:not([hidden]) [data-map-toggle]');
   const canvas=p.locator('#da-zone canvas');
   await canvas.scrollIntoViewIfNeeded();
@@ -205,5 +213,6 @@ test('Логистика на ПК и телефоне работает с ло�
   assert.equal(saved[1].json.config.zones[0].polygon.length,3);
   assert.equal(saved[1].json.config.zones[0].price,350);
   assert.equal(saved[1].json.config.zones[0].min,1000);
+  assert.deepEqual(saved[1].json.config.zones[0].extra,['2029-05-19']);
   assert.deepEqual(errors,[]);
 });

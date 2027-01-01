@@ -1,7 +1,5 @@
 // Сайт питомника: управление в кабинете (/app/site/...) и публичные страницы (/k/:slug/...).
 const { upload, savePhotos, MAX_FILES } = require('./photos');
-const SV = require('./siteViews');
-const BV = require('./breedingViews');
 const CAL = require('./calendar');
 const { formQuestions, SEX_OF, CLASS_OF } = require('./kennelData');
 
@@ -58,6 +56,7 @@ function subdomainRouter(req, res, next) {
 }
 
 module.exports = function siteRoutes(app, h) {
+  const { siteViews: SV = require('./siteViews'), breedingViews: BV = require('./breedingViews') } = h;
   // A separate host can provide its own database and notification policy.
   const { pool = require('./db').pool, notifyManagers = require('./notify').notifyManagers,
     telegram = require('./telegram') } = h;

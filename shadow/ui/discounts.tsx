@@ -156,7 +156,6 @@ function Editor({filters}: {filters: DeskFilters}) {
       for (const d of [dialog, el('filters')]) d.style.setProperty('--picker-height', height)
     }
     window.visualViewport?.addEventListener('resize', fit, options)
-    el('picker-done').textContent = 'Готово'
     el('picker-open').addEventListener('click', () => {dialog.showModal(); fit(); find()}, options)
     for (const key of ['picker-close', 'picker-done']) el(key).addEventListener('click', () => dialog.close(), options)
     dialog.addEventListener('close', cancel, options)

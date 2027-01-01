@@ -3,8 +3,8 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { merge, print, templates, type Lines } from '../../public/deskNotes.js';
 import { enter } from './motion';
+import { NoteField, type NoteName } from './CheckoutTermsNote';
 
-type NoteName = 'onec_comment' | 'onec_delivery';
 type Saved = {
   method?: string; date?: string; slot?: string; number?: string;
   payment?: string; checkPayment?: boolean; review?: boolean;
@@ -16,14 +16,12 @@ type Order = {
 type NoteHandle = { update(next: Lines): void; reset(): void };
 type NoteProps = {
   ref: Ref<NoteHandle>; name: NoteName; existing: boolean;
-  value: string; rows: number; maxLength: number; wrap: string; label: string;
-  buttonClass: string; buttonLabel: string; buttonText: string;
+  value: string;
 };
 
 // The order form reads FormData in the same call stack as update(). Native
 // values must already be current then, even during a batched React event.
-function Note({ ref, name, existing, value, rows, maxLength, wrap, label,
-  buttonClass, buttonLabel, buttonText }: NoteProps) {
+function Note({ ref, name, existing, value }: NoteProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const action = useRef<HTMLButtonElement>(null);
   const previous = useRef<Lines | undefined>(undefined);
@@ -62,14 +60,8 @@ function Note({ ref, name, existing, value, rows, maxLength, wrap, label,
     }
   }), [existing]);
 
-  return <>
-    <label>{label}<textarea ref={area} name={name} rows={rows} maxLength={maxLength}
-      wrap={wrap} defaultValue={initial} onInput={check}/></label>
-    <button ref={action} type="button" className={buttonClass} data-refresh-note={name}
-      aria-label={buttonLabel} hidden={!changed} onClick={restoreTemplate}>
-      {buttonText}
-    </button>
-  </>;
+  return <NoteField name={name} value={initial} area={area} action={action} changed={changed}
+    onInput={check} restore={restoreTemplate} />;
 }
 
 function mount(form: HTMLFormElement, edit: HTMLInputElement | boolean) {
@@ -88,13 +80,8 @@ function mount(form: HTMLFormElement, edit: HTMLInputElement | boolean) {
   function attach(name: NoteName, ref: Ref<NoteHandle>) {
     const source = panel!.querySelector<HTMLTextAreaElement>('textarea[name='+name+']')!;
     const host = source.closest<HTMLElement>('.df-note')!;
-    const label = source.closest('label')!.firstChild!.textContent!;
-    const restore = host.querySelector<HTMLButtonElement>('[data-refresh-note]')!;
     const existing = !!edit && (name === 'onec_comment' || saved.method === 'courier');
-    createRoot(host).render(<Note ref={ref} name={name} existing={existing} label={label}
-      value={source.value} rows={source.rows} maxLength={source.maxLength} wrap={source.wrap}
-      buttonClass={restore.className} buttonLabel={restore.getAttribute('aria-label')!}
-      buttonText={restore.textContent!}/>);
+    createRoot(host).render(<Note ref={ref} name={name} existing={existing} value={source.value} />);
   }
   // Keep server hints and permissions. The first totals() may run immediately.
   flushSync(() => {

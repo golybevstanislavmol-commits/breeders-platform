@@ -98,7 +98,7 @@ function frame(title, content, token, canCreate=false, role, counts, active=acti
     title, active, content:html`${content}`,
     head:html`${favicon}${head}${title==='Мои заказы'?purchaseStyles:sharedStyles}`,
     header:html`${!embeddedHeader&&header(role,currentSection(title,active,role),counts)}
-      ${token&&!role&&html`<nav class="wrap actions"><a href="/">Заказы</a><a href="/catalog">Каталог</a><a href="/cjm">Сверка CJM</a></nav>`}`,
+      ${token&&!role&&reactScreen('reviewNavigation',{})}`,
     footer:html`${active!=='catalog'&&active!=='legal'&&!content?.content?.includes('href="/privacy"')&&require('./privacy').footer()}`
   });
 }
@@ -449,9 +449,7 @@ function currentSection(title,active,role){
   return active;
 }
 // Cross the template boundary only for the escaped, shared checkout partial.
-const customerSections=(settings,points,values)=>new Markup(String(
-  require('../src/deskForm').customerSections(settings,points,values)));
-const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,customerSections,frame,rub,time,orderStage,statusNames,header,nav,auditBadge,buyerOf};
+const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,frame,rub,time,orderStage,statusNames,header,nav,auditBadge,buyerOf};
 function catalog(options){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront');

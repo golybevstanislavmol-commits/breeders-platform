@@ -1,11 +1,10 @@
 // Кабинет: малыши помёта, заявки и лист ожидания, анкета, календарь.
 const { upload, savePhotos, MAX_FILES } = require('./photos');
-const BV = require('./breedingViews');
 const CAL = require('./calendar');
 const { KLASS, KID_STATUS, PRESETS, MAX_CUSTOM, EV, REPEATS, DEFAULT_FORM } = require('./kennelData');
 
 module.exports = function breedingRoutes(app, h) {
-  const { pool = require('./db').pool } = h;
+  const { pool = require('./db').pool, breedingViews: BV = require('./breedingViews') } = h;
   const { wrap, auth, flash, clean, toInt, normPhone, needSite, cabinet, files, photosOf, back, syncLitter, litterKids, litterSpecies, myAnimals, DATE_RE } = h;
 
   const ownLitter = async (uid, id) => (await pool.query('SELECT * FROM site_litters WHERE id=$1 AND kennel_id=$2', [toInt(id), uid])).rows[0];

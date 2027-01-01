@@ -3,10 +3,11 @@
 // A read-only projection of the imported orders and the independent V2 ledger.
 // Never recalculate routes using today's rules or read the local draft journal.
 const {createHash}=require('node:crypto');
-const {raw}=require('../src/html');
+const {rub}=require('../src/html');
+const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
 const {packSize}=require('../src/catalog');
 const warehouseLabel=require('../src/warehouseLabel');
-const {validDay,requestedDay,groupOrders,productId,renderRuns}=require('../src/delivery/runs');
+const {validDay,requestedDay,groupOrders,productId,moscowDay,goods}=require('../src/delivery/runs');
 const {ownerSQL}=require('./v2Receipts');
 
 const dateKey="coalesce(o.details->>'date','')";
@@ -108,20 +109,27 @@ async function load(options,show=false){
   return {day,days,groups:groupOrders(rows,weights,estimate).filter(matches),calendar,filters:fields,filterQuery};
 }
 
-// Only the slots supplied by Shadow differ from the shared run report.
-// The report still owns all grouping, weight and settlement presentation.
-const slot=props=>raw(require('./view').helpers.reactScreen('logisticsScreen',props).content);
-function orderLink(order){
-  return slot({screen:'order',label:order.number||'№ '+order.id,
-    href:!order.number?'/orders/'+order.id:order.locator?'/v2/orders/'+order.locator:undefined});
+// Forward only the display fields. Access to the address and receipt link
+// is decided by the query above. Totals and statuses use the order helpers.
+function orderRow(order){
+  const d=order.details,v2=String(d.version)==='2';
+  return {
+    label:order.number||'№ '+order.id,
+    href:!order.number?'/orders/'+order.id:order.locator?'/v2/orders/'+order.locator:undefined,
+    status:ORDER_STATUS[orderStatus(order)],amount:rub(goods(order)/100),
+    feePending:(v2?d.feeCents:d.delivery_price)==null,datePending:!!d.requestedDate,
+    address:order.address,interval:v2?d.interval:d.slot
+  };
 }
 
-async function render(options){
-  const data=await load(options,true);
-  return String(renderRuns(data,{title:slot({screen:'title'}),orderLink,noInlineStyle:true,
-    filters:slot({screen:'selectors',filters:data.filters}),filterQuery:data.filterQuery,
-    goodsNote:'Указана стоимость товаров без доставки.',
-    weightNote:'Если вес с упаковкой неизвестен, даём оценку по фасовке в граммах или килограммах.'}));
+async function render(options,layout){
+  const {day,days,groups,filters,filterQuery}=await load(options,true);
+  return require('./view').helpers.reactScreen('logisticsScreen',{
+    screen:'runs',layout,day,days,today:moscowDay(),tomorrow:moscowDay(1),filters,filterQuery,
+    groups:groups.map(({warehouse,route,grams,estimated,missing,total,orders})=>({
+      warehouse,route,grams,estimated,missing,total:rub(total/100),orders:orders.map(orderRow)
+    }))
+  }).content;
 }
 
 async function summary({db,day:requested}){

@@ -177,8 +177,10 @@ async function handle(opts){
  const state=read(post?{...b,tab:b.pick??b.tab}:criteria,kind,personal?'mine':'all');
  if(!state)return send(422);
  if(!index){
-  const {html,frame}=require('./view').helpers;
-  return send(503,frame('Клиенты',html`<h1>Клиенты</h1><p role="status">Обновляем данные. Попробуйте снова через минуту.</p>`,session.token,false,session.role));
+  const {reactScreen,frame}=require('./view').helpers;
+  const title=kind==='orders'?'Заказы':'Клиенты';
+  return send(503,frame(title,reactScreen('staffNotice',{screen:'loading',title,
+    message:'Обновляем данные. Попробуйте снова через минуту.'}),session.token,false,session.role));
  }
  const people=kind==='clients'&&require('./clients').directory(index);
  const model=select({kind,index,people,session,state,trials:opts.trials,mine});

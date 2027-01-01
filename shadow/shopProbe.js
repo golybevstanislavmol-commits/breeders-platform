@@ -189,8 +189,9 @@ async function check({desk,status,catalog}){
       const review=await visit('checkout','/checkout');
       const form=review.match(/<form\b[^>]*\bdata-shop\b[^>]*>[\s\S]*?<\/form>/)?.[0];
       const addressId=form?.match(/data-edit-address="([^"]+)"/)?.[1];
-      ensure(addressId&&version(form)&&form.includes('data-address-book')&&
-        form.includes('type="radio" name="addr" value="'+addressId+'" checked')&&form.includes('name="addr" value="new"')&&
+      const selected=form?.match(/<input\b(?=[^>]*\btype="radio")(?=[^>]*\bname="addr")(?=[^>]*\schecked\b)[^>]*>/g);
+      ensure(addressId&&version(form)&&form.includes('data-address-book')&&selected?.length===1&&
+        selected[0].includes('value="'+addressId+'"')&&form.includes('name="addr" value="new"')&&
         form.includes('id="df-address-editor" hidden')&&form.includes('name="addr_label"')&&form.includes('name="addr_note"')&&
         form.includes('data-address-cancel')&&form.includes('data-address-delete')&&!form.includes('href="/profile#street"')&&
         Object.entries(delivery).every(([k,v])=>

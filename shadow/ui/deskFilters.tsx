@@ -284,7 +284,6 @@ function createFilters({ el, request, orderWarehouse, stores, priceKind, change 
     input.focus({ preventScroll: true });
   }
 
-  apply.replaceChildren();
   orderWarehouse.addEventListener('change', () => {
     const refresh = available.checked;
     warehouse();

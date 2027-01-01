@@ -1,6 +1,8 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
-const {form}=require('../src/deskForm');
+const {clientForForm}=require('../src/deskForm');
+const {SORTS}=require('../src/catalog');
+const rules=require('./checkoutTerms');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const price=require('../public/deskPrice');
 const {normalize}=require('./deskPhone');
@@ -102,8 +104,8 @@ function page(options,session,client=null,repeat=null,discounts=options.discount
     shadow:{...options,working,pinned,changing,priceEdit,autosave,defaults,remember:defaults?.first&&!repeat},
     pickup:!!pickup.length,pickup_points:pickup.map(p=>p.point),pickup_locations:pickup.map(p=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
-  return frame(form({base,token:session.token,key,cfg,managers,actorId,client,repeat}),session.role,session.token,working,
-    {changing:!!changing,href:changing?repeat.href:base,highlights:(options.filterHighlights||[]).join(' ')});
+  return frame({token:session.token,formKey:key,cfg,managers,actorId,client:clientForForm(client),repeat,
+    rules,sorts:SORTS,highlights:(options.filterHighlights||[]).join(' ')},session.role);
 }
 function compose(snapshot,b,draft,discounts,kind,agreed){
   let lines;

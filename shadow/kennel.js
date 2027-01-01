@@ -1,13 +1,13 @@
 'use strict';
 
-// Reuse the complete kennel editor, public views and photo visibility rules.
+// Reuse the kennel routes, validation and photo visibility rules.
 // Every query runs on the independent sites connection supplied by V2.
 const {AsyncLocalStorage}=require('node:async_hooks');
 const {readFileSync}=require('node:fs');
 const {createHmac,randomBytes,timingSafeEqual}=require('node:crypto');
 const express=require('express');
-const {raw}=require('../src/html');
-const {brandIcons}=require('../src/brandIcons');
+const {date}=require('../src/html');
+const {kennelViews}=require('./dist/server.cjs');
 const {header,favicon,reactScreen}=require('./view').helpers;
 const ui=require('./uiAssets');
 const site=require('../src/site');
@@ -29,47 +29,30 @@ function validToken(token,value){
   const a=Buffer.from(token),b=Buffer.from(value);
   return a.length===b.length&&timingSafeEqual(a,b);
 }
-function publicPage(body,nonce){
-  // Use the same local fonts, icon and phone mask as the rest of the club.
-  return body.replace(String(brandIcons),favicon.content)
-    .replace(/<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com"[\s\S]*?rel="stylesheet">/,'<link rel="stylesheet" href="/shadow-shell.css?v=4">')
-    .replace('<style>',`<style nonce="${nonce}">`)
-    .replace('<img src="/brand/logo.svg" alt="КОТМАТРОС" width="96" height="28">','<img src="/brand/ligalap.svg?v=2" alt="ЛигаЛап" width="134" height="25">')
-    .replace('<script src="/kennel.js?v=2" defer></script>',ui.scripts('/kennel.js?v=2',nonce).content+ui.entry('/deskPhone.js',nonce).content);
-}
 function page(req,res,title,body){
   const {token,counts,nonce,userId}=req.kennel;
   const message=req.session.flash;
   delete req.session.flash;
-  const fields=reactScreen('kennelFields',{token,siteId:req.site?.id}).content;
-  // These shared templates already escape all input. Bind the legacy
-  // interactions through a nonce-authorised script instead of inline events.
-  let content=String(body)
-    .replace(/<form\b[^>]*\bmethod="post"[^>]*>/gi,tag=>tag+fields)
-    .replace(/ on(?:click|submit)="return confirm\('([^']+)'\)"/g,' data-confirm="$1"')
-    .replace(/ on(?:click|change)="[^"]*"/g,'')
-    .replace(/<script>[\s\S]*?<\/script>/g,'')
-    .replace(/<p class="muted small">[^<]*<a href="\/app\/litters">[^<]*<\/a>\.<\/p>/g,'')
-    .replace(/<a [^>]*href="\/app\/invitations\?[^"]+"[^>]*>[^<]*<\/a>/g,'');
-  if(userId<0)content=content.replace(/<form method="post" action="\/app\/site\/publish">[\s\S]*?<\/form>/,
-    reactScreen('kennelPreviewOnly',{}).content);
-  const prefilled=!!(req.kennel.profileName&&req.path==='/app/site'&&!req.site&&content.includes('action="/app/site"'));
-  const notice=reactScreen('kennelNotice',{message,prefilled});
+  const content=reactScreen('kennelContent',{
+    access:{token,siteId:req.site?.id,preview:userId<0},body,message,origin:req.kennel.origin,
+    prefilled:!!(req.kennel.profileName&&req.method==='GET'&&req.path==='/app/site'&&!req.site)
+  });
   const head=favicon.content+reactScreen('kennelStyles',{}).content+
     ui.entry('/deskPhone.js',nonce).content+ui.entry('/kennel-cabinet.js',nonce).content;
   res.send(reactScreen('layout',{
     title,active:'account',pageClass:'ll-page ll-kennel',mainClass:'wrap page',
     head:{content:head},header:header('breeder','account',counts),
-    content:{content:notice.content+content+req.kennel.policyFooter.content},footer:{content:''}
+    content,footer:{content:''}
   }).content);
 }
 function create({connect,base,domain}){
   if(typeof connect!=='function')throw Error('SITE_DATABASE');
   const app=express(),context=new AsyncLocalStorage();
-  const pool={query:(...args)=>context.getStore().query(...args)};
+  const pool={query:(...args)=>context.getStore().db.query(...args)};
   const origin=new URL(base).origin;
-  const policy=raw(reactScreen('kennelPolicy',{origin}).content);
-  const policyFooter=reactScreen('kennelPolicy',{origin,footer:true});
+  const {kidName,rubles}=require('../src/breedingViews');
+  const views=kennelViews({date,photos,kidName,rubles,helpers:require('../src/siteViews').helpers,
+    data:require('../src/kennelData')},origin,()=>context.getStore().nonce);
   // A slug and even its visible title can be reused. Bind the form to the
   // exact recipient shown to the visitor without exposing any account ID.
   const formKey=randomBytes(32);
@@ -80,9 +63,7 @@ function create({connect,base,domain}){
     return {
       version,
       matches:b=>b.consentVersion===version&&validToken(proof,b.consentRecipient),
-      fields:raw(reactScreen('kennelConsentFields',{version,proof}).content),
-      text:raw(reactScreen('kennelConsentText',{origin,title:s.title}).content),
-      policy
+      proof
     };
   }
   if(domain&&!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain))throw Error('SITE_DOMAIN');
@@ -112,7 +93,7 @@ function create({connect,base,domain}){
       status(status){code=status;return target},
       sendStatus(status){reply=()=>res.sendStatus(status)},
       send(body){
-        reply=()=>privatePage&&send?send(code,body):res.status(code).send(privatePage?body:publicPage(body,nonce));
+        reply=()=>privatePage&&send?send(code,body):res.status(code).send(body);
       },
       redirect(a,b){
         const url=new URL(b||a,origin);
@@ -126,7 +107,7 @@ function create({connect,base,domain}){
         };
       }
     };
-    await connect(db=>context.run(db,async()=>{
+    await connect(db=>context.run({db,nonce},async()=>{
       if(post)await db.query('BEGIN');
       try{
         if(privatePage){
@@ -153,7 +134,7 @@ function create({connect,base,domain}){
   };
   const auth=(req,res,next)=>req.user?next():res.sendStatus(403);
   const flash=(req,type,text)=>{req.session.flash={type,text}};
-  site(app,{...require('../src/input'),wrap,auth,pool,flash,page,base:req=>req.kennelSub?'https://'+req.kennelSub+'.'+domain:origin,
+  site(app,{...require('../src/input'),...views,wrap,auth,pool,flash,page,base:req=>req.kennelSub?'https://'+req.kennelSub+'.'+domain:origin,
     pathOnly:true,domain,clubUrl:origin,telegram:null,notifyManagers:null,inquiryConsent});
   // A photo request owns exactly one visibility-checked SQL query.
   photos.photoRoutes(app,{query:(...args)=>connect(db=>db.query(...args))});
@@ -196,7 +177,7 @@ function create({connect,base,domain}){
     const counts=breeder&&editor.test(path)&&profile?
       require('./shop').navigation(profile,snapshot,'/app/site',nonce):options.counts;
     const profileName=breeder&&typeof local.personal?.name==='string'?local.personal.name.trim().slice(0,80):'';
-    req.kennel={userId,token,counts,role,send,current,nonce,profileName,policyFooter};
+    req.kennel={userId,token,counts,role,send,current,nonce,profileName,origin};
     res.setHeader('Cache-Control','private, no-store');
     res.setHeader('Content-Security-Policy',`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self'; font-src 'self'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; script-src 'nonce-${nonce}'${breeder&&editor.test(path)?"; connect-src 'self'":''}`);
     return new Promise(resolve=>{

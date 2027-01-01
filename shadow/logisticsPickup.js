@@ -3,7 +3,6 @@
 const {readFileSync}=require('node:fs');
 const checkoutForm=require('../src/checkout');
 const pickup=require('../src/pickup');
-const pickupView=require('../src/pickupView');
 
 const assets=new Map([
   ['/pickup.css',{type:'text/css',body:readFileSync(require.resolve('../public/pickup.css'))}],
@@ -52,7 +51,7 @@ function update(checkout,b){
   return {...checkout,...values,courier,courier_price,free_from,courier_note,days,slots};
 }
 
-function render({token,checkout,zones,revision,error,values}){
+function render({token,checkout,zones,revision,error,values},layout){
   const cfg=settings(checkout);
   const courier=values?values.courier==='1':cfg.courier;
   const field=key=>values?.[key]??(key==='slots'?cfg.slots.join('\n'):cfg[key]);
@@ -60,9 +59,9 @@ function render({token,checkout,zones,revision,error,values}){
     row.enabled=values['pickup_enabled_'+i]==='1';
     for(const key of Object.keys(pickup.limits))row[key]=values['pickup_'+key+'_'+i]??row[key];
   });
-  return require('./view').helpers.reactScreen('logisticsScreen',{screen:'pickup',courier,routed:!!zones?.enabled,
+  return require('./view').helpers.reactScreen('logisticsScreen',{screen:'pickup',layout,courier,routed:!!zones?.enabled,
     token,revision,error,fields:Object.fromEntries(courierFields.map(key=>[key,field(key)??''])),
-    pickup:{content:String(pickupView.settings(cfg))}}).content;
+    locations:cfg.pickup_locations,limits:pickup.limits}).content;
 }
 
 module.exports={render,update,assets};

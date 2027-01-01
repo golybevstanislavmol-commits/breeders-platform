@@ -17,7 +17,7 @@ test('Редактор фиксирует привязку, склад, полу
   assert.match(html,/Назначенный менеджер/);
   assert.match(html,/name="orderWarehouse" disabled/);
   assert.match(html,/name="payment" disabled/);
-  assert.match(html,/name="method" value="pickup" disabled/);
+  assert.match(html,/<input\b(?=[^>]*name="method")(?=[^>]*value="pickup")[^>]*\sdisabled\b/);
   for(const value of ['Сохранить примечание','Позвонить заранее','Примерная, 1','0021','2099-12-31','Получатель','+79000000002'])
     assert.ok(html.includes(value),value);
   assert.equal(repeat.lines[0].customPrice,'310');

@@ -4,7 +4,8 @@ const assert=require('node:assert/strict');
 const {update,render,assets}=require('../logisticsPickup');
 const {config,dayOptions,deliveryPrice}=require('../../src/checkout');
 const {locations}=require('../../src/pickup');
-const {form,customerSections}=require('../../src/deskForm');
+const {page:deskPage}=require('../desk');
+const {shopScreen}=require('../dist/server.cjs');
 const {moscowDay}=require('../../src/delivery/runs');
 
 const payments={paymentOptionsVersion:3,payments:['online','custom_r_1111111111111111'],
@@ -96,8 +97,9 @@ test('После ошибки видны введённые поля, текст
 test('Только у покупателя общий тариф ограничивает даты от завтра по Москве. Маршруты и менеджер сохраняют собственные правила',()=>{
   const cfg=config(JSON.stringify(update({},{...base,...moscow})));
   const [first,,last]=dayOptions(cfg);
-  const customer=(days,date,delivery)=>String(customerSections({...cfg,days,delivery},[],{method:'delivery',date}));
-  const dateField=html=>html.match(/<input type="date" name="date"[^>]+>/)?.[0];
+  const customer=(days,date,delivery)=>shopScreen({screen:'checkout',kind:'breeder',items:[],email:{text:'',limit:160},
+    sections:{settings:{...cfg,days,delivery},points:[],rules:require('../checkoutTerms'),values:{method:'delivery',date}}});
+  const dateField=html=>html.match(/<input\b(?=[^>]*type="date")(?=[^>]*name="date")[^>]+>/)?.[0];
   const date=dateField(customer(3,last.value));
   assert.ok(date.includes('min="'+first.value+'"'));
   assert.ok(date.includes('max="'+last.value+'"'));
@@ -105,7 +107,7 @@ test('Только у покупателя общий тариф огранич�
   assert.doesNotMatch(date,/required/);
   assert.match(dateField(customer(3,moscowDay(4))),/value=""/);
   assert.equal(dateField(customer(0)),undefined);
-  for(const body of [customer(0,'',{enabled:true}),customer(undefined),String(form({base:'/',cfg,token:'token',key:'order',managers:[]}))]){
+  for(const body of [customer(0,'',{enabled:true}),customer(undefined),deskPage({settings:cfg,warehouses:[]},{role:'manager',token:'token'})]){
     assert.ok(dateField(body).includes('min="'+moscowDay()+'"'));
     assert.doesNotMatch(dateField(body),/max=/);
   }

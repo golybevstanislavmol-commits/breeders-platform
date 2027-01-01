@@ -216,9 +216,6 @@ function createLots({ form, dialog, cart, stores, stockSeries, updateStock, tota
   };
   // Keep the one SSR dialog and its focus trap. Dynamic controls use portals
   // into the dialog and the existing order rows, not a second cart model.
-  shell.modes.replaceChildren();
-  shell.footer.replaceChildren();
-  banner.replaceChildren();
   element('#df-lot-close').addEventListener('click', () => dialog.close());
 
   let notice: Notice | undefined;

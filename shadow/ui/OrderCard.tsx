@@ -128,8 +128,11 @@ export function orderCard(card: Card) {
 export function orderProducts(props: { products: Product[] }) {
   return renderToStaticMarkup(<OrderProducts {...props} />);
 }
-export function orderRepeat(props: { href: string }) {
-  return renderToStaticMarkup(<OrderRepeat {...props} />);
+export function staffReceiptActions({ subject, href }: { subject?: string; href: string | null }) {
+  return renderToStaticMarkup(<>
+    {subject && <a href={'/history/' + subject}>История клиента</a>}
+    {href && <OrderRepeat href={href} />}
+  </>);
 }
 export function orderPairs({ fields }: { fields: Pairs }) {
   return renderToStaticMarkup(<Details fields={fields} />);

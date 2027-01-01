@@ -1,11 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OrderRepeat } from './OrderCard';
+import { DeskForm, type DeskFormProps } from './DeskForm';
 
-type Markup = { content: string };
-type Compose = {
-  screen: 'form'; working: boolean; form: Markup;
-  editor?: { changing: boolean; href: string; highlights: string };
-};
+type Compose = DeskFormProps & { screen: 'form'; highlights: string };
 type Pending = {
   screen: 'pending'; base: string; repeat: string; buyer: string; phone: string;
   items: { name: string; sku: string; pack: string; qty: number }[];
@@ -14,17 +11,18 @@ type View = Compose | Pending | { screen: 'styles' | 'back' }
   | { screen: 'actions'; base: string; edit?: string; repeat?: string }
   | { screen: 'notices'; version: number; previous?: string; routing?: string };
 
-function Editor({ editor }: Compose) {
-  if (!editor) return null;
+function Editor(props: Compose) {
+  const { base, repeat, highlights } = props;
+  const changing = !!repeat?.editVersion;
   return <>
-    <div className="desk-title" data-filter-highlights={editor.highlights}>
-      <h1 className="h1">{editor.changing ? 'Изменить заказ' : 'Новый заказ'}</h1>
-      <a href={editor.href}>{editor.changing ? 'К заказу' : 'Начать заново'}</a>
+    <div className="desk-title" data-filter-highlights={highlights}>
+      <h1 className="h1">{changing ? 'Изменить заказ' : 'Новый заказ'}</h1>
+      <a href={changing ? repeat.href : base}>{changing ? 'К заказу' : 'Начать заново'}</a>
     </div>
-    <section className="desk-check" id="desk-check" hidden aria-live="polite">
-      <b>{editor.changing ? 'Проверить перед изменением' : 'Проверить перед созданием'}</b><span />
-    </section>
     <script src="/uiRuntime.js" defer />
+    <DeskForm {...props} />
+    <div className="desk-review" hidden />
+    <script src="/deskTheme.js?v=3" defer />
   </>;
 }
 
@@ -45,17 +43,7 @@ export function deskScreen(props: View) {
       <link rel="stylesheet" href="/deskTheme.css?v=3" />
     </>);
     case 'back': return renderToStaticMarkup(<a className="desk-back" href="/">К заказам</a>);
-    case 'form': {
-      const intro = renderToStaticMarkup(<>
-        {!props.working && <p className="desk-safety">Заказ сохранится как черновик и не поступит в обработку.</p>}
-        <Editor {...props} />
-      </>);
-      const review = props.editor ? renderToStaticMarkup(<>
-        <div className="desk-review" hidden><div><small /><strong /></div><button type="button">Проверить</button></div>
-        <script src="/deskTheme.js?v=3" defer />
-      </>) : '';
-      return intro + props.form.content + review;
-    }
+    case 'form': return renderToStaticMarkup(<Editor {...props} />);
     case 'pending': return renderToStaticMarkup(<PendingReceipt {...props} />);
     case 'actions': return renderToStaticMarkup(<>
       {props.edit && <a href={props.edit}>Изменить черновик</a>}

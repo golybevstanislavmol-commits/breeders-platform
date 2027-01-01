@@ -1,7 +1,7 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const {html,frame,rub,customerSections,reactScreen}=require('./view').helpers;
+const {html,frame,rub,reactScreen}=require('./view').helpers;
 const {ADDR_FIELDS}=require('../src/checkoutFields');
 const mail=require('./notificationEmail');
 const {normalize}=require('./deskPhone');
@@ -190,7 +190,8 @@ function pointsOf(entries=[],orderWarehouse){
 function checkoutView({cart,kind,token,quote,values={},addresses=[],addressCity,email,working=false,nonce}){
   const {settings,points,configured}=quote;
   const delivery=settings.delivery?.enabled||!configured?'':require('../src/checkoutFields').deliveryPrice(settings,'courier',0);
-  const sections=customerSections({...settings,addresses,addressVersion:quote.addressVersion,addressCity},points,values);
+  const sections={settings:{...settings,addresses,addressVersion:quote.addressVersion,addressCity},
+    points,values,rules:require('./checkoutTerms')};
   const view=screen({screen:'checkout',...summary(cart,kind,false),token,delivery,free:settings.free_from??'',
     sections,goods:cart.total/100,orderKey:quote.key,email:mail.fieldProps(email),comment:values.comment||'',working});
   const scripts=['/deskPhone.js?v=2','/deskAddress.js?v=2','/deliveryCheckout.js?v=3','/shopCheckout.js'];

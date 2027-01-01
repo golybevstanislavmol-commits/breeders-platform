@@ -134,10 +134,28 @@ test('Питомник · черновик, публикация, фото, по
   await get(img,2,404);
   await post(admin+'/litters',{status:'born',breed:'Шпиц',is_public:'1'});
   await post(admin+'/litters/1/kids',{name:'Роза',sex:'f',is_public:'1',status:'available'});
-  for(const path of ['animals','animals/1','litters','litters/1','kids/1','gallery','form','calendar','calendar/new','inquiries'])
-    await get(admin+'/'+path);
+  for(const path of ['animals','animals/new','animals/1','litters','litters/new','litters/1','litters/1/kids/new','kids/1',
+    'gallery','form','calendar','calendar/done','calendar/new','inquiries']){
+    const body=await (await get(admin+'/'+path)).text();
+    assert.doesNotMatch(body,/ on(?:click|submit|change)=|<script>|href="\/app\/(?:litters|invitations)/);
+    for(const form of body.match(/<form [^>]*action="\/app\/site[^"]*"[^>]*>[\s\S]*?<\/form>/g)||[]){
+      assert.equal(form.match(/name="token" value="form-token"/g)?.length,1,path);
+      assert.equal(form.match(/name="kennelContext" value="1"/g)?.length,1,path);
+    }
+    if(path==='animals/1'){
+      assert.match(body,/data-confirm="Удалить животное и все его фото\?"/);
+      assert.match(body,/data-confirm="Удалить фото\?"/);
+    }
+  }
   await post(admin+'/publish',{on:'1'});
-  assert.match(await (await get(site,0)).text(),/Ирис/);
+  const publicResponse=await get(site,0);
+  const publicBody=await publicResponse.text();
+  assert.match(publicBody,/Ирис/);
+  assert.doesNotMatch(publicBody,/form-token|kennelContext|fonts\.googleapis|\/app\/site/);
+  const nonce=publicResponse.headers.get('content-security-policy').match(/script-src 'nonce-([\w-]+)'/)[1];
+  const tags=publicBody.match(/<(?:style|script)\b[^>]*>/g);
+  assert.equal(tags.length,4);
+  assert.ok(tags.every(tag=>tag.includes('nonce="'+nonce+'"')));
   assert.match(await (await get(site+'/l/1',0)).text(),/Роза/);
   await get(img,0,404);
   await get(site+'/a/1',0,404);
@@ -156,7 +174,11 @@ test('Питомник · черновик, публикация, фото, по
     }
     assert.match(markup,/передачу данных заявки владельцу питомника «Ирис»/);
     assert.equal((markup.match(/name="consent"/g)||[]).length,1);
-    assert.match(markup,/<input type="checkbox" name="consent" value="1" required>/);
+    const checkbox=markup.match(/<input [^>]*name="consent"[^>]*>/)?.[0];
+    assert.match(checkbox,/type="checkbox"/);
+    assert.match(checkbox,/value="1"/);
+    assert.match(checkbox,/\srequired\b/);
+    assert.doesNotMatch(checkbox,/\schecked\b/);
     const read=name=>markup.match(new RegExp('name="'+name+'" value="([^"]+)"'))[1];
     assert.equal(read('consentVersion'),require('../privacy').versions.kennel);
     return {consent:'1',consentVersion:read('consentVersion'),consentRecipient:read('consentRecipient')};
@@ -204,6 +226,9 @@ test('Питомник · черновик, публикация, фото, по
   await get(img,0,404);
   await get(site,0,404);
   await post(admin,{title:'Проба',slug:'demo-iris'},-3);
+  const preview=await (await get(admin,-3)).text();
+  assert.match(preview,/доступен только предпросмотр/);
+  assert.doesNotMatch(preview,/action="\/app\/site\/publish"/);
   await post(admin+'/publish',{on:'1'},-3,403);
   await get('/k/demo-iris',0,404);
   assert.ok(!require.cache[require.resolve('../../src/db')]);

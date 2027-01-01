@@ -3,29 +3,14 @@ import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useMutation } from '@tanstack/react-query';
 import { query } from './query';
-import { Icon } from './ProductInfo';
 import { enter } from './motion';
 
 const get = <T extends HTMLElement = HTMLElement,>(id: string) => document.getElementById('df-' + id) as T;
-const slot = () => {
-  const mount = document.createElement('span');
-  mount.className = 'desk-mount';
-  return mount;
-};
 function focus(target?: HTMLElement | null) {
   if (!target) return;
   target.focus({ preventScroll: true });
   target.scrollIntoView({ block: 'center' });
 }
-function disclosure(labels: HTMLLabelElement[], style: string) {
-  const details = document.createElement('details');
-  details.className = style;
-  const summary = document.createElement('summary');
-  labels[0]!.before(details);
-  details.append(summary, ...labels);
-  return { details, summary };
-}
-
 // Keep the native form fields and their names. The existing submit handler
 // remains the only owner of the order, quote, address and customer.
 function connect(form: HTMLFormElement) {
@@ -35,42 +20,18 @@ function connect(form: HTMLFormElement) {
   const review = document.querySelector<HTMLElement>('.desk-review')!;
   const summary = form.querySelector<HTMLElement>('.df-total')!;
   const check = document.getElementById('desk-check')!;
-  const checkTitle = check.querySelector('b')!.textContent;
+  const checkTitle = form.hasAttribute('data-trial-edit') ? 'Проверить перед изменением' : 'Проверить перед созданием';
   const find = form.querySelector<HTMLInputElement>('#df-client');
   const cart = get('cart');
-  const picker = slot(), city = slot(), person = slot(), search = slot();
+  const picker = get('picker-store'), city = get('buyer-city');
   const points = [...form.querySelectorAll<HTMLInputElement>('input[name=point]')];
-  const places = points.length > 1 ? disclosure(points.map(radio => radio.closest('label')!), 'desk-places') : null;
-  const kennel = get('kennels').querySelector('label')!;
-  const optional = disclosure([kennel], 'desk-kennel');
-  optional.details.open = !!kennel.querySelector('input')?.value;
-  get('available-wrap').before(picker);
-  get('selected').prepend(person);
-  get('product').before(search);
-  get('buyer').after(city);
-  get('blocked').before(check);
-  check.replaceChildren();
-  summary.tabIndex = -1;
-  settings.classList.add('desk-settings');
-  for (const input of [warehouse, manager]) {
-    const empty = input?.querySelector('option[value=""]');
-    if (empty && !input?.disabled) empty.textContent = 'Выберите';
-  }
-  if (find) {
-    find.placeholder = '№ сайта или 1С, имя, телефон';
-    find.setAttribute('aria-label', '№ заказа сайта или 1С, имя, телефон или питомник');
-  }
-  const notice = document.querySelector('.desk-safety');
-  if (notice) summary.append(notice);
-  if (form.elements.namedItem('repeat_id') && !get('pending').hidden) {
-    const hint = form.querySelector('.df-main > .df-repeat > span');
-    if (hint) hint.textContent = 'Проверьте состав заявки. Исходный заказ останется без изменений.';
-    summary.querySelector('h2')!.textContent = 'Состав заявки';
-    if (notice) notice.textContent = 'Заявка сохранится как черновик и не поступит в обработку.';
-  }
+  const details = form.querySelector<HTMLDetailsElement>('.desk-places');
+  const places = details && { details, summary: details.querySelector('summary')! };
+  const kennel = form.querySelector<HTMLDetailsElement>('.desk-kennel')!;
+  if (kennel.querySelector('input')?.value) kennel.open = true;
   const first = settings.querySelector<HTMLElement>('[data-remember]');
   return {
-    form, warehouse, manager, settings, cart, find, review, summary, city, search, person, optional, places,
+    form, warehouse, manager, settings, cart, find, review, summary, city, places,
     check, checkTitle, first, points, picker, firstText: first?.textContent, goods: cart.closest('section')!.querySelector('h2')!,
     nav: document.querySelector(".ll-nav [href='/manager/v2-orders'] span")
   };
@@ -236,9 +197,6 @@ function Review({ desk }: { desk: Desk }) {
     <Defaults desk={desk} />
     <Warehouse desk={desk} draft={state.draft} />
     <Place desk={desk} value={state.place} />
-    {createPortal('Название питомника', desk.optional.summary)}
-    {createPortal(<Icon name="person" />, desk.person)}
-    {createPortal(<Icon name="search" />, desk.search)}
     {createPortal(<span className="dd-city">{state.city}</span>, desk.city)}
     {createPortal(<small className="desk-packs" hidden={!state.qty}>{amount(state.qty)}</small>, desk.goods)}
     {desk.nav && createPortal(<sup hidden={!state.qty}>{state.qty}</sup>, desk.nav)}

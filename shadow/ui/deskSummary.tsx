@@ -63,6 +63,7 @@ function OrderSummary({ state, desk, handlers }: { state: State; desk: Desk; han
     </div>
     <small id="df-warehouse" hidden={!pickup}>{warehouse}</small>
     <div className="df-row df-sum"><span id="df-caption">{caption}</span><strong id="df-amount" hidden={pending}>{money(amount)}</strong></div>
+    {empty && <small className="desk-empty">Подберите товары в разделе «Товары»</small>}
     {createPortal(buyer, el('buyer'))}
     {createPortal(routing, el('routing'))}
     {createPortal(blocked, el('blocked'))}
@@ -72,7 +73,7 @@ function OrderSummary({ state, desk, handlers }: { state: State; desk: Desk; han
 }
 
 export function deskSummary(desk: Desk, handlers: Handlers) {
-  const root = createRoot(desk.el('count').parentElement!.parentElement!);
+  const root = createRoot(desk.el('summary'));
   desk.signal.addEventListener('abort', () => root.unmount(), { once: true });
   return (state: State) => flushSync(() => root.render(<OrderSummary {...{ desk, handlers, state }}/>));
 }

@@ -131,3 +131,30 @@ test('Зоны и самовывоз в изолированной V2. Пров�
   assert.deepEqual(checks.draft,{admin:250.75,manager:250.75,buyer:250.75,minimum:true,
     atMinimum:250.75,belowFree:250.75,threshold:0,mismatch:true,boundary:true,outside:true,excluded:true,unchanged:true});
 });
+
+test('Экран карты сохраняет исходные кольца и передаёт только доступность провайдеров',()=>{
+  const {mkadTemplate,ckadTemplate}=require('../../src/delivery/config');
+  const {render,assets}=require('../logisticsMap');
+  const mkad=mkadTemplate(),ckad=ckadTemplate();
+  const edited={...ckad,polygon:zone.polygon,name:'Рейс «А» <1> & "Б"'};
+  const config={enabled:true,zones:[mkad,edited]};
+  const html=render({config,token:'form-token',nonce:'local-nonce',revision:'current',
+    status:{suggestYandex:true,dadata:true,secret:'do-not-render'}});
+  assert.doesNotMatch(html,/do-not-render|<1>|https?:\/\/[^"]+\.js/);
+  const state=JSON.parse(html.match(/data-state="([^"]+)"/)[1]
+    .replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&'));
+  assert.deepEqual(state.config,config);
+  assert.equal(state.mkad.polygon,undefined);
+  assert.deepEqual(state.ckad.polygon,ckad.polygon);
+  assert.deepEqual(state.status,{suggestYandex:true,dadata:true,yandex:false});
+  assert.match(html,/id="da-compare"/);
+  assert.equal((html.match(/id="da-template"/g)||[]).length,1);
+  const scripts=[...html.matchAll(/<script\b[^>]*>/g)].map(([tag])=>{
+    assert.match(tag,/nonce="local-nonce"/);
+    const path=tag.match(/src="([^"]+)"/)[1];
+    assert.equal(assets.get(path)?.type,'text/javascript');
+    return path;
+  });
+  assert.equal(scripts.at(-1),'/logisticsMapLocal.js');
+  assert.equal(scripts.length,new Set(scripts).size);
+});

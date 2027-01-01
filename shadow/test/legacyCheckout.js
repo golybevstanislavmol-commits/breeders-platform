@@ -6,7 +6,8 @@ const {Worker}=require('node:worker_threads');
 const {randomBytes}=require('node:crypto');
 const {html,raw}=require('../../src/html');
 const {forCheckout}=require('../catalog');
-const {frame,base}=require('../v2Checkout');
+const {layout,base}=require('../v2Checkout');
+const frame=content=>layout({content:String(content)});
 
 function checkout(){
   let worker,stamp,timer,seq=0;

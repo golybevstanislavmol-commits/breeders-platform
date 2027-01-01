@@ -4,6 +4,7 @@ import { Icon, type Icons } from './Icon';
 import { EmailField, type EmailFieldProps } from './Legal';
 import { ProductThumb } from './ProductThumb';
 import { ShopQuantity } from './ShopQuantity';
+import { addressLine, CustomerTerms, type CustomerTermsProps } from './CheckoutTerms';
 
 type Markup = { content: string };
 type City = {
@@ -31,11 +32,6 @@ function CityPicker({ paths, token, returnTo, current, warehouses }: City) {
     </label>
     <noscript>Для автоматической смены города включите JavaScript.</noscript>
   </form>;
-}
-
-function addressLine(a: Address, city = true) {
-  return [city && a.city, a.street, a.flat && 'кв. / офис ' + a.flat,
-    a.entrance && 'подъезд ' + a.entrance, a.floor && 'этаж ' + a.floor].filter(Boolean).join(', ');
 }
 
 export function AddressBook({ token, addressVersion, path, fields, list, canAdd, form, remove, error }: Book) {
@@ -96,7 +92,7 @@ type Cart = Summary & Auth & {
 };
 type Checkout = Summary & Auth & {
   screen: 'checkout'; email: EmailFieldProps; comment: string; items: Item[]; orderKey: string;
-  delivery: number | ''; free: number | ''; goods: number; sections: Markup; working: boolean;
+  delivery: number | ''; free: number | ''; goods: number; sections: CustomerTermsProps; working: boolean;
 };
 type Repeat = {
   screen: 'repeat'; number: string | number; count: number; total: number;
@@ -211,9 +207,6 @@ function Contacts({ email, comment }: Checkout) {
 
 function CheckoutForm(props: Checkout) {
   const { token, kind, orderKey, goods, delivery, free, count, total, pending, working, sections } = props;
-  // The server builds delivery and payment fields once for both checkout flows.
-  // Preserve their native form ownership and direct-child layout.
-  const main = renderToStaticMarkup(<Composition {...props} />) + sections.content + renderToStaticMarkup(<Contacts {...props} />);
   return <>
     <link rel="stylesheet" href="/deskForm.css?v=25" />
     <link rel="stylesheet" href="/deliveryCheckout.css?v=2" />
@@ -222,7 +215,11 @@ function CheckoutForm(props: Checkout) {
       <form method="post" action="/checkout" className="df" data-shop="" data-base="/checkout" autoComplete="off"
         data-pending={pending ? 1 : 0} data-goods={goods} data-delivery={delivery} data-free={free}>
         <Credentials token={token} kind={kind} /><Hidden name="key" value={orderKey} /><Hidden name="expected_delivery" value="" />
-        <div className="df-main" dangerouslySetInnerHTML={{ __html: main }} />
+        <div className="df-main">
+          <Composition {...props} />
+          <CustomerTerms {...sections} />
+          <Contacts {...props} />
+        </div>
         <aside className="df-box df-total">
           <h2>{pending ? 'Предварительный расчёт' : 'Сумма заказа'}</h2>
           {pending > 0 && <p>Менеджер назначит цены на {pending} поз. Итог с доставкой появится в «Моих заказах» без повторного подтверждения.</p>}

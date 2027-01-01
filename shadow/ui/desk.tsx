@@ -250,7 +250,6 @@ function mount(form: HTMLFormElement) {
     const fee = routed ? calc?.price ?? null : pickup || (free !== '' && goods >= +free) ? 0
       : delivery === '' ? null : +delivery;
     const empty = !cart.size && !retryBody;
-    show('add-products', empty);
     const duplicate = !retryBody && !!lookup?.blocked();
     show('phone-conflict', duplicate);
     submit.hidden = empty || duplicate;

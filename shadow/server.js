@@ -46,8 +46,10 @@ async function start(env){
   const orders=snapshot?await require('./v2Runtime').create(env,{archiveService:history,store}):null;
   if(snapshot&&env.V2_STAFF_IMPORT_URL&&env.V2_STAFF_IMPORT_URL!=='off'){
     try{
-      const counts=await require('./staffImport').run(env,snapshot);
-      console.log('Staff reconciliation '+JSON.stringify(counts));
+      if(env.V2_STAFF_IMPORT_URL!=='verify'){
+        const counts=await require('./staffImport').run(env,snapshot);
+        console.log('Staff reconciliation '+JSON.stringify(counts));
+      }
       require('./staffImport').checkLinks(env,orders.employees)
         .then(report=>console.log('Staff verification '+JSON.stringify(report)))
         .catch(()=>console.error('Staff verification failed'));

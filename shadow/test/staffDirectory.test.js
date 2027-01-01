@@ -75,7 +75,7 @@ test('Недоступный или неполный справочник не �
   const unavailable={message:'staff_directory_unavailable'};
   await assert.rejects(create({...env,SHADOW_MODE:'training'}).list(),unavailable);
   assert.equal(calls.length,0);
-  await assert.rejects(directory.byId(randomUUID()),unavailable);
+  await assert.rejects(directory.byId(randomUUID()),{...unavailable,httpStatus:403});
   mode=1;
   await assert.rejects(directory.list(),unavailable);
   mode=2;

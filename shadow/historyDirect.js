@@ -47,7 +47,8 @@ function reader(env){
       headers:{Authorization,Accept:'application/json','Accept-Encoding':'identity'}
     },resolve).once('error',reject));
     try{
-      if([401,403,429].includes(res.statusCode))throw Error(res.statusCode===403?'forbidden':'pause');
+      if([401,403,429].includes(res.statusCode))throw Object.assign(
+        Error(res.statusCode===403?'forbidden':'pause'),{httpStatus:res.statusCode});
       check(res.statusCode===200&&/^application\/json(?:\s*;|$)/i.test(res.headers['content-type']));
       check(!res.headers['content-length']||Number(res.headers['content-length'])<=4000000);
       const chunks=[];

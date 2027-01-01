@@ -10,7 +10,12 @@ const records=require('./staffRecords');
 const {active,roles,check,one}=records;
 const view=require('./staffAdminView');
 const changed='Карточка изменилась. Проверьте данные и повторите действие.';
-const unavailable='Не удалось открыть справочник 1С. Привязка сохранена без изменений.';
+function unavailable(status){
+  const issue=status===403?'1С запретила чтение справочника пользователей. Проверьте права доступа в 1С.':
+    status===401?'1С отклонила данные для входа. Проверьте настройки подключения.':
+    'Не удалось открыть справочник 1С. Попробуйте позже.';
+  return issue+' Привязка не изменилась.';
+}
 const base='/admin/staff';
 
 function fields(b){
@@ -153,7 +158,7 @@ function create({connect,env,store,archiveService,directory=require('./staffDire
     }catch(e){
       if(e.iamStatus===403)return send(403);
       status=e.iamStatus||503;
-      error=e.iamStatus?e.message:e.message==='staff_directory_unavailable'?unavailable:
+      error=e.iamStatus?e.message:e.message==='staff_directory_unavailable'?unavailable(e.httpStatus):
         'Не удалось сохранить данные. Проверьте карточку и повторите попытку.';
     }
     let data;

@@ -3,6 +3,11 @@ const {ref}=require('../src/onec/identity');
 const {normalize}=require('../src/onec/managerLinks');
 const {readStaff}=require('./historyDirect');
 
+function unavailable(error){
+  // Never forward 1C response text or transport settings.
+  const status=[401,403,429].includes(error?.httpStatus)?error.httpStatus:null;
+  return Object.assign(Error('staff_directory_unavailable'),{httpStatus:status});
+}
 function person(row){
   const label=row.Description.trim();
   if(label.length>256||/[\p{Cc}\p{Cf}]/u.test(label))throw Error('invalid_label');
@@ -20,7 +25,7 @@ function create(env,{clock=Date.now}={}){
         cached=Object.freeze(rows.map(person).sort((a,b)=>a.label.localeCompare(b.label,'ru')));
         expires=clock()+60000;
         return cached;
-      }catch{throw Error('staff_directory_unavailable')}
+      }catch(e){throw unavailable(e)}
     })().finally(()=>{pending=null});
     return pending;
   }
@@ -32,7 +37,7 @@ function create(env,{clock=Date.now}={}){
       const found=row?person(row):null;
       if(cached?.find(u=>u.ref===id)?.label!==found?.label)expires=0;
       return found;
-    }catch{throw Error('staff_directory_unavailable')}
+    }catch(e){throw unavailable(e)}
   }
   async function search(value){
     if(typeof value!=='string'||value.length>90)return [];

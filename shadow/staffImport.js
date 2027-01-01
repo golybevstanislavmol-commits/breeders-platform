@@ -130,7 +130,10 @@ async function checkLinks(env,employees){
   try{
     const active=new Set((await employees.directory.list()).map(e=>e.ref));
     confirmed=refs.filter(id=>active.has(id)).length;
-  }catch{} // A directory outage never changes a link or prevents login.
+  }catch(error){
+    // A directory outage never changes a link or prevents login.
+    return {...counts,linked:refs.length,confirmed,directory:error.httpStatus?'HTTP'+error.httpStatus:'unavailable'};
+  }
   return {...counts,linked:refs.length,confirmed};
 }
 async function run(env,snapshot){

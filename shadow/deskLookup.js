@@ -1,7 +1,7 @@
 'use strict';
 
 const {buyerOf,priorAddresses}=require('./v2Checkout');
-const {normalize:phone}=require('./deskPhone');
+const {normalize:phone,phoneSearch}=require('./deskPhone');
 const {selectable}=require('./catalog');
 const {cover}=require('./catalogPhotos');
 const {stores}=require('../src/cities');
@@ -86,9 +86,9 @@ function clients(store,body={},live,ctx){
     items=Array.from(match,s=>customers.get(s)?.card).filter(Boolean);
   }else if(!forceOrder&&q.length>=2){
     const terms=key(q).split(' ');
-    const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
+    const partial=phoneSearch(q);
     for(const {card,search} of customers.values()){
-      if(digits?digits.length>=4&&card.phone.includes(digits):terms.every(w=>search.includes(w)))items.push(card);
+      if(partial.fragment?partial.matches(card.phone):terms.every(w=>search.includes(w)))items.push(card);
     }
   }
   items.sort((a,b)=>a.name.localeCompare(b.name,'ru')||a.subject.localeCompare(b.subject));

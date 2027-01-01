@@ -262,6 +262,34 @@ test('Подбор возвращает серии только для свое�
   assert.equal((await visit(path())).status,409);
 });
 
+test('Подбор покупателя по части телефона принимает 8 и +7, проверка номера остаётся точной',async t=>{
+  const {visit,login}=await fixture(t,'+79000001234');
+  const {token}=await login();
+  async function lookup(body){
+    const response=await visit(base+'/clients',{token,...body});
+    assert.equal(response.status,200);
+    return response.json();
+  }
+  for(const q of ['+7 (900) 000','7900000','900000','01234','8900000','8 (900) 000']){
+    assert.deepEqual(await lookup({phone:q}),{items:[],conflict:false},q);
+    const {items,conflict}=await lookup({q});
+    assert.deepEqual(items.map(c=>c.subject),[client],q);
+    assert.equal(conflict,false,q);
+  }
+  assert.equal((await lookup({phone:'8 (900) 000-12-34'})).conflict,true);
+  for(const q of ['890','№ 8900000'])assert.deepEqual((await lookup({q})).items,[],q);
+});
+
+test('Подбор покупателя по части телефона сохраняет совпадения восьмёрки внутри номера',()=>{
+  const phones=['+79000001234','+79238900000','+79234900000','+79238901230','+79239901230'];
+  const rows=phones.map((phone,i)=>({id:String(101+i),order:{id:101+i,user_id:1+i},
+    related:{buyer:{id:1+i,name:'Клиент '+i,phone}}}));
+  const store={currentOrders:()=>rows};
+  const search=q=>require('../deskLookup').clients(store,{q}).items.map(c=>c.subject).sort();
+  assert.deepEqual(search('890123'),['u4']);
+  assert.deepEqual(search('8900000'),['u1','u2']);
+});
+
 test('Незаконченный телефон с кодом +7 не находит другого покупателя по десяти цифрам',async t=>{
   // При ошибочной подстановке второго кода страны неполный номер совпал бы с покупателем.
   const {visit,login}=await fixture(t,'+77900000001');

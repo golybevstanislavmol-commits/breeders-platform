@@ -34,6 +34,43 @@ test('Гостевой заказ найден и без связи с ката�
   }
 });
 
+test('Подбор покупателя по части телефона в PostgreSQL учитывает префикс и видимость профиля',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  await db.exec(`
+    INSERT INTO users(id,name,phone,role,password_hash,referral_code) VALUES
+      (41,'Основной','+79000001234','breeder','!','t41'),
+      (42,'По фрагменту','+79238900000','breeder','!','t42'),
+      (43,'Другой','+79234900000','breeder','!','t43'),
+      (44,'Запрещённый','+79000001235','breeder','!','t44'),
+      (45,'Сотрудник','+79000001236','manager','!','t45');
+    INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES
+      (21,'+79000001237','Служебный','service'),
+      (22,'+79000001238','Архивный','customer');
+    INSERT INTO analytics_actions(subject,result,note) VALUES ('u44','stop','restricted');
+    INSERT INTO verified_phones(uid,phone) VALUES (42,'+79012341234');
+  `);
+  const live=readOnly(db);
+  const lookup=body=>clients(store,body,live);
+  for(const q of ['+7 (900) 000','90000012','000123','890000012','8900000','8 (900) 000-12']){
+    assert.deepEqual(await lookup({phone:q}),{items:[],conflict:false},q);
+    const {items,conflict}=await lookup({q});
+    const expected=q==='8900000'?['c22','u41','u42']:['c22','u41'];
+    assert.deepEqual(items.map(c=>c.subject).sort(),expected,q);
+    assert.equal(conflict,false,q);
+  }
+  const verified={phone:'8 (901) 234-12-34'};
+  // A verified alternate number cannot expose an unassigned client without orders.
+  assert.deepEqual(await lookup(verified),{items:[],conflict:true});
+  await db.exec("INSERT INTO orders(id,user_id,items,address,total,status,details) VALUES(301,42,'[]','',100,'new','{}')");
+  for(const q of ['8901234','+7 (901) 234','901234'])
+    assert.deepEqual((await lookup({q})).items,[],q);
+  const alt=await lookup(verified);
+  assert.equal(alt.conflict,true);
+  assert.deepEqual(alt.items.map(c=>[c.subject,c.alternatePhone]),[['u42',true]]);
+  assert.deepEqual(await lookup({phone:'89000001235'}),{items:[],conflict:true});
+});
+
 // Real V1 table names, real PostgreSQL text/array semantics, no network or
 // live configuration. Every application query uses the mirror's search path.
 test('Поиск, проверка профиля, книга адресов и документы УТ по текущим данным V1',async t=>{

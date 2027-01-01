@@ -3,6 +3,7 @@
 // Search, policy and address checks share a snapshot. Only the independent
 // V2 database has a local extension of the imported customer directory.
 const {normalize}=require('./access');
+const {phoneSearch}=require('./deskPhone');
 const {legacyBuyerRole,legacyKindSQL}=require('./roles');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
@@ -80,7 +81,7 @@ const byQuery=`
   WHERE CASE
     WHEN cardinality($1::int[])>0 THEN b.profile=ANY($1::int[])
     WHEN $2::text IS NOT NULL THEN b.phone=$2 OR b.subject=${qualify(alternateBuyer('$2'))}
-    WHEN $3::text IS NOT NULL THEN strpos(b.phone,$3)>0
+    WHEN $3::text IS NOT NULL THEN strpos(b.phone,$3)>0 OR starts_with(ltrim(b.phone,'+'),$5::text)
     ELSE NOT EXISTS(SELECT FROM unnest($4::text[]) word WHERE strpos(${searchText},word)=0) END
   ORDER BY nullif(b.name,''),b.subject LIMIT 20`;
 const phoneInUse=`SELECT EXISTS(SELECT FROM public.users WHERE phone IN ($1,substr($1,2))
@@ -280,15 +281,15 @@ function create(source,archiveService,intake=false){
       }
     }
     return source(async db=>{
-      const digits=/^[+()\d\s.-]+$/.test(q)?q.replace(/\D/g,''):'';
+      const {fragment,prefix:phonePrefix,searchable}=phoneSearch(q);
       let rows=[];
       if(query){
         const result=await db.query(siteNumber,[query.site??null,query.doc??null,!!query.pair]);
         ids=[...new Set([...ids,...result.rows.map(row=>row.user_id)])];
         if(!base&&query.doc&&!query.pair)({rows}=await db.query(prefix+byArchiveNumber,[query.doc]));
       }
-      if(ids.length||full||!rows.length&&!forceOrder&&q.length>=2&&(!digits||digits.length>=4)){
-        const result=await db.query(prefix+byQuery,[ids,full||null,digits||null,labels.searchKey(q).split(' ')]);
+      if(ids.length||full||!rows.length&&!forceOrder&&q.length>=2&&(!fragment||searchable)){
+        const result=await db.query(prefix+byQuery,[ids,full||null,fragment||null,labels.searchKey(q).split(' '),phonePrefix]);
         rows=[...new Map([...result.rows,...rows].map(row=>[row.subject,row])).values()].slice(0,20);
       }
       const items=await cards(db,rows.map(selectedProfile).filter(Boolean),full);

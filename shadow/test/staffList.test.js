@@ -58,6 +58,16 @@ test('Отбор и сортировка предшествуют страниц
    assert.equal(clients({q}).rows[0].subject,'u1');
  }
 });
+test('Начало телефона через 8 в списках клиентов и заказов совпадает с +7 и не меняет область просмотра',()=>{
+ const {orders,clients}=fixture();
+ for(const q of ['8900000100','8 (900) 000-10-0','+7 (900) 000-10-0','900000100']){
+   assert.equal(clients({q}).total,9,q);
+   assert.equal(orders({q}).total,9,q);
+   assert.equal(orders({q,scope:'mine'}).total,8,q);
+ }
+ assert.equal(orders({q:'№ 8900000100'}).total,0);
+ assert.equal(clients({q:'№ 8900000100'}).total,0);
+});
 test('Фильтры допускают только известные поля и действительные даты',()=>{
  for(const bad of [{page:0},{scope:'other'},{sort:'new'},{tab:'mine'},{filters:'null'},{filters:'{"__proto__":["x"]}'},
   {filters:'{"from":"2026-02-30"}'},{filters:'{"from":"2026-02-28","to":"2025-09-10"}'},{filters:'{"method":"Курьер"}'}])

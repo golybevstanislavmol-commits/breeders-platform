@@ -2,7 +2,7 @@
 
 // A presentation of a visible history entry. Never use the shortened pair
 // as an identifier for a route, ownership decision or exchange operation.
-const {normalize}=require('./deskPhone');
+const {normalize,phoneSearch}=require('./deskPhone');
 const assignment=require('./staffAssignment');
 const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
 const {paymentLabel}=require('../src/paymentMethods');
@@ -183,6 +183,7 @@ function matches(p,q){
   const who=searchInfo.get(p),phone=normalize(query);
   const phones=[p.phone,...who?.phones||[]].filter(Boolean);
   if(phone)return phones.some(n=>normalize(n)===phone);
+  if(phones.some(phoneSearch(query).matches))return true;
   const haystack=norm([p.name,p.kennel,p.address,p.status,...who?.names||[],...phones].join(' '));
   return query.split(' ').every(word=>haystack.includes(word));
 }

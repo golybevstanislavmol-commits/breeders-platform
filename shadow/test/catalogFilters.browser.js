@@ -821,7 +821,7 @@ test('Точки под фото и отдельная строка цены з�
   const open=await fixture(t);
   const rows=[
     {sku:'231374',brand:'KLATZ!',name:'Сухой полнорационный корм для взрослых кошек с лососем',
-      pack:'10 кг',feedType:'Сухой',cents:197600},
+      pack:'10 кг',feedType:'Сухой',cents:208000},
     {sku:'34100009',brand:'BOWL WOW',name:'Сухой корм для кошек с чувствительным пищеварением, с индейкой и тыквой',
       pack:'400 г',feedType:'Сухой',cents:41798},
     {sku:'231282',brand:'KLATZ!',name:'Влажный корм для взрослых собак всех пород с говядиной и сердцем, в консервах',
@@ -831,9 +831,12 @@ test('Точки под фото и отдельная строка цены з�
     image:photoUrl(10*i+1),images:[2,3,4,5,6].map(n=>photoUrl(10*i+n))
   }));
   const snapshot=build({source:'test',readOnly:true,expected:rows.length,rows},'test',Date.now());
-  const prices={'231374':['1976₽','197,6₽/кг'],'34100009':['417,98₽','1044,95₽/кг'],'231282':['147₽',null]};
-  for(const role of ['owner','breeder'])for(const width of [390,1440]){
-    const page=await open(snapshot,role,width);
+  const {id,sku,pack}=rows[0];
+  const sale={id:'test',name:'Скидка',percent:5,start:100,end:200,
+    items:[{id,sku,pack}],roles:['owner','breeder'],channels:['shop','desk']};
+  const prices={'231374':['1976₽','197,6₽/кг','2080₽'],'34100009':['417,98₽','1044,95₽/кг',null],'231282':['147₽',null,null]};
+  for(const role of ['owner','breeder','manager','lead','admin'])for(const width of [390,1440]){
+    const page=await open(require('../discountPrice').project(snapshot,[sale],role),role,width);
     async function check(row,mode){
       const label=[role,width,mode,row.sku].join(' · ');
       const pane=page.locator('.dc-pane[data-item="'+row.id+'"]');
@@ -841,12 +844,13 @@ test('Точки под фото и отдельная строка цены з�
       const layout=await pane.evaluate(async el=>{
         await document.fonts.ready;
         const box=selector=>el.querySelector(selector).getBoundingClientRect();
-        const cost=el.querySelector('.dc-cost'),unit=cost.querySelector('.dc-per-kg');
+        const cost=el.querySelector('.dc-cost'),unit=cost.querySelector('.dc-per-kg'),before=cost.querySelector('del');
         const compact=e=>e.innerText.replace(/\s+/gu,'');
         return {
-          prices:[compact(cost.querySelector('strong')),unit&&compact(unit)],
+          prices:[compact(cost.querySelector('strong')),unit&&compact(unit),before&&compact(before)],
           perKg:(compact(cost).match(/₽\/кг/g)||[]).length,
-          below:!unit||unit.getBoundingClientRect().top>=box('.dc-cost strong').bottom,
+          below:!unit||[...cost.querySelectorAll('strong,del,.dc-saving')].every(price=>
+            unit.getBoundingClientRect().top>=price.getBoundingClientRect().bottom),
           dots:box('.dc-dots').height>0&&box('.dc-photo img').height>0&&box('.dc-dots').top>=box('.dc-photo img').bottom,
           overflow:document.documentElement.scrollWidth>innerWidth
         };

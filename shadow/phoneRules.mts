@@ -3,9 +3,24 @@
 export type Phone = { display: string; number: string | null; error?: string };
 
 export const digits = (s: string) => s.replace(/\D/g, '');
+const compact = (s: string) => s.replace(/[\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]/gu, '');
+const hasAreaCode = (s: string) => /^\s*\(\d{3,5}\)/.test(s);
+
+// Search only. Preserve a literal fragment beginning with 8, and also
+// try the domestic trunk prefix at the start of a Russian phone number.
+export function phoneSearch(value: string) {
+  const raw = compact(value);
+  const fragment = /^\+?\d+$/.test(raw) ? digits(raw) : '';
+  const prefix = /^8\d{3,9}$/.test(raw) && !hasAreaCode(value) ? '7' + raw.slice(1) : null;
+  const searchable = fragment.length >= 4;
+  const matches = (phone: string) => searchable && (phone.includes(fragment) ||
+    (prefix !== null && (phone.startsWith('+' + prefix) || phone.startsWith(prefix))));
+  return { fragment, prefix, searchable, matches };
+}
+
 export function parse(value: unknown, recipient = false): Phone | null {
   if (typeof value !== 'string' || value.length > 80) return null;
-  const raw = value.replace(/[\s().\p{Pd}\u2212\u00ad\u200b-\u200f\u2060]/gu, '');
+  const raw = compact(value);
   if (!raw || raw === '+') return {display:raw, number:null};
   if (!/^\+?\d+$/.test(raw)) return null;
   // The delivery form also supports international recipients. They must
@@ -22,7 +37,7 @@ export function parse(value: unknown, recipient = false): Phone | null {
   }
   // In a pasted (812) … the eight belongs to the area code. A bare
   // initial 8, on the other hand, is the domestic dialling prefix.
-  const local = /^\s*\(\d{3,5}\)/.test(value) ? raw : raw.replace(/^(?:\+7|[78])/, '');
+  const local = hasAreaCode(value) ? raw : raw.replace(/^(?:\+7|[78])/, '');
   if (local.length > 10) return null;
   let display = '+7';
   if (local) display += ' (' + local.slice(0,3);

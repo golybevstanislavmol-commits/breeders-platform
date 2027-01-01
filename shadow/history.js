@@ -6,7 +6,7 @@ const {buyerOf}=require('./v2Checkout');
 const {purchase}=require('./actingCustomer');
 const {isCancelledStatus}=require('../src/services/archiveStatus');
 const {ref:managerKey}=require('../src/onec/identity');
-const {normalize}=require('./deskPhone');
+const {normalize,phoneSearch}=require('./deskPhone');
 
 const {amounts}=require('./amount');
 const key='history/links/v1';
@@ -219,12 +219,13 @@ function compile(data,store,profiles=store.profiles){
     for(const e of visible)if(e.uid&&[e.number,e.row?.ut?.number,e.row?.related?.ut?.number].some(n=>n&&norm(n)===id))ids.add(e.uid);
     for(const u of people)if(!u.id&&u.orders?.some(e=>norm(e.number)===id))ids.add(u.subject);
     const exact=ids.size>0||/^(?:заказ\s*[№#]?|[№#])/.test(word);
-    const words=word.split(' ');
+    const words=word.split(' '),partial=phoneSearch(word);
     return people.filter(u=>{
       if(exact)return ids.has(u.id||u.subject);
       if(phone)return phoneSet(u).includes(phone);
       if(u.id&&word==='u'+u.id)return true;
       const identity=names(u),phones=phoneSet(u);
+      if(phones.some(partial.matches))return true;
       return word.length>=2&&words.every(term=>identity.includes(term)||phones.some(p=>p.includes(term)));
     });
   }

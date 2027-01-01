@@ -167,18 +167,32 @@ test('Один переход в корзину и избранное, стои�
   }
 });
 
-test('Стоимость за кг определяется только типом корма конкретной фасовки из XML',()=>{
-  const {snapshot,go}=fixture('owner');
-  const rows=snapshot.products.map((p,i)=>({...p,category:'dry',features:[['Тип корма','Сухой']],
-    name:i===0?'Рацион':'Сухой корм',xmlCatalog:{path:['Корма'],features:[
-      [['Тип корма','Сухой']],[],[['Тип корма','Сухой'],['Тип корма','Влажный']]
-    ][i]}}));
-  require('../catalogSearch').prepare(snapshot,{rows});
-  for(const q of ['', 'id=1', 'id=2']){
-    const {body}=go(q);
-    assert.equal((body.match(/dc-per-kg/g)||[]).length,1);
-    assert.match(body,/562,5 ₽\/кг/);
-  }
+for(const role of ['owner','breeder','manager','lead','admin']){
+  test('Стоимость за кг по типу корма из XML и фактической цене фасовки · '+role,()=>{
+    const {snapshot,go}=fixture(role);
+    const rows=snapshot.products.map((p,i)=>({...p,category:'dry',features:[['Тип корма','Сухой']],
+      name:i===0?'Рацион':'Сухой корм',xmlCatalog:{path:['Корма'],features:[
+        [['Тип корма','Сухой']],[],[['Тип корма','Сухой'],['Тип корма','Влажный']]
+      ][i]}}));
+    require('../catalogSearch').prepare(snapshot,{rows});
+    const {id,sku,pack}=rows[0];
+    const sale=require('../discountPrice').project(snapshot,[{id:'test',name:'Скидка',percent:10,start:100,end:200,
+      items:[{id,sku,pack}],roles:['owner','breeder'],channels:['shop','desk']}],role);
+    for(const [catalog,unit] of [[snapshot,'562,5 ₽/кг'],[sale,'506,25 ₽/кг']]){
+      for(const q of ['', 'id=1', 'id=2']){
+        const {status,body}=go(q,'list',{snapshot:catalog});
+        assert.equal(status,200);
+        assert.equal((body.match(/dc-per-kg/g)||[]).length,1);
+        assert.ok(body.split('data-item="1"')[1].split('data-item=')[0].includes(unit),role+' · '+q+' · '+unit);
+      }
+      assert.doesNotMatch(go('id=3','list',{snapshot:catalog}).body,/dc-per-kg/);
+    }
+  });
+}
+
+test('Заявитель не получает каталог с ценами и карточку товара',()=>{
+  const {go}=fixture('applicant');
+  for(const q of ['', 'id=1'])assert.equal(go(q).status,403);
 });
 
 test('Длинный список отдаётся по 36 карточек. Служебные данные и код из источника не попадают в HTML',()=>{

@@ -313,7 +313,7 @@ function productActions(ctx){
     const has=allow&&profile.favorites?.includes(p.id);
     const row=cart?.lines?.get(p.id);
     const changed=row&&(row.needsReview||row.sku!==p.sku||row.pack!==p.pack||row.unit!==price||row.name!==p.name);
-    const types=buyer&&price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
+    const types=price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
     const dry=types.length>0&&types.every(([,value])=>value==='Сухой');
     const grams=dry&&/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
     const seen=input('seenPrice',price??'');

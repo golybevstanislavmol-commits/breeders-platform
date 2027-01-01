@@ -82,9 +82,17 @@ async function stockRows(db,warehouses){
   return new Map(rows.map(p=>[p.id,amounts(p.amounts,p.unpriced)]));
 }
 
-async function inventoryRows(db,ids,store,warehouse){
-  const {rows}=await db.query(`SELECT p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,p.onec_pack,p.price=0 AS unpriced,
-      (p.price*100)::bigint::text AS price_cents,
+async function inventoryRows(db,ids,store,warehouse,feed){
+  const fields=`p.id::int,p.sku,p.onec_ref,p.onec_variant,p.onec_units::int,p.onec_pack,p.price=0 AS unpriced,
+      (p.price*100)::bigint::text AS price_cents`;
+  // Revalidate prices and identities. The running feed supplies both counts
+  // and series, so there is no need to fetch a second copy of the lots.
+  if(feed.availability()){
+    const {rows}=await db.query(`SELECT ${fields} FROM public.products p
+      WHERE p.id=ANY($1::int[]) AND ${allowed} ORDER BY p.id`,[ids]);
+    return rows;
+  }
+  const {rows}=await db.query(`SELECT ${fields},
       p.stock_snapshot_at >= now()-interval '10 minutes' AS stock_fresh,
       CASE WHEN p.price>0 AND p.stock_snapshot_at >= now()-interval '10 minutes' THEN p.store_stock::jsonb
            WHEN s.available IS NOT NULL AND ${fresh}
@@ -320,7 +328,7 @@ function createDesk(env,archiveService,intake=false,cache){
     if(!Array.isArray(ids)||!ids.length||ids.length>25||!ids.every(validId)||
        !stores.includes(store)||(date!==''&&!validDay(date)))return null;
     if(!map.has(store))return {unavailable:true};
-    const rows=await source(db=>inventoryRows(db,ids,store,map.get(store)));
+    const rows=await source(db=>inventoryRows(db,ids,store,map.get(store),feed));
     return available(rows,store,date,feed);
   }
   async function validate(data){
@@ -340,7 +348,7 @@ function createDesk(env,archiveService,intake=false,cache){
       const list=await managers(db);
       const manager=list.find(m=>m.value===order_manager)||null;
       if(!manager&&(list.length||order_manager))return {error:'Выберите менеджера 1С. Привязка могла измениться.'};
-      const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse));
+      const rows=await inventoryRows(db,lines.map(l=>l.id),orderWarehouse,map.get(orderWarehouse),feed);
       const current=new Map(rows.map(p=>[p.id,p]));
       for(const line of lines){
         const row=current.get(line.id),pack=catalog?.get(line.id);

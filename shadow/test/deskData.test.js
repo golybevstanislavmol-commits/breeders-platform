@@ -107,8 +107,8 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
       assert.equal(active.preview(snapshot,[3],'Краснодар'),null);
       const changed=require('../catalog').build({...report,excluded:report.excluded.map(p=>
         p.id===3?{...p,onec_units:5}:p)},report.source,Date.now());
-      assert.equal(active.preview(changed,[3],store),null);
-      assert.deepEqual(active.preview(changed,[1,3],store).items.map(p=>p.id),[1]);
+      assert.deepEqual(active.preview(changed,[3],store).items[0].series,[]);
+      assert.deepEqual(active.preview(changed,[1,3],store).items.map(p=>p.series.length),[1,0]);
       assert.equal(queries.length,beforePreview);
       const submit=()=>active.validate({snapshot,items:[{id:1,qty:1,sku:'A',price:100},
         {id:3,qty:1,sku:'Z',price:0}],orderWarehouse:'СПБ',order_manager:'2:9'});

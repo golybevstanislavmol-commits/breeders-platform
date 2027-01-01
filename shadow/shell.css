@@ -87,7 +87,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .ll-head .ll-nav a:is(:hover,[aria-current=page]){color:var(--accent)}
  .ll-head .ll-nav:has([data-section=create][aria-current=page]) [data-section=orders]::after,
  .ll-head .ll-nav a[aria-current=page]::after{content:'';position:absolute;bottom:0;left:0;right:0;height:3px;background:currentColor;border-radius:3px}
- .ll-head .ll-who{font-size:14px;gap:10px;line-height:1.25;max-width:175px;letter-spacing:-.25px}
+ .ll-head .ll-who{font-size:14px;gap:10px;line-height:1.25;max-width:175px;min-width:min-content;overflow-wrap:normal;letter-spacing:-.25px}
  .ll-head .ll-who span{width:40px;height:40px}
  .ll-head .ll-who svg,.ll-head .ll-exit svg{width:22px;height:22px}
  .ll-head form,.shadow-desk .ll-head form{display:block;flex:none;margin:0}
@@ -98,7 +98,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .ll-head .ll-brand{width:164px}
  .ll-head .ll-nav>div{gap:1.45vw}
  .ll-head .ll-nav a{font-size:14px}
- .ll-head .ll-who{font-size:13px;max-width:136px}
+ .ll-head .ll-who{font-size:13px;max-width:168px}
 }
 
 /* Staff order controls shared by all receipts. */

@@ -14,12 +14,13 @@ test('Из последней копии V2 восстанавливаются �
   const moscow=randomUUID(),spb=randomUUID(),other=randomUUID(),item=randomUUID(),variant=randomUUID();
   const store='Варшавка',cache={};
   const {refresher}=require('../deskRefresh');
-  let init;
-  t.mock.method(require('../deskRefresh'),'refresher',args=>{init=args;return {}});
+  let init,active;
+  t.mock.method(require('../deskRefresh'),'refresher',args=>{init=args;return active||{}});
   // Use a real in-memory schema and the same repeatable read-only transaction.
   t.mock.method(Client.prototype,'connect',async()=>{});
   t.mock.method(Client.prototype,'end',async()=>{});
-  t.mock.method(Client.prototype,'query',(sql,args)=>db.query(sql,args));
+  const queries=[];
+  t.mock.method(Client.prototype,'query',(sql,args)=>{queries.push(sql);return db.query(sql,args)});
   const config={SHADOW_SOURCE_URL:'postgres://local:local@127.0.0.1/test',
     SHADOW_PICKUP_WAREHOUSES:JSON.stringify({[store]:moscow,СПБ:spb,Краснодар:zero})};
   createDesk(config,null,false,cache);
@@ -77,6 +78,14 @@ test('Из последней копии V2 восстанавливаются �
   assert.equal(row.lots.length,2);
   assert.equal(changed.available,0);
   assert.deepEqual(changed.lots,[]);
+  active=feed;
+  const desk=createDesk(config);
+  queries.length=0;
+  const result=await desk.inventory({ids:[manual],store});
+  assert.equal(result.items[0].store_stock[store],3);
+  assert.deepEqual(result.items[0].series.map(s=>s.packs),[1,2]);
+  assert.equal(queries.filter(sql=>sql.includes('public.products')).length,1);
+  assert.ok(queries.every(sql=>!sql.includes('onec_series')));
   createDesk({...config,SHADOW_PICKUP_WAREHOUSES:JSON.stringify({[store]:moscow,СПБ:moscow})});
   assert.equal(await init.fallback(),null);
 });

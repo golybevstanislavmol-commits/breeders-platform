@@ -73,13 +73,13 @@ function web({store,desk,logistics,history,status,catalog=()=>null,photos,audit=
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=require('./sessions').create({storage:training?null:store.sessions,training,clock});
   const maxAge=sessions.ttl/1000;
-  // Only static code and styles are fingerprinted. Login, orders,
+  // Only static code, styles and public map data are fingerprinted. Login, orders,
   // cart, catalog responses and session refreshes always remain private.
   const files=new Map([...brandAssets,...v2.assets,...logistics?.assets||[],
     ['/style.css',{body:css,type:'text/css'}],['/catalogClient.js',{body:catalogClient,type:'text/javascript'}]]);
   const versions=new Map();
   for(const [name,file] of files){
-    if(/\.(css|js)$/.test(name))versions.set(name,String(digest(file.body).readUIntBE(0,6)));
+    if(/\.(css|js)$/.test(name)||logistics?.assets.has(name))versions.set(name,String(digest(file.body).readUIntBE(0,6)));
   }
   function versionAssets(body){
     return body.replace(/((?:href|src)=")(\/[\w.-]+\.(?:css|js))(?:\?v=\d+)?"/g,(original,prefix,name)=>

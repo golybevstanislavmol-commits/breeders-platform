@@ -69,6 +69,13 @@ test('Зоны и самовывоз в изолированной V2. Пров�
   const visit=(path,body,form=false)=>fetch(origin+path,{redirect:'manual',headers:{origin,cookie,
     ...(!form&&body?{'content-type':'application/json'}:{})},...(body&&{method:'POST',body:form?new URLSearchParams(body):JSON.stringify(body)})});
   const main='/admin/delivery';
+  const districts=await visit('/districts/index.json');
+  assert.equal(districts.status,200);
+  assert.match(districts.headers.get('content-type'),/^application\/json/);
+  assert.ok(Object.keys((await districts.json()).regions).length>1);
+  const border=await visit('/'+require('../../src/delivery/config').mkadFile);
+  assert.equal(border.status,200);
+  assert.match(border.headers.get('content-type'),/^application\/geo\+json/);
   const login=await (await visit(main)).text();
   assert.match(login,/name="resume" value="\/admin\/delivery"/);
   assert.doesNotMatch(login,/data-state=/);

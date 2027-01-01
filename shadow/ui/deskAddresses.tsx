@@ -87,43 +87,16 @@ export function deskAddresses(desk: Desk, totals: () => void) {
   const drafts = new Map<string, { phone: string; values: Values }>();
   let owner: { subject: string; phone: string } | undefined;
   const ownDelivery = () => field('method').value === 'courier' && !field('who')?.checked;
-  const status = document.createElement('small');
-  status.setAttribute('role', 'status');
-  status.hidden = true;
-  if (oneLine && window.deliveryAddress) {
-    el('address-result').after(status);
-    const { suggestions, toHouse } = window.deliveryAddress;
-    const city = field('city'), street = field('street');
-    const dispose = suggestions(city, street, refresh, fields, oneLine, {
-      async search(input, signal) {
-        const parts = input === oneLine.input ? { city: '', street: toHouse(input.value) }
-          : { city: toHouse(fields?.read().city ?? city.value), street: input === city ? '' : toHouse(street.value) };
-        const body = new URLSearchParams({ ...parts, token: field('token').value });
-        const found = new Map<string, Choice & { label: string }>();
-        function add(row: Choice) {
-          const city = toHouse(row.city), street = toHouse(row.street);
-          const label = [city, street].filter(Boolean).join(', ');
-          if (city && !found.has(label)) found.set(label, { city, street, label, hasHouse: row.hasHouse });
-        }
-        const terms = [parts.city, parts.street].join(' ').toLowerCase().split(/[, .\s]+/).filter(Boolean);
-        for (const row of rows) {
-          const text = [row.city, row.street].join(' ').toLowerCase();
-          if (terms.every(term => text.includes(term))) add({ city: row.city, street: row.street, hasHouse: !!row.hasHouse });
-        }
-        try {
-          const data = await request<{ choices: Choice[]; offline?: boolean }>('/addresses/suggest', { method: 'POST', body, signal });
-          if (!signal.aborted && data.offline != null) offline(data.offline);
-          data.choices.forEach(add);
-        } catch { if (!signal.aborted) offline(true); }
-        return { suggestions: [...found.values()].slice(0, 8) };
-      }
-    });
-    signal.addEventListener('abort', () => dispose.dispose(), { once: true });
-  }
-  function offline(value: boolean) {
-    status.hidden = !value;
-    status.textContent = value ? 'Яндекс временно недоступен. Можно выбрать адрес клиента или ввести его вручную.' : '';
-  }
+  const close = oneLine && window.deliveryAddress?.suggestions(field('city'), field('street'), refresh, fields, oneLine, {
+    saved: () => rows, offline: oneLine.offline,
+    async search(_input, signal, parts) {
+      const body = new URLSearchParams({ ...parts, token: field('token').value });
+      const { choices, ...status } = await request<{ choices: Choice[]; offline?: boolean }>('/addresses/suggest', {
+        method: 'POST', body, signal
+      });
+      return { suggestions: choices, ...status };
+    }
+  });
   function read(trim: boolean) {
     const full = fields?.read();
     return Object.fromEntries(inputs.map(input => {
@@ -139,7 +112,6 @@ export function deskAddresses(desk: Desk, totals: () => void) {
   }
   function choose(address: Address) {
     oneLine?.clear();
-    offline(false);
     if (matches(address, read(true))) return;
     fill(address);
     refresh();
@@ -149,6 +121,8 @@ export function deskAddresses(desk: Desk, totals: () => void) {
     root.render(subject ? <SavedAddresses key={revision} {...{ desk, subject, receive, choose }} current={read(true)}/> : null);
   }
   function select(buyer: Buyer | null) {
+    close?.();
+    oneLine?.offline(false);
     subject = buyer && !buyer.stopped && !buyer.pending && buyer.subject !== 'new' ? buyer.subject : '';
     revision++;
     const draft = drafts.get(buyer?.subject || '');
@@ -169,8 +143,7 @@ export function deskAddresses(desk: Desk, totals: () => void) {
     // Private to this form and this contact. Never restore someone else's recipient or notes.
     if (owner && ownDelivery()) drafts.set(owner.subject, { phone: owner.phone, values: read(false) });
     oneLine?.clear();
-    offline(false);
   }
-  signal.addEventListener('abort', () => { drafts.clear(); root?.unmount(); fields?.dispose(); oneLine?.dispose(); });
+  signal.addEventListener('abort', () => { drafts.clear(); close?.dispose(); root?.unmount(); fields?.dispose(); oneLine?.dispose(); });
   return { fields, oneLine, select, remember, mark, inputs };
 }

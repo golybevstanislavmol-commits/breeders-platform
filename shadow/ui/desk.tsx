@@ -10,7 +10,7 @@ import { deskSummary } from './deskSummary';
 import { controls, transport, searchError, money, DeskError,
   type Buyer, type Cart, type DeskProduct, type Lot, type OrderLine, type Role, type ProductChange } from './deskTypes';
 import type { ProductContext } from './ProductInfo';
-import deskPrice from '../../public/deskPrice.js';
+import { deskPrice } from '../purchaseRules.mts';
 import { reduce } from '../discountRules.mts';
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;

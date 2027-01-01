@@ -4,8 +4,7 @@ COPY shadow/package.json shadow/package-lock.json ./
 RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
 COPY shadow/ui ./ui
 COPY shadow/checks/build.mjs ./checks/build.mjs
-COPY shadow/tsconfig.json shadow/discountRules.mts shadow/phoneRules.mts shadow/applicationRules.mts ./
-COPY public/deskPrice.js public/deskNotes.js public/deskAddress.js public/checkoutAddress.js /srv/public/
+COPY shadow/tsconfig.json shadow/*.mts ./
 COPY src/delivery/geo.js /srv/src/delivery/geo.js
 RUN npm run build
 

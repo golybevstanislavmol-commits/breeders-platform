@@ -1,3 +1,6 @@
+import { flushSync } from 'react-dom';
+import { hydrateRoot, type Root } from 'react-dom/client';
+import { ActionContent, type ControlProps } from './CatalogControls';
 import { formBody } from './formBody';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { useMutation } from '@tanstack/react-query';
@@ -14,41 +17,24 @@ type Write = {
   cancelled?: boolean;
 };
 
-const rubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
-function unitFor(controls: HTMLElement) {
-  return controls.querySelector<HTMLElement>('.dc-units [aria-pressed=true]')?.dataset.unit || '1';
+type Choices = Map<HTMLElement, Root>;
+
+function choiceContent(controls: HTMLElement) {
+  const json = controls.dataset.choices;
+  const token = controls.querySelector<HTMLInputElement>('input[name=token]')?.value;
+  if (!json || !token) return;
+  const props: ControlProps = JSON.parse(json);
+  if (!props.purchase?.options || String(props.id) !== controls.dataset.actions) return;
+  return <ActionContent {...props} purchase={{ ...props.purchase, token }} />;
 }
 
-function chooseUnit(controls: HTMLElement, wanted: string) {
-  const units = controls.querySelector<HTMLElement>('.dc-units');
-  const price = controls.querySelector<HTMLElement>('.dc-cost');
-  if (!units || !price) return;
-  const buttons = Array.from(units.querySelectorAll('button'));
-  const unit = buttons.some(b => b.dataset.unit === wanted) ? Number(wanted) : 1;
-  for (const b of buttons) b.setAttribute('aria-pressed', String(Number(b.dataset.unit) === unit));
-  const qty = Number(controls.querySelector<HTMLInputElement>('.dc-step [name=qty]')?.value) || 0;
-  const money = (n: number, cents = units.dataset.price) => rubles.format(n * Number(cents) / 100) + ' ₽';
-  price.setAttribute('aria-live', 'polite');
-  const strong = price.querySelector('strong');
-  if (strong && units.dataset.price) strong.textContent = money(qty || unit);
-  const before = price.querySelector<HTMLElement>('del[data-before]');
-  if (before) before.textContent = money(qty || unit, before.dataset.before);
-  const calculation = price.querySelector('small.dc-quantity') ?? price.appendChild(document.createElement('small'));
-  calculation.className = 'dc-quantity';
-  calculation.textContent = (qty || unit) + ' шт.' + (units.dataset.price ? ' × ' + money(1) : '');
-  const add = controls.querySelector('.dc-add button');
-  if (add) {
-    add.setAttribute('aria-label', 'В корзину · ' + unit + ' шт.' + (units.dataset.price ? ' за ' + money(unit) : ''));
-    return;
-  }
-  const label = controls.querySelector('.dc-step b');
-  if (!label) return;
-  label.textContent = unit === 1 ? qty + ' шт.' : Math.floor(qty / unit) + ' × ' + unit;
-  if (qty % unit) label.appendChild(document.createElement('small')).textContent = '+ ' + (qty % unit) + ' шт.';
-  for (const b of controls.querySelectorAll<HTMLButtonElement>('.dc-step button')) {
-    const more = b.value === 'more';
-    b.disabled = more ? qty + unit > 999 : qty < unit;
-    b.setAttribute('aria-label', (more ? 'Добавить ' : 'Убрать ') + unit + ' шт.');
+function mountChoices(choices: Choices, controls: HTMLElement) {
+  const content = choiceContent(controls);
+  if (content) {
+    choices.set(controls, hydrateRoot(controls, content));
+    // Consume once. All later display values come from the next server reply.
+    delete controls.dataset.choices;
+    delete controls.dataset.unitPrice;
   }
 }
 
@@ -77,7 +63,7 @@ function progress(root: HTMLElement, id: string, pending: Map<number, Write>) {
   controls.querySelector('.dc-add,.dc-step')?.setAttribute('aria-busy', String(queue.some(job => !job.like)));
 }
 
-function refreshControls(root: HTMLElement, id: string, fragment: HTMLElement) {
+function refreshControls(root: HTMLElement, id: string, fragment: HTMLElement, choices: Choices) {
   const updated = fragment.querySelector<HTMLElement>('.dc-actions');
   if (!updated || updated.dataset.actions !== id) throw Error('Товар недоступен. Обновите страницу.');
   counts(root, fragment);
@@ -85,7 +71,6 @@ function refreshControls(root: HTMLElement, id: string, fragment: HTMLElement) {
   if (!controls) return;
   const active = document.activeElement;
   const refocus = active instanceof HTMLButtonElement && controls.contains(active);
-  const unit = unitFor(controls);
   const pane = controls.closest('.dc-detail .dc-pane');
   if (pane) {
     const sku = pane.querySelector('.dc-sku');
@@ -93,15 +78,27 @@ function refreshControls(root: HTMLElement, id: string, fragment: HTMLElement) {
     sku?.append(...fragment.querySelectorAll('.dc-promotion'));
     const pack = pane.closest('.dc-detail')?.querySelector('[data-pack="' + CSS.escape(id) + '"] small');
     const price = updated.querySelector('.dc-cost strong');
-    if (pack && price) pack.textContent = price.textContent;
+    if (pack && price) pack.textContent = updated.dataset.unitPrice || price.textContent;
   }
-  controls.replaceWith(updated);
-  chooseUnit(updated, unit);
-  markPack(updated);
-  if (refocus) {
-    const focus = Array.from(updated.querySelectorAll('button')).find(b =>
+  const mounted = choices.get(controls);
+  const content = mounted && choiceContent(updated);
+  let current = updated;
+  if (mounted && content) {
+    // Keep the chosen unit and button focus. The next queued POST must
+    // already see the quantity acknowledged in this response.
+    flushSync(() => mounted.render(content));
+    current = controls;
+  } else {
+    mounted?.unmount();
+    choices.delete(controls);
+    controls.replaceWith(updated);
+    if (updated.dataset.choices) mountChoices(choices, updated);
+  }
+  markPack(current);
+  if (refocus && !active.isConnected) {
+    const focus = Array.from(current.querySelectorAll('button')).find(b =>
       b.name === active.name && b.value === active.value && b.dataset.unit === active.dataset.unit)
-      ?? updated.querySelector<HTMLButtonElement>('.dc-step button:last-child,.dc-add button');
+      ?? current.querySelector<HTMLButtonElement>('.dc-step button:last-child,.dc-add button');
     focus?.focus({ preventScroll: true });
   }
 }
@@ -133,15 +130,23 @@ async function apply(root: HTMLElement, job: Write) {
 
 export function useCatalogActions(root: HTMLElement, message: (text?: string) => void) {
   const state = useRef({
-    pending: new Map<number, Write>(), serial: 0, failed: false, leaving: false, tail: Promise.resolve()
+    choices: new Map<HTMLElement, Root>(), pending: new Map<number, Write>(),
+    serial: 0, failed: false, leaving: false, tail: Promise.resolve()
   }).current;
   const settled = useCallback(async () => {
     while (state.pending.size) await state.tail;
   }, [state]);
   const revision = useCallback(() => state.serial, [state]);
   const setupActions = useCallback(() => {
-    for (const controls of root.querySelectorAll<HTMLElement>('.dc-detail .dc-actions')) chooseUnit(controls, '1');
-  }, [root]);
+    for (const [host, mounted] of state.choices) {
+      if (root.contains(host)) continue;
+      state.choices.delete(host);
+      mounted.unmount();
+    }
+    for (const host of root.querySelectorAll<HTMLElement>('.dc-detail [data-choices]')) {
+      if (!state.choices.has(host)) mountChoices(state.choices, host);
+    }
+  }, [root, state]);
 
   // Only the sequence number enters the mutation cache. Keep CSRF fields in
   // the live form queue and serialize writes across both header counters.
@@ -152,7 +157,7 @@ export function useCatalogActions(root: HTMLElement, message: (text?: string) =>
       const job = state.pending.get(sequence);
       if (!job || job.cancelled || state.leaving) return;
       const fragment = await apply(root, job);
-      if (fragment && !state.leaving) refreshControls(root, job.id, fragment);
+      if (fragment && !state.leaving) refreshControls(root, job.id, fragment, state.choices);
     },
     onError(error, sequence) {
       const job = state.pending.get(sequence);
@@ -176,12 +181,6 @@ export function useCatalogActions(root: HTMLElement, message: (text?: string) =>
   useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    root.addEventListener('click', event => {
-      const button = event.target instanceof Element && event.target.closest<HTMLElement>('.dc-units [data-unit]');
-      const controls = button && button.closest<HTMLElement>('.dc-actions');
-      if (button && controls && button.dataset.unit) chooseUnit(controls, button.dataset.unit);
-    }, { signal });
-
     root.addEventListener('submit', event => {
       const form = event.target;
       if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
@@ -196,8 +195,6 @@ export function useCatalogActions(root: HTMLElement, message: (text?: string) =>
       data.set(button.name, button.value);
       const like = form.matches('.dc-favorite') ? (button.getAttribute('aria-pressed') === 'true' ? '0' : '1') : null;
       if (like) data.set('favoriteState', like);
-      const unit = unitFor(controls);
-      if (!like && unit !== '1') data.set('box', unit);
       if (!state.pending.size) {
         message();
         state.failed = false;

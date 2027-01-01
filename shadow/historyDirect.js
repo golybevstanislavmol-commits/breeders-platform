@@ -8,7 +8,7 @@ const {ref}=require('../src/onec/identity');
 const {phoneMatches}=require('../src/onec/retail');
 const {patterns,labels}=require('../src/onec/commentStats');
 const {recipientOnly}=require('./historySource');
-const {parse}=require('../public/deskAddress');
+const {parse}=require('./addressRules.mts');
 const warehouseLabel=require('../src/warehouseLabel');
 
 const orders='Document_ЗаказКлиента';

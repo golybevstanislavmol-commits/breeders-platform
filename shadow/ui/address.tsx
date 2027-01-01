@@ -1,8 +1,8 @@
 import { createRef, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
-import { display } from '../../public/checkoutAddress.js';
-import { parse, selectedAddress, type Suggestion } from '../../public/deskAddress.js';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { AddressPaste } from './AddressPaste';
+import { display, parse, selectedAddress, type Suggestion } from '../addressRules.mts';
 import { enter } from './motion';
 
 type Form = HTMLFormElement;
@@ -98,9 +98,14 @@ function checkoutAddress(form: Form) {
   return { ...ref.current!, dispose: () => root.unmount() };
 }
 
-type OneLine = { input: HTMLInputElement; choose(item: Suggestion): void; clear(): void };
+type OneLine = {
+  input: HTMLInputElement;
+  choose(item: Suggestion): void;
+  clear(): void;
+  offline(value: boolean): void;
+};
 type Paste = {
-  form: Form; ref: Ref<OneLine>; maxLength: number; placeholder: string; style: string;
+  form: Form; ref: Ref<OneLine>;
   fields: Fields | undefined | null; refresh: Change;
 };
 
@@ -108,16 +113,18 @@ function validatePaste(el: HTMLInputElement) {
   el.setCustomValidity(el.value.trim() ? 'Нажмите «Разобрать» или очистите строку.' : '');
 }
 
-function AddressLine({ form, maxLength, placeholder, fields, refresh, style, ref }: Paste) {
+function AddressLine({ form, fields, refresh, ref }: Paste) {
   const input = useRef<HTMLInputElement>(null);
   const note = useRef<HTMLElement>(null);
   const [message, setMessage] = useState('');
+  const [offline, setOffline] = useState(false);
   function clear() {
     const box = input.current!;
     box.value = '';
     box.setCustomValidity('');
     box.dispatchEvent(new Event('change'));
     setMessage('');
+    setOffline(false);
   }
   function apply(row: ReturnType<typeof selectedAddress>) {
     const box = input.current!;
@@ -148,7 +155,7 @@ function AddressLine({ form, maxLength, placeholder, fields, refresh, style, ref
     refresh();
   }
   useImperativeHandle(ref, () => ({
-    input: input.current!, clear,
+    input: input.current!, clear, offline: setOffline,
     choose(item) { apply(selectedAddress(input.current!.value, item)); }
   }), [form, fields, refresh]);
   useLayoutEffect(() => {
@@ -160,48 +167,29 @@ function AddressLine({ form, maxLength, placeholder, fields, refresh, style, ref
     return () => events.abort();
   }, [form]);
   useLayoutEffect(() => { if (message) enter(note.current); }, [message]);
-  return <>
-    <div className="df-address-paste">
-      <label>Адрес одной строкой<input id="df-full-address" ref={input}
-        maxLength={maxLength} autoComplete="off" placeholder={placeholder}
-        aria-describedby="df-address-result" onInput={e => {
-          validatePaste(e.currentTarget);
-          setMessage('');
-        }} onKeyDownCapture={e => {
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.currentTarget.hasAttribute('aria-activedescendant')) return;
-          e.preventDefault();
-          apply(parse(e.currentTarget.value));
-        }} /></label>
-      <button type="button" id="df-parse-address" className={style} onClick={() => apply(parse(input.current!.value))}>
-        Разобрать
-      </button>
-    </div>
-    <small role="status" ref={note} id="df-address-result">{message}</small>
-  </>;
+  const parseLine = () => apply(parse(input.current!.value));
+  return <AddressPaste {...{ message, note, offline }} onParse={parseLine} input={{
+    ref: input,
+    onInput(event) {
+      validatePaste(event.currentTarget);
+      setMessage('');
+    },
+    onKeyDownCapture(event) {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.currentTarget.hasAttribute('aria-activedescendant')) return;
+      event.preventDefault();
+      parseLine();
+    }
+  }} />;
 }
 
 function deskAddress(form: Form, fields: Fields | undefined | null, refresh: Change) {
-  const previous = form.querySelector<HTMLInputElement>('#df-full-address');
-  const paste = previous?.closest('.df-address-paste');
-  const result = form.querySelector('#df-address-result');
-  const button = form.querySelector<HTMLButtonElement>('#df-parse-address');
-  if (!previous || !paste || !button || !result) return;
-  const focused = form.ownerDocument.activeElement === previous;
-  const host = form.ownerDocument.createElement('div');
-  paste.replaceWith(host);
-  result.remove();
-  const root = createRoot(host);
+  const host = form.querySelector<HTMLElement>('[data-address-line]');
+  if (!host) return;
   const ref = createRef<OneLine>();
-  const { maxLength, placeholder } = previous;
-  flushSync(() => root.render(<AddressLine {...{ form, fields, refresh, maxLength, placeholder, ref, style: button.className }}/>));
+  // Finish before the suggestions controller attaches ARIA attributes.
+  const root = flushSync(() => hydrateRoot(host, <AddressLine {...{ form, fields, refresh, ref }} />));
   const line = ref.current!;
-  // A restored draft must not become the default address on form reset.
-  line.input.value = previous.value;
   validatePaste(line.input);
-  if (focused) {
-    line.input.focus({ preventScroll: true });
-    line.input.setSelectionRange(previous.selectionStart, previous.selectionEnd);
-  }
   return { ...line, parse, selectedAddress, dispose: () => root.unmount() };
 }
 

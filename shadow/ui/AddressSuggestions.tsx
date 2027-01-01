@@ -2,24 +2,52 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useQuery } from '@tanstack/react-query';
 import { toHouse } from '../../src/delivery/geo.js';
-import type { Suggestion } from '../../public/deskAddress.js';
+import type { Suggestion } from '../addressRules.mts';
 import { query } from './query';
 
 type Input = HTMLInputElement;
 type Fields = NonNullable<ReturnType<Window['checkoutAddress']>>;
 type OneLine = NonNullable<ReturnType<Window['deskAddress']>>;
 type Item = Suggestion & { label: string };
+type Parts = { city: string; street: string };
 type Adapter = {
-  search(input: Input, signal: AbortSignal): Promise<{ suggestions: Item[] }>;
+  search(input: Input, signal: AbortSignal, parts: Parts): Promise<{ suggestions: Suggestion[]; offline?: boolean }>;
+  saved?(): (Parts & { hasHouse?: unknown })[];
+  offline?(value: boolean): void;
   choose?(input: Input, item: Item): void;
 };
 type Props = {
   input: Input; city: Input; street: Input; list: HTMLElement;
-  fields: Fields | undefined; adapter: Adapter;
+  fields: Fields | undefined; adapter: Adapter; parts: Parts;
   current(): boolean; choose(item: Item): void;
 };
 
-function AddressSuggestions({ input, city, street, list, fields, adapter, current, choose }: Props) {
+// Only the city and street up to the house are sent to the provider. Saved
+// matches stay in this form, including when the provider is unavailable.
+function options({ city, street, input, adapter, parts }: Props, suggestions: Suggestion[]) {
+  const found = new Map<string, Item>();
+  function add(row: Suggestion) {
+    const place = toHouse(row.city), line = toHouse(row.street || '');
+    const label = [place, line].filter(Boolean).join(', ');
+    if (!place || found.has(label) || (input === street && !line)) return;
+    if (city.maxLength >= 0 && place.length > city.maxLength) return;
+    if (street.maxLength >= 0 && line.length > street.maxLength) return;
+    found.set(label, { ...row, city: place, street: line, label });
+  }
+  if (adapter.saved) {
+    const terms = [parts.city, parts.street].join(' ').toLowerCase().split(/[, .\s]+/).filter(Boolean);
+    for (const row of adapter.saved()) {
+      const text = [row.city, row.street].join(' ').toLowerCase();
+      if (terms.every(term => text.includes(term))) add({ city: row.city, street: row.street, hasHouse: !!row.hasHouse });
+    }
+  }
+  suggestions.forEach(add);
+  const rows = [...found.values()];
+  return adapter.saved ? rows.slice(0, 8) : rows;
+}
+
+function AddressSuggestions(props: Props) {
+  const { input, list, fields, adapter, parts, current, choose } = props;
   const id = useId();
   const [rows, setRows] = useState<Item[]>([]);
   const [active, setActive] = useState(-1);
@@ -28,16 +56,10 @@ function AddressSuggestions({ input, city, street, list, fields, adapter, curren
   const { refetch } = useQuery({
     queryKey: ['address-suggestions', id], enabled: false,
     queryFn: async ({ signal }) => {
-      const result = await adapter.search(input, signal);
+      const result = await adapter.search(input, signal, parts).catch(() => ({ suggestions: [], offline: true }));
       if (signal.aborted || !current()) return null;
-      const seen = new Set<string>();
-      setRows((result.suggestions || []).filter(({ city: place, street: line, label }) => {
-        if (!place || !label || seen.has(label) || (input === street && !line)) return false;
-        if (city.maxLength >= 0 && place.length > city.maxLength) return false;
-        if (street.maxLength >= 0 && line && line.length > street.maxLength) return false;
-        seen.add(label);
-        return true;
-      }));
+      if (result.offline != null) adapter.offline?.(result.offline);
+      setRows(options(props, result.suggestions));
       return null;
     }
   }, query);
@@ -128,10 +150,13 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     if (initial.length < 2) return;
     if (input === oneLine?.input) input.closest('.df-address-paste')?.append(list);
     else input.closest('label')?.after(list);
+    const parts = input === oneLine?.input ? { city: '', street: initial } : {
+      city: toHouse(fields?.read().city ?? city.value), street: input === city ? '' : toHouse(street.value)
+    };
     const revision = ++serial;
     open = true;
     const current = () => revision === serial && input.isConnected && document.activeElement === input && text(input) === initial;
-    root.render(<AddressSuggestions key={revision} {...{ city, street, input, list, fields, adapter, current }}
+    root.render(<AddressSuggestions key={revision} {...{ city, street, input, list, fields, adapter, current, parts }}
       choose={item => choose(input, item)} />);
   }
   const { signal } = events;

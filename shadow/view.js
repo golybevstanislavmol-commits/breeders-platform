@@ -455,7 +455,7 @@ function catalog(options){
   const storefront=require('./storefront');
   const content=storefront.render(options);
   const embedded=storefront.hasShopHeader(options);
-  return frame(storefront.pageTitle(options),html`<div id="ll-catalog">${content}</div>`,token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
+  return frame(storefront.pageTitle(options),reactScreen('catalogPage',{content}),token,canCreate,role,undefined,options.favoritesPage?'favorites':'catalog',
     catalogNonce&&html`<script nonce="${catalogNonce}">document.documentElement.classList.add('dc-init');
       setTimeout(()=>document.documentElement.classList.remove('dc-init'),4000)</script>
       ${require('./uiAssets').entry('/uiRuntime.js',catalogNonce)}

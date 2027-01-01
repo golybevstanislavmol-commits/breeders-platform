@@ -20,10 +20,7 @@ type Common = {
   deskPhone?: {bind(form: Form): void};
   deliveryAddress: {
     toHouse(text: string): string;
-    suggestions(city: HTMLInputElement, street: HTMLInputElement, refresh: Refresh,
-      fields: Fields | undefined, oneLine: OneLine, adapter: {
-        search(input: HTMLInputElement, signal: AbortSignal): Promise<{suggestions: (Choice & {label: string})[]}>;
-      }): { (): void; dispose(): void };
+    suggestions: typeof import('./AddressSuggestions').suggestions;
   };
   deliveryCheckout?(form: Form, refresh: Refresh, fields: Fields | undefined, oneLine: OneLine | undefined,
     load: (data: Address & {goods: number}, job: AbortController) => Promise<unknown>): Calculator;
@@ -110,19 +107,10 @@ function connect(form: Form, refresh: Refresh) {
   let close: ReturnType<Common['deliveryAddress']['suggestions']> | undefined;
   if (line && hints) {
     const city = input(form, 'city'), street = input(form, 'street');
-    const {toHouse} = hints;
     close = hints.suggestions(city, street, refresh, fields, line, {
-      async search(el, signal) {
-        const parts = el === line.input ? {city: '', street: toHouse(el.value)} : {
-          city: toHouse(fields?.read().city ?? city.value), street: el === city ? '' : toHouse(street.value)
-        };
-        try {
-          const result = await read<{choices: Choice[]}>(form, '/addresses/suggest', parts, signal);
-          return {suggestions: result.choices.map(({city, street, hasHouse}) =>
-            ({city, street, hasHouse, label: [city, street].filter(Boolean).join(', ')}))};
-        } catch {
-          return {suggestions: []};
-        }
+      async search(_input, signal, parts) {
+        const result = await read<{choices: Choice[]}>(form, '/addresses/suggest', parts, signal);
+        return {suggestions: result.choices};
       }
     });
     if (line.input.value) line.input.dispatchEvent(new Event('input'));

@@ -86,3 +86,57 @@ test('Подсказки адреса в заказе не подменяют п
     await page.close();
   });
 });
+
+test('Присоединение React сохраняет начатый ввод адреса, выделение и статус подсказок',async t=>{
+  const {shopScreen}=require('../dist/server.cjs');
+  const {config}=require('../deskTerms');
+  const settings={...config({days:2}),addresses:[],addressVersion:'test'};
+  const html=shopScreen({screen:'checkout',kind:'owner',orderKey:'key',token:'token',items:[],
+    email:{text:'',limit:160},sections:{settings,points:[],rules:require('../checkoutTerms'),values:{method:'delivery',addr:'new'}}});
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||
+    (existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined)});
+  t.after(()=>browser.close());
+  for(const width of [390,1440])await t.test(width+' px',async t=>{
+    const mobile=width===390,errors=[];
+    const page=await browser.newPage({viewport:{width,height:840},isMobile:mobile,hasTouch:mobile});
+    t.after(()=>page.close());
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.route('**/*',route=>route.abort());
+    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1">'+html);
+    const initial='Москва, ул. Мира, 12, кв. 5, домофон 123';
+    const input=page.locator('#df-full-address');
+    await input.fill(initial);
+    await input.evaluate(el=>{window.original=el;el.setSelectionRange(3,6)});
+    for(const entry of ['runtime','address','delivery'])await page.addScriptTag({content:read(entry)});
+    const state=await page.evaluate(()=>{
+      const form=document.querySelector('form[data-shop]'), city=form.elements.city, street=form.elements.street;
+      const fields=window.checkoutAddress(form),line=window.deskAddress(form,fields,()=>{});
+      const el=line.input;
+      window.closeSuggestions=window.deliveryAddress.suggestions(city,street,()=>{},fields,line,{
+        saved:()=>[{city:'Москва',street:'ул. Мира, 12',hasHouse:true,intercom:'NOT_FOR_HINTS'}],
+        offline:line.offline,
+        async search(_input,_signal,parts){
+          window.sent=parts;
+          throw Error('offline');
+        }
+      });
+      return [el===window.original,el===document.activeElement,el.value,el.selectionStart,el.selectionEnd,el.validity.valid];
+    });
+    assert.deepEqual(state,[true,true,initial,3,6,false]);
+    await input.fill('Москва, Мира, 12, кв. 5, домофон 123');
+    const option=page.locator('#dc-address-suggestions [role=option]');
+    await option.waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.sent),{city:'',street:'Москва, Мира, 12'});
+    assert.doesNotMatch(await option.textContent(),/123|NOT_FOR_HINTS/);
+    const offline=page.getByText('Яндекс временно недоступен',{exact:false});
+    assert.ok(await offline.isVisible());
+    if(mobile)await option.tap();else await option.click();
+    await offline.waitFor({state:'detached'});
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await page.locator('[name=intercom]').inputValue(),'123');
+    assert.equal(await page.locator('[name=flat]').inputValue(),'5');
+    assert.equal(await page.locator('#df-parse-address').count(),1);
+    assert.deepEqual(errors,[]);
+  });
+});

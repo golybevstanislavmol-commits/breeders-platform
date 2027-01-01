@@ -1,23 +1,29 @@
+import { useState } from 'react';
 import { flagOf, type Flag } from '../discountRules.mts';
-import { Icon, type Icons } from './Icon';
+import { quantityLimit, type PieceOption } from '../purchaseRules.mts';
+import { purchaseIcons as paths } from '../purchaseIcons.mts';
+import { Icon } from './Icon';
 
 type Purchase = {
   token: string; kind: string; sku: string; saved: boolean;
-  cents: number | null; box?: number; qty?: number; changed: boolean;
+  cents: number | null; options?: [PieceOption, PieceOption]; qty?: number; changed: boolean;
 };
 export type ControlProps = {
-  paths: Icons; id: number; detail: boolean; purchase?: Purchase;
+  id: number; detail: boolean; purchase?: Purchase;
   amount: string; perKg?: string; conditions?: string;
   sale?: { before: number; amount: string; percent: number; flag?: Flag };
 };
 
-function PurchaseControls({ id, paths, purchase }: Pick<ControlProps, 'id' | 'paths'> & { purchase: Purchase }) {
+function PurchaseControls({ id, purchase, choice }: {
+  id: number; purchase: Purchase; choice: PieceOption | undefined;
+}) {
   const { token, kind, sku, saved, qty, cents, changed } = purchase;
   const favorite = saved ? 'Удалить из избранного' : 'В избранное';
   const auth = <input type="hidden" name="token" value={token} />;
   const fields = <>{auth}
     <input type="hidden" name="kind" value={kind} />
     <input type="hidden" name="seenPrice" value={cents ?? ''} />
+    {choice && choice.unit > 1 && <input type="hidden" name="box" value={choice.unit} />}
   </>;
   return <>
     <form className="dc-favorite" method="post" action="/profile">
@@ -33,37 +39,50 @@ function PurchaseControls({ id, paths, purchase }: Pick<ControlProps, 'id' | 'pa
         {fields}
         <input type="hidden" name="id" value={id} />
         <input type="hidden" name="qty" value={qty} />
-        <button name="action" value="less" aria-label={'Уменьшить количество, арт. ' + sku}>−</button>
-        <b>{qty}</b>
-        <button name="action" value="more" aria-label={'Увеличить количество, арт. ' + sku} disabled={qty >= 999}>+</button>
+        <button name="action" value="less" disabled={choice?.lessDisabled}
+          aria-label={choice ? 'Убрать ' + choice.unit + ' шт.' : 'Уменьшить количество, арт. ' + sku}>−</button>
+        <b>{choice?.label ?? qty}{choice?.remainder && <small>{choice.remainder}</small>}</b>
+        <button name="action" value="more" disabled={choice?.moreDisabled ?? qty >= quantityLimit}
+          aria-label={choice ? 'Добавить ' + choice.unit + ' шт.' : 'Увеличить количество, арт. ' + sku}>+</button>
       </form> : <form className="dc-add" method="post" action="/cart/add">
         {fields}
-        <button name="id" value={id} aria-label={'В корзину · ' + sku}>
+        <button name="id" value={id} aria-label={choice?.addLabel ?? 'В корзину · ' + sku}>
           <Icon paths={paths} name="shopping-basket" size={18} />В корзину
         </button>
       </form>}
   </>;
 }
 
-// Initial pages and cart/favorite responses render the same pack-specific
-// controls. The product page already includes the percent in its dated offer.
-export function CatalogControls({ paths, id, detail, purchase, amount, sale, perKg, conditions }: ControlProps) {
-  return <div className="dc-actions" data-actions={id}>
+export function ActionContent({ id, detail, purchase, amount, sale, perKg, conditions }: ControlProps) {
+  const [unit, setUnit] = useState(1);
+  const options = purchase?.options;
+  const choice = options && (unit === options[1].unit ? options[1] : options[0]);
+  return <>
     {sale && !detail && flagOf(sale.flag) !== 'none' && <b className="dc-saving" data-flag={sale.flag}>−{sale.percent}%</b>}
-    {purchase?.box ? <div className="dc-units" role="group" aria-label="Как добавить в корзину" data-price={purchase.cents ?? ''}>
-      <button type="button" data-unit="1" aria-pressed="true">
-        <Icon paths={paths} name="shopping-bag" size={18} />Поштучно
-      </button>
-      <button type="button" data-unit={purchase.box} aria-pressed="false">
-        <Icon paths={paths} name="package" size={18} />Шоубокс <small>{purchase.box} шт.</small>
-      </button>
-    </div> : null}
-    <div className="dc-cost">
-      <strong>{amount}</strong>
-      {sale && <del data-before={sale.before}>{sale.amount}</del>}
+    {options && <div className="dc-units" role="group" aria-label="Как добавить в корзину">
+      {options.map(({unit: step}) => <button key={step} type="button" data-unit={step}
+        aria-pressed={choice?.unit === step} onClick={() => setUnit(step)}>
+        <Icon paths={paths} name={step === 1 ? 'shopping-bag' : 'package'} size={18} />
+        {step === 1 ? 'Поштучно' : <>Шоубокс <small>{step + ' шт.'}</small></>}
+      </button>)}
+    </div>}
+    <div className="dc-cost" aria-live={options ? 'polite' : undefined}>
+      <strong>{choice?.amount ?? amount}</strong>
+      {sale && <del data-before={sale.before}>{choice?.before ?? sale.amount}</del>}
       {perKg && <small className="dc-per-kg">{perKg}/кг</small>}
       {conditions && <small className="dc-conditions">{conditions}</small>}
+      {choice && <small className="dc-quantity">{choice.calculation}</small>}
     </div>
-    {purchase && <PurchaseControls id={id} paths={paths} purchase={purchase} />}
+    {purchase && <PurchaseControls id={id} purchase={purchase} choice={choice} />}
+  </>;
+}
+
+// Only the product page needs interactive unit selection. Keep the token
+// in the native forms, out of the public display data and query cache.
+export function CatalogControls(props: ControlProps) {
+  const { purchase } = props;
+  const choices = purchase?.options ? JSON.stringify({ ...props, purchase: { ...purchase, token: undefined } }) : undefined;
+  return <div className="dc-actions" data-actions={props.id} data-choices={choices} data-unit-price={choices && props.amount}>
+    <ActionContent {...props} />
   </div>;
 }

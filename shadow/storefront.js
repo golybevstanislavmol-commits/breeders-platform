@@ -13,6 +13,7 @@ const {detailFeatures}=require('./catalogSearch');
 const categoryIcon=require('./catalogCategoryIcon');
 const {staff,shopper}=require('./roles');
 const shop=require('./shop');
+const {pieceOptions}=require('./purchaseRules.mts');
 const pageSize=36;
 const units=new Intl.NumberFormat('ru-RU');
 const promoDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',
@@ -221,15 +222,15 @@ function productActions(ctx){
     const types=price?detailFeatures(snapshot,p).filter(([key])=>key==='Тип корма'):[];
     const dry=types.length>0&&types.every(([,value])=>value==='Сухой');
     const grams=dry&&/^\d+(?:[.,]\d+)?\s*(?:кг|г)$/i.test(p.pack)&&C.packSize(p.pack);
+    const amount=price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену';
     return {
-      id:p.id,detail:ctx.detail,
-      amount:price?(p.discount?.conditional?'от ':'')+rub(price):p.manualPrice?'Цену назначит менеджер':'Уточнить цену',
+      id:p.id,detail:ctx.detail,amount,
       sale:price&&p.discount?{before:p.discount.before,amount:rub(p.discount.before),percent:p.discount.percent,flag:p.discount.flag}:undefined,
       perKg:grams>0&&Number.isFinite(grams)?rub(Math.round(price*1000/grams)):undefined,
       conditions:price&&!ctx.detail&&p.discount?.conditional?coverage(p.discount):undefined,
       purchase:allow?{
         token,kind,sku:p.sku||'',saved:!!has,cents:price,qty:row?.qty,changed:!!changed,
-        box:ctx.detail&&!changed?p.boxSize:undefined
+        options:ctx.detail&&!changed&&p.boxSize?pieceOptions(p.boxSize,row?.qty,price,amount,p.discount?.before,rub):undefined
       }:undefined
     };
   };

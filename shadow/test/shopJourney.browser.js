@@ -1345,6 +1345,52 @@ test('Подсказки в каталоге и кабинете · товар �
   });
 });
 
+test('Подсказки · ожидание, отмена, сбой и очистка в общей строке поиска',async t=>{
+  const {login,origin}=await shop(t);
+  for(const mobile of [true,false])await t.test(mobile?'Каталог на телефоне':'Кабинет на ПК',async t=>{
+    const {page,press,errors}=await login(t,mobile?'owner':'breeder',mobile);
+    if(!mobile)await page.goto(origin+'/account');
+    const input=page.locator('.dc-search [name=q]');
+    const menu=page.locator('#dc-suggestions');
+    const gate=Promise.withResolvers(), requests=[];
+    await page.route('**/catalog?**',async route=>{
+      const req=route.request();
+      if(req.headers()['x-ll-catalog']!=='suggest')return route.continue();
+      const term=new URL(req.url()).searchParams.get('q');
+      requests.push(term);
+      if(term==='Ко')await gate.promise;
+      if(term==='Ша')return route.fulfill({status:503,body:'unavailable'});
+      return route.continue();
+    });
+    assert.equal(await page.locator('#dc-status').count(),1);
+    assert.ok(await page.locator('#dc-status').isHidden());
+    await input.fill('К');
+    await menu.getByText('Введите ещё один символ',{exact:false}).waitFor();
+    try{
+      await input.fill('Ко');
+      await menu.getByText('Ищем товары…').waitFor();
+      await input.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      assert.equal(await input.inputValue(),'Ко');
+      assert.equal(await input.getAttribute('aria-expanded'),'false');
+    }finally{gate.resolve()}
+    await input.fill('Ша');
+    await menu.getByText('Не удалось загрузить подсказки',{exact:false}).waitFor();
+    await input.fill('Шампунь');
+    await menu.locator('[role=option][href*="id=4"]').waitFor();
+    await input.press('ArrowDown');
+    assert.ok(await input.getAttribute('aria-activedescendant'));
+    await press(page.locator('.dc-clear'));
+    await menu.waitFor({state:'hidden'});
+    assert.equal(await menu.locator('[role=option]').count(),0);
+    assert.equal(await input.getAttribute('aria-activedescendant'),null);
+    assert.equal(await input.inputValue(),'');
+    assert.ok(await input.evaluate(el=>el===document.activeElement));
+    assert.deepEqual(requests,['Ко','Ша','Шампунь']);
+    assert.deepEqual(errors,[]);
+  });
+});
+
 test('Каталог и кабинет · смена страницы, отмена устаревшей подсказки и управление с клавиатуры',async t=>{
   const {login,origin}=await shop(t);
   for(const [role,mobile] of [['owner',true],['breeder',false]]){

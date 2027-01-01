@@ -17,7 +17,7 @@ const history=require('./customerHistory');
 const kinds={owner:'Владелец',breeder:'Заводчик'};
 const payments={qr_cash:'QR или наличные при получении',online:'Онлайн'};
 const screen=props=>reactScreen('shopScreen',props);
-const validQty=n=>Number.isInteger(n)&&n>0&&n<=999;
+const {validQty}=require('./purchaseRules.mts');
 const {canBuy,orderable,manual:manualPrice}=require('./catalogPrice');
 const ready=s=>s?.readOnly===true&&!s.stale&&Array.isArray(s.products);
 const text=s=>typeof s==='string'?s.trim():'';

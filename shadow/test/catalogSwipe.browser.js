@@ -218,7 +218,7 @@ for(const mobile of [true,false]){
     const pane=page.locator('.dc-ready .dc-detail .dc-pane:not([hidden])');
     const photo=pane.locator('button.dc-photo');
     const dots=pane.locator('[data-image]');
-    const dialog=page.locator('.dc-lightbox[open]');
+    const dialog=page.locator('.dc-lightbox');
     const press=async element=>mobile?element.tap():element.click();
     const hit=async(u,v)=>{
       await photo.scrollIntoViewIfNeeded();
@@ -239,10 +239,16 @@ for(const mobile of [true,false]){
     assert.equal(await dots.count(),3);
     await hit(.1,.2);await checkSlide(2);
     await hit(.9,.8);await checkSlide(0);
+    const image=await photo.locator('img').elementHandle();
+    const sizes=await image.getAttribute('sizes');
     await hit(.5,.5);
     await dialog.waitFor();
+    assert.ok(await image.evaluate(img=>!!img.closest('dialog[open]')));
+    assert.notEqual(await image.getAttribute('sizes'),sizes);
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'detached'});
+    assert.ok(await image.evaluate(img=>img.isConnected&&!!img.closest('.dc-pane > .dc-gallery')));
+    assert.equal(await image.getAttribute('sizes'),sizes);
     await press(photo.locator('.dc-enlarge'));
     await dialog.waitFor();
     await press(dialog.locator('.dc-enlarge'));
@@ -251,8 +257,10 @@ for(const mobile of [true,false]){
       // Keyboard activation has no pointer coordinates and still means zoom.
       await photo.press('Enter');
       await dialog.waitFor();
-      await page.keyboard.press('Escape');
+      // The desktop backdrop is outside the dialog's maximum width.
+      await page.mouse.click(8,8);
       await dialog.waitFor({state:'detached'});
+      assert.ok(await photo.evaluate(button=>button===document.activeElement));
     }
     await checkSlide(0);
 
@@ -284,6 +292,30 @@ test('Переход к товару сообщает заголовок без 
     await name.waitFor();
     assert.deepEqual(await name.evaluate(focus),{active:true,ring:true});
   }
+});
+
+test('Возврат в каталог при увеличенном фото не оставляет диалог и не перехватывает фокус',async t=>{
+  const {page,origin,errors}=await galleryPage(t,3,'owner');
+  await page.goto(origin+'/catalog');
+  const link=page.locator('.dc-ready .dc-grid .dc-pane:not([hidden]) h2 a').first();
+  const dialog=page.locator('.dc-lightbox');
+  const photo=page.locator('.dc-detail .dc-pane:not([hidden]) button.dc-photo');
+  await link.tap();
+  await photo.tap();
+  await dialog.waitFor();
+  await page.goBack();
+  await link.waitFor();
+  assert.equal(await page.locator('.dc-lightbox').count(),0);
+  assert.ok(await link.evaluate(el=>el===document.activeElement));
+  await page.goForward();
+  await photo.waitFor();
+  assert.equal(await page.locator('.dc-lightbox').count(),0);
+  await photo.tap();
+  await dialog.waitFor();
+  await dialog.locator('.dc-enlarge').tap();
+  await dialog.waitFor({state:'detached'});
+  assert.ok(await photo.evaluate(el=>el===document.activeElement));
+  assert.deepEqual(errors,[]);
 });
 
 test('Крестик полноэкранного фото не активирует город под ним и сохраняет фото и прокрутку',async t=>{

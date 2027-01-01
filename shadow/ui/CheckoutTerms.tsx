@@ -1,3 +1,4 @@
+import { AddressPaste } from './AddressPaste';
 import { NoteField } from './CheckoutTermsNote';
 
 type Address = Record<string, string | undefined>;
@@ -93,14 +94,7 @@ export function addressLine(a: Address, city = true) {
 
 function AddressInputs({ fields, address }: { fields: CheckoutRules['fields']; address: Address }) {
   return <>
-    <div>
-      <div className="df-address-paste">
-        <label>Адрес одной строкой<input id="df-full-address" maxLength={520} autoComplete="off"
-          placeholder="Город, улица, дом" aria-describedby="df-address-result" /></label>
-        <button className="df-secondary" type="button" id="df-parse-address">Разобрать</button>
-      </div>
-      <small role="status" id="df-address-result" />
-    </div>
+    <div data-address-line=""><AddressPaste /></div>
     <div className="df-addr">
       {fields.map(([key, title, max]) => <label key={key}>
         {key === 'street' ? <span data-street-title="">{title}</span> : title}

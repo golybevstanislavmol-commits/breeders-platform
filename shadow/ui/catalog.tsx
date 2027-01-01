@@ -1,14 +1,12 @@
 import { enter } from './motion';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import { query } from './query';
 
 import { counts, formPath, readCatalog } from './catalogApi';
 import { useCatalogActions } from './CatalogActions';
 import { useCatalogMedia } from './CatalogMedia';
 import { useCatalogFilters } from './CatalogFilters';
-import { statusRegion, useCatalogSearch } from './CatalogSearch';
+import { mountCatalog, useCatalogSearch } from './CatalogSearch';
 import { useCitySelection } from './ShopCity';
 
 type Mode = 'navigate' | 'more' | 'back';
@@ -87,7 +85,7 @@ function savedView() {
   catch { return false; }
 }
 
-function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
+function Catalog({ root }: { root: HTMLElement }) {
   const [list, setList] = useState(savedView);
   const [job, setJob] = useState<Job>();
   const [message, setMessage] = useState('');
@@ -95,8 +93,8 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
   const serial = useRef(0);
   const report = useCallback((text = '') => setMessage(text), []);
   const { setupActions, settled, revision } = useCatalogActions(root, report);
-  const { setupMedia, restorePacks } = useCatalogMedia(root);
-  const closeSearch = useCatalogSearch(root, report);
+  const { setupMedia, restorePacks, lightbox } = useCatalogMedia(root);
+  const { close: closeSearch, suggestions } = useCatalogSearch(root, report);
   useCitySelection(root);
 
   const load = useCallback((path: string, mode: Mode = 'navigate', origin?: HTMLElement) => {
@@ -153,7 +151,6 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
     return () => controller.abort();
   }, [root, setup, load]);
   useLayoutEffect(() => displayList(root, list), [root, list]);
-  useLayoutEffect(() => { status.hidden = !message; }, [status, message]);
   useLayoutEffect(() => {
     if (!job) {
       root.removeAttribute('aria-busy');
@@ -215,11 +212,7 @@ function Catalog({ root, status }: { root: HTMLElement; status: HTMLElement }) {
       void query.cancelQueries({ queryKey, exact: true });
     };
   }, [job, failed, load, root, closeFilters, closeSearch, setup, restorePacks, revision, settled, report]);
-  return <>{message}</>;
+  return <>{message}{suggestions}{lightbox}</>;
 }
 
-const root = document.getElementById('ll-catalog');
-if (root) {
-  const status = statusRegion(root);
-  flushSync(() => createRoot(status).render(<Catalog root={root} status={status} />));
-}
+mountCatalog(document.getElementById('ll-catalog'), Catalog);

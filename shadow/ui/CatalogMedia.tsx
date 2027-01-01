@@ -1,7 +1,8 @@
 import { enter } from './motion';
 import { observePhotos } from './catalogPreload';
 import { finishDrag, moveDrag, startDrag } from './photoDrag';
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 function title(root: HTMLElement) {
   const heading = root.querySelector('.dc-detail .dc-pane:not([hidden]) h1, .dc-saved h1');
@@ -123,10 +124,46 @@ function fallback(img: HTMLImageElement) {
 
 type Gesture = { start: PointerEvent; target: HTMLElement; drag?: ReturnType<typeof startDrag> };
 
+type Zoom = {
+  pane: HTMLElement; gallery: HTMLElement; button: HTMLButtonElement;
+  image: HTMLImageElement; height: number;
+};
+
+function Lightbox({ photo, close }: { photo: Zoom; close(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const { pane, gallery, button, image } = photo;
+    if (!dialog?.isConnected || gallery.parentElement !== pane) return;
+    // Keep the original <Pictures> subtree, including the decoded image,
+    // slide selection and swipe target. The portal owns only the modal.
+    const sizes = image.sizes;
+    dialog.append(gallery);
+    image.sizes = '(max-width: 970px) 100vw, 970px';
+    button.setAttribute('aria-label', 'Закрыть фото');
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      pane.prepend(gallery);
+      image.sizes = sizes;
+      button.setAttribute('aria-label', 'Увеличить фото');
+      if (button.isConnected) button.focus({ preventScroll: true });
+    };
+  }, [photo]);
+
+  return <>
+    {/* Keep the product row at its original height so scrollY cannot clamp. */}
+    <div aria-hidden="true" style={{ gridArea: 'gallery', height: photo.height }} />
+    <dialog ref={ref} className="dc-lightbox" aria-label="Фотографии товара"
+      onClose={event => { if (!event.currentTarget.open) close(); }}
+      onClick={event => { if (event.target === event.currentTarget) close(); }} />
+  </>;
+}
+
 export function useCatalogMedia(root: HTMLElement) {
   const [pack, setPack] = useState<Pack | null>(null);
   const [slide, setSlide] = useState<Slide | null>(null);
-  const [zoom, setZoom] = useState<HTMLButtonElement | null>(null);
+  const [zoom, setZoom] = useState<Zoom | null>(null);
 
   const restorePacks = useCallback((container: HTMLElement) => {
     const packs = history.state?.dcPacks;
@@ -157,40 +194,6 @@ export function useCatalogMedia(root: HTMLElement) {
   useLayoutEffect(() => {
     if (slide && root.contains(slide.gallery)) displaySlide(root, slide);
   }, [slide, root]);
-
-  // A native modal keeps the focus trap and Escape behaviour. Move the
-  // same gallery so the active image survives opening and closing the modal.
-  useLayoutEffect(() => {
-    const gallery = zoom?.closest<HTMLElement>('.dc-gallery');
-    const img = zoom?.querySelector('img');
-    if (!zoom || !gallery || !img || !root.contains(gallery)) return;
-    const sizes = img.sizes;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'dc-lightbox';
-    dialog.setAttribute('aria-label', 'Фотографии товара');
-    // Keep the product's grid row in place while the gallery lives in
-    // the top layer. Collapsing it can clamp scrollY on short pages.
-    const space = document.createElement('div');
-    space.setAttribute('aria-hidden', 'true');
-    space.style.gridArea = 'gallery';
-    space.style.height = gallery.getBoundingClientRect().height + 'px';
-    gallery.before(space, dialog);
-    dialog.append(gallery);
-    img.sizes = '(max-width: 970px) 100vw, 970px';
-    zoom.setAttribute('aria-label', 'Закрыть фото');
-    const close = () => setZoom(null);
-    dialog.addEventListener('close', close);
-    dialog.showModal();
-    return () => {
-      dialog.removeEventListener('close', close);
-      dialog.close();
-      dialog.replaceWith(gallery);
-      space.remove();
-      img.sizes = sizes;
-      zoom.setAttribute('aria-label', 'Увеличить фото');
-      if (zoom.isConnected) zoom.focus({ preventScroll: true });
-    };
-  }, [zoom, root]);
 
   useLayoutEffect(() => observePhotos(root), [root]);
 
@@ -279,7 +282,6 @@ export function useCatalogMedia(root: HTMLElement) {
     root.addEventListener('click', event => {
       const target = event.target;
       if (!(target instanceof Element) || event.defaultPrevented) return;
-      if (target.matches('.dc-lightbox')) { setZoom(null); return; }
       if (swiped && event.detail && swiped.contains(target)) {
         swiped = undefined;
         event.preventDefault();
@@ -300,11 +302,16 @@ export function useCatalogMedia(root: HTMLElement) {
         const gallery = control.closest<HTMLElement>('.dc-pane > .dc-gallery');
         const direction = gallery?.querySelector('[data-slide]') ? photoEdge(event, control) : 0;
         if (direction && gallery) go(gallery, direction);
-        else setZoom(active => active === control ? null : control);
+        else if (gallery?.parentElement) {
+          const image = control.querySelector('img');
+          if (image) setZoom({ pane: gallery.parentElement, gallery, image, button: control,
+            height: gallery.getBoundingClientRect().height });
+        } else setZoom(null);
       }
     }, { signal });
     return () => { cancel(); events.abort(); };
   }, [root]);
 
-  return { setupMedia, restorePacks };
+  const lightbox = zoom && createPortal(<Lightbox photo={zoom} close={() => setZoom(null)} />, zoom.pane);
+  return { setupMedia, restorePacks, lightbox };
 }

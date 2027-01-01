@@ -1,7 +1,7 @@
 import { createRef, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { merge, print, templates, type Lines } from '../../public/deskNotes.js';
+import { merge, print, templates, type Lines } from '../noteRules.mts';
 import { enter } from './motion';
 import { NoteField, type NoteName } from './CheckoutTermsNote';
 

@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { Icon, type Icons } from './Icon';
 import { CatalogControls, type ControlProps } from './CatalogControls';
 
@@ -13,7 +13,7 @@ type Stock = {
 type Pack = {
   id: number; label: string; pack?: string; price?: string; href: string;
   title: string; name: string; brand?: string; brandLink?: Link & { logo?: string };
-  sku: string; stock: Stock; actions: Omit<ControlProps, 'paths'>; offers?: Offer[];
+  sku: string; stock: Stock; actions: ControlProps; offers?: Offer[];
   photos: Photo[]; index: number; eager: boolean;
   attributes: { label: string; value: string; highlight?: boolean }[]; description?: string;
 };
@@ -99,7 +99,7 @@ export function Card({ product: p, paths, detail = false }: { product: Product; 
         <h2><a href={pack.href} data-dc-link="">{pack.brand && <><b>{pack.brand}</b>{' '}</>}{pack.name}</a></h2>}
       <div className="dc-sku">{pack.sku}<Promotions offers={pack.offers} /></div>
       <Availability stock={pack.stock} />
-      <CatalogControls paths={paths} {...pack.actions} />
+      <CatalogControls {...pack.actions} />
       {detail && <Description pack={pack} />}
     </div>)}
     {p.packs.length > 1 ? <div className="dc-packs" role="group" aria-label="Фасовка">
@@ -113,16 +113,18 @@ export function Card({ product: p, paths, detail = false }: { product: Product; 
   </article>;
 }
 
-export function catalogAction({ paths, actions, offers }: {
+export function catalogAction({ actions, offers }: {
   paths: Icons; actions: Pack['actions']; offers?: Offer[];
 }) {
-  return renderToStaticMarkup(<><CatalogControls paths={paths} {...actions} /><Promotions offers={offers} /></>);
+  const render = actions.purchase?.options ? renderToString : renderToStaticMarkup;
+  return render(<><CatalogControls {...actions} /><Promotions offers={offers} /></>);
 }
 
 export function catalogDetail({ paths, back, root, product, crumbs }: {
   paths: Icons; back?: Link; root?: string; product?: Product; crumbs: { id: number; items: Link[] }[];
 }) {
-  return renderToStaticMarkup(<>
+  const render = product?.packs.some(pack => pack.actions.purchase?.options) ? renderToString : renderToStaticMarkup;
+  return render(<>
     <nav className="dc-crumbs" aria-label="Путь к товару">
       {back && <a className="dc-back" data-dc-link="" href={back.href}><Icon paths={paths} name="arrow-left" size={17} />{back.label}</a>}
       {root && <a className="dc-root" data-dc-link="" href={root}>Каталог</a>}

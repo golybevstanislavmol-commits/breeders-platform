@@ -61,6 +61,17 @@ export function staffNotice(props: Notice) {
   }
 }
 
+function CatalogStatus({ outside = false }: { outside?: boolean }) {
+  return <div id="dc-status" className={outside ? 'shop-city-status wrap' : 'dc-status'} role="status" />;
+}
+
+export function catalogPage({ content }: { content: Fragment }) {
+  return renderToStaticMarkup(<>
+    <CatalogStatus />
+    <div id="ll-catalog" dangerouslySetInnerHTML={{ __html: content.content }} />
+  </>);
+}
+
 export function header({ href, tools, nav, outside }: {
   href?: string; tools: Fragment; nav: Fragment; outside: boolean;
 }) {
@@ -71,7 +82,7 @@ export function header({ href, tools, nav, outside }: {
     <span className="ll-brand">{logo}</span>);
   const bar = <header className="ll-head"><div className="ll-bar"
     dangerouslySetInnerHTML={{ __html: brand + tools.content + nav.content }} /></header>;
-  return renderToStaticMarkup(outside ? <div className="ll-shop-head">{bar}</div> : bar);
+  return renderToStaticMarkup(outside ? <div className="ll-shop-head">{bar}<CatalogStatus outside /></div> : bar);
 }
 
 export function catalogSearch({ kind, q, paths }: { kind: string; q: string; paths: Icons }) {

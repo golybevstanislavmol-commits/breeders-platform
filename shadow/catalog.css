@@ -198,6 +198,7 @@
 .dc-excluded{margin-bottom:14px}
 /* The catalog header scrolls with the page. A fixed header offset here
    would place this notice over the search field on desktop. */
+#content > .dc-status:empty{display:none}
 #content > .dc-status{
   position:sticky;z-index:8;top:4px;width:fit-content;max-width:100%;margin:4px auto 8px;
   color:#834112;padding:10px 15px;background:#fff3df;border-radius:12px;box-shadow:0 2px 8px #1743630a

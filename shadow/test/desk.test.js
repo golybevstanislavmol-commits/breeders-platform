@@ -248,8 +248,10 @@ test('Подбор возвращает серии только для свое�
   assert.equal(stock.mock.callCount(),0);
   assert.equal(inventory.mock.callCount(),0);
   now+=600000;
-  assert.equal((await load()).preview,undefined);
-  assert.equal(stock.mock.callCount(),1);
+  const retained=await load();
+  assert.deepEqual(retained.preview,page.preview);
+  assert.equal(retained.items[0].store_stock[warehouse],3);
+  assert.equal(stock.mock.callCount(),0);
   stale();
   assert.equal((await visit(path())).status,409);
 });

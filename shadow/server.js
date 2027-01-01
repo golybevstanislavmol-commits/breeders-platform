@@ -47,7 +47,7 @@ async function start(env){
   const access=ownerAccess(env);
   const photos=require('./catalogImageCache').create({file:'/data/catalog-photos.sqlite'});
   const sync=synchronizer(store,env,{access,snapshot,photos});
-  const desk=history?require('./deskData').createDesk(env,history,!!orders?.intake):null;
+  const desk=history?require('./deskData').createDesk(env,history,!!orders?.intake,store.profiles):null;
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
   const logistics=snapshot?require('./logistics').create(env):null;
@@ -59,8 +59,8 @@ async function start(env){
     if(transfer)require('./v2Import').run(env,transfer)
       .then(ok=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     if(sites)sites.start().then(()=>console.log('Kennel sites: '+JSON.stringify(sites.health())));
-    const mirror=sync.start(),inventory=desk?.start(({stage,last,phase,requests,success,fresh,coverage})=>{
-      console.log('Inventory refresh '+JSON.stringify({stage,last,phase,requests,success,fresh,products:coverage?.products}));
+    const mirror=sync.start(),inventory=desk?.start(({stage,last,phase,requests,success,fresh,source,at,cacheError,coverage})=>{
+      console.log('Inventory refresh '+JSON.stringify({stage,last,phase,requests,success,fresh,source,at,cacheError,products:coverage?.products,series:coverage?.series}));
     }),archive=history?.start(),exchange=orders?.start();
     const stopCheck=history&&snapshot&&require('./historyProbe').onReady(history,status,
       env.V2_ORDER_MODE==='prepared'?server.checkChanges:null,

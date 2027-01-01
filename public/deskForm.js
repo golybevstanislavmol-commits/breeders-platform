@@ -495,7 +495,7 @@
     const info=el('stock-info');
     if(!info)return;
     info.textContent=at?'Остатки 1С · '+new Date(at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',
-      day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' мск':'Ждём обновления остатков из 1С.';
+      day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})+' мск':'Нет сохранённых остатков. Товары пойдут под обеспечение.';
   }
   if(shadow){
     stamp(el('stock-info')?.dataset.at);

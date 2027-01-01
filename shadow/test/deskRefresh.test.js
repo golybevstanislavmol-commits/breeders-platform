@@ -37,14 +37,14 @@ test('Один полный снимок для двух форм и обеих 
   const {stocks}=feed.availability(snapshot);
   assert.deepEqual(stocks.get(1),{Варшавка:1,СПБ:0});
   assert.deepEqual(stocks.get(2),{Варшавка:3,СПБ:0});
-  assert.equal(feed.availability(report(p,{...z,onec_units:2})).stocks.has(2),false);
+  assert.equal(feed.availability(report(p,{...z,onec_units:2})).stocks.get(2).Варшавка,0);
   const row={...z},changed={...p,onec_pack:randomUUID()};
   feed.overlay([row,changed],'Варшавка');
   assert.equal(row.available,3);
-  assert.equal(changed.available,undefined);
+  assert.equal(changed.available,0);
   assert.ok(!JSON.stringify(h).includes(p.onec_ref));
 });
-test('Выпадение склада, неполный набор и отказ 1С не затирают свежие данные, через 10 минут они устаревают',async()=>{
+test('Выпадение склада, неполный набор и отказ 1С не затирают последний снимок, даже через 10 минут',async()=>{
   const {feed,p,z,registers,advance}=setup();
   await feed.update();
   const first=feed.availability();
@@ -65,7 +65,7 @@ test('Выпадение склада, неполный набор и отказ
   assert.equal(feed.health().stage,'registers-error');
   assert.deepEqual(feed.availability(),first);
   advance(300000);
-  assert.equal(feed.availability(),null);
+  assert.deepEqual(feed.availability(),first);
   assert.equal(feed.health().fresh,false);
   assert.ok(!JSON.stringify(feed.health()).includes('sensitive'));
 });
@@ -92,6 +92,47 @@ test('Сроки годности только из доступных сери�
   assert.doesNotMatch(JSON.stringify([...fresh.expiryDates([1],stores[0])]),/Служебная|ключ|[a-f0-9]{8}-/);
   assert.equal(requests,1);
   advance(600000);
-  assert.equal(fresh.expiryDates([1],stores[0]).size,0);
-  assert.equal(feed.availability(snapshot),null);
+  assert.deepEqual([...fresh.expiryDates([1],stores[0])],expected);
+  assert.deepEqual([...feed.availability(snapshot).expiryDates([1],stores[0])],expected);
+});
+
+test('Зашифрованный снимок переживает перезапуск. Новый склад и новая фасовка не получают чужих серий',async t=>{
+  const store=require('../store').openStore(':memory:',require('node:crypto').randomBytes(32).toString('base64url'));
+  t.after(()=>store.close());
+  const p=pack(1,false),z=pack(2,true),snapshot=report(p,z);
+  const expires=require('../../src/delivery/runs').moscowDay(12);
+  const fixture=()=>new Map([batch(p,3),batch(z,4)]);
+  const opts={stores,cache:store.profiles,read:async()=>({products:[p,z]}),clock:()=>1000,
+    registers:{health:()=>({}),load:async()=>{
+      const stock=fixture();
+      Object.assign(stock.get(2).get(stores[0]),{tracked:true,lots:[{id:randomUUID(),label:'М',free:4,expiry:expires}]});
+      return stock;
+    }}};
+  const first=refresher(opts);
+  await first.update();
+  assert.equal(first.health().source,'registers');
+  const options={...opts,clock:()=>900000,registers:{health:()=>({}),load:async()=>{throw Error('HTTP403')}}};
+  const restored=refresher(options);
+  await restored.update();
+  assert.equal(restored.health().fresh,false);
+  assert.equal(restored.health().source,'cache');
+  const current=restored.availability(snapshot);
+  assert.equal(current.at,first.availability().at);
+  assert.equal(current.stocks.get(2).Варшавка,4);
+  assert.deepEqual(current.expiryDates([2],stores[0]).get(2),[expires]);
+  const row={...z};
+  restored.overlay([row],stores[0]);
+  assert.equal(row.available,4);
+  assert.equal(row.lots[0].expiry,expires);
+  for(const changed of [{...options,warehouseKeys:[['Варшавка',randomUUID()]]},{...options,cache:null}]){
+    const empty=refresher(changed);
+    await empty.update();
+    const view=empty.availability(snapshot);
+    assert.deepEqual(view.stocks.get(2),{Варшавка:0,СПБ:0});
+    assert.equal(view.expiryDates([2],stores[0]).size,0);
+    const line={...z};
+    empty.overlay([line],stores[0]);
+    assert.equal(line.available,0);
+    assert.deepEqual(line.lots,[]);
+  }
 });

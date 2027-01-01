@@ -230,7 +230,69 @@ function checkChoices(lines,rows,priceEdit=false){
   return {items};
 }
 
-function createDesk(env,archiveService,intake=false){
+async function readCatalog(db){
+  const {rows:products}=await db.query(`SELECT p.id::int,p.onec_ref,p.onec_pack,p.onec_variant,
+      p.onec_units::int,p.price=0 AS unpriced,CASE WHEN p.price>0 THEN p.store_stock::jsonb END AS store_stock,
+      CASE WHEN p.price>0 THEN p.stock_snapshot_at END AS stock_snapshot_at
+    FROM public.products p WHERE ${allowed} ORDER BY p.id`);
+  const {rows:lots}=await db.query(`SELECT id::text,label,expiry::text FROM public.onec_series
+    WHERE expiry>=current_date AND label IS NOT NULL`);
+  return {products,known:new Map(lots.map(r=>[r.id,r]))};
+}
+
+// Restore a snapshot only from the imported, read-only tables. Series stock
+// counts units per item/variant. The product map counts packs, never units.
+async function storedInventory(db,warehouses){
+  if(!warehouses.size||new Set(warehouses.values()).size!==warehouses.size)return null;
+  const {products,known}=await readCatalog(db);
+  const {rows}=await db.query(`SELECT item,variant,warehouse,tracked,available,lots,checked_at
+    FROM public.onec_series_stock WHERE warehouse=ANY($1::uuid[])`,[[...warehouses.values()]]);
+  const key=(id,v,warehouse)=>[id,v||zero,warehouse].join('/');
+  const saved=new Map(rows.map(row=>[key(row.item,row.variant,row.warehouse),row]));
+  const day=moscowDay(),now=Date.now(),balances=new Map();
+  const stamp=value=>{
+    const at=value&&new Date(value).getTime();
+    return at>0&&at<=now?at:0;
+  };
+  let time=Infinity;
+  for(const p of products){
+    if(!ref(p.onec_ref)||!variant(p.onec_variant)||!ref(p.onec_pack)||!Number.isSafeInteger(p.onec_units)||p.onec_units<1)continue;
+    const byStore=new Map(),stock={};
+    const recorded=stamp(p.stock_snapshot_at);
+    for(const [store,warehouse] of warehouses){
+      const r=saved.get(key(p.onec_ref,p.onec_variant,warehouse));
+      const units=r?.available==null?null:Number(r.available);
+      const checked=Number.isSafeInteger(units)&&units>=0?stamp(r.checked_at):0;
+      const packs=p.store_stock?.[store];
+      const counted=Number.isSafeInteger(packs)&&packs>=0&&Number.isSafeInteger(packs*p.onec_units)?recorded:0;
+      const at=Math.max(checked,counted);
+      const state={tracked:null,available:null,lots:[],stale:false,store_stock:stock};
+      byStore.set(store,state);
+      // The V1 product map is sparse. An absent key in a newer map must
+      // not bring back a balance from a previous synchronization.
+      if(!at||recorded>at)continue;
+      time=Math.min(time,at);
+      // Never join previous series to a newer aggregate. Equal timestamps
+      // belong to a single V1 sync, so retain its exact count of free units.
+      state.available=checked>=counted?units:packs*p.onec_units;
+      stock[store]=Math.floor(state.available/p.onec_units);
+      if(checked<counted)continue;
+      state.tracked=r.tracked;
+      if(!state.tracked||!units)continue;
+      for(const [id,free] of Object.entries(r.lots||{})){
+        const lot=known.get(ref(id));
+        if(!lot||!validDay(lot.expiry)||lot.expiry<=day||containsGuid.test(lot.label)||
+          !Number.isSafeInteger(free)||free<=0)continue;
+        state.lots.push({...lot,free});
+      }
+      state.lots.sort((a,b)=>a.expiry.localeCompare(b.expiry)||a.id.localeCompare(b.id));
+    }
+    balances.set(p.id,byStore);
+  }
+  return Number.isFinite(time)?{time,products,known,balances}:null;
+}
+
+function createDesk(env,archiveService,intake=false,cache){
   const source=work=>readOnly(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA,work);
   const terms=require('./deskTerms').create(source,env);
   const buyers=require('./deskBuyers').create(source,archiveService,intake);
@@ -240,14 +302,8 @@ function createDesk(env,archiveService,intake=false){
   const options=()=>source(async db=>({warehouses,managers:await managers(db),pickup:await pickupRows(db),inventoryAt:feed.availability()?.at||null}));
   const feed=require('./deskRefresh').refresher({
     registers:require('./deskLive').createInventory(env),stores:[...map.keys()],
-    read:()=>source(async db=>{
-      const {rows:products}=await db.query(`SELECT p.id::int,p.onec_ref,p.onec_pack,p.onec_variant,
-          p.onec_units::int,p.price=0 AS unpriced,CASE WHEN p.price>0 THEN p.store_stock::jsonb END AS store_stock
-        FROM public.products p WHERE ${allowed} ORDER BY p.id`);
-      const {rows:lots}=await db.query(`SELECT id::text,label,expiry::text FROM public.onec_series
-        WHERE expiry>=current_date AND label IS NOT NULL`);
-      return {products,known:new Map(lots.map(r=>[r.id,r]))};
-    })
+    cache,warehouseKeys:[...map.entries()],read:()=>source(readCatalog),
+    fallback:()=>source(db=>storedInventory(db,map))
   });
   let cached,until=0;
   function stocks(snapshot){

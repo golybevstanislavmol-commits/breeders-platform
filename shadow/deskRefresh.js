@@ -8,32 +8,73 @@ const period=5*60*1000,maxAge=2*period;
 const key=(item,variant,unit,factor)=>[item,variant||zero,unit,factor].join('/');
 const identity=p=>key(p.onec_ref,p.onec_variant,p.onec_pack,p.onec_units);
 
-function refresher({read,registers,stores,clock=Date.now}){
-  let published,job,timer,stopped=false,stage='waiting';
-  const current=()=>published&&clock()-published.time<maxAge?published:null;
-  async function refresh(){
+function refresher({read,registers,stores,clock=Date.now,cache,warehouseKeys=stores,fallback}){
+  let published,job,timer,stopped=false,stage='waiting',restored=false,cacheError=false;
+  const slot='inventory/last-complete-v1',scope=JSON.stringify(warehouseKeys);
+  const zeroStock=Object.freeze(Object.fromEntries(stores.map(store=>[store,0])));
+  const empty={available:0,tracked:false,stale:false,lots:[],store_stock:zeroStock};
+  // The stock, package identities and lots must always be replaced together.
+  // Use the existing encrypted, atomically replaced Shadow storage.
+  function persist({time,products,balances}){
+    if(!cache)return;
+    try{
+      const rows=products.map(({id,onec_ref,onec_variant,onec_pack,onec_units,unpriced})=>
+        [{id,onec_ref,onec_variant,onec_pack,onec_units,unpriced},Array.from(balances.get(id))]);
+      cache.set(slot,{scope,time,rows});
+      cacheError=false;
+    }catch{cacheError=true}
+  }
+  async function restore(){
+    if(restored)return;
+    restored=true;
+    try{
+      const saved=cache?.get(slot);
+      if(saved?.scope===scope&&Number.isFinite(saved.time)&&saved.time<=clock()){
+        const products=saved.rows.map(([p])=>p);
+        const balances=new Map(saved.rows.map(([p,values])=>[p.id,new Map(values)]));
+        published=build(saved.time,products,balances,'cache');
+      }
+    }catch{cacheError=true}
+    if(published||!fallback)return;
+    try{
+      const saved=await fallback();
+      if(saved&&Number.isFinite(saved.time)&&saved.time<=clock()&&saved.products.length){
+        published=build(saved.time,saved.products,saved.balances,'database');
+        if(saved.known instanceof Map)return {products:saved.products,known:saved.known};
+      }
+    }catch{stage='restore-error'}
+  }
+  async function refresh(initial){
     // PostgreSQL is closed before starting 1C reads. Only the final,
     // validated generation is visible to the web process.
     const time=clock();
     stage='catalog';
-    const {products,known}=await read();
+    const {products,known}=initial||await read();
     if(!products.length||!stores.length)throw Error('empty');
     stage='registers';
     const balances=await registers.load(products,known);
     stage='verify';
     if(balances.size!==products.length||clock()-time>=maxAge)throw Error('incomplete');
+    const next=build(time,products,balances,'registers');
+    persist({time,products,balances});
+    published=next;
+    stage='ready';
+  }
+  function build(time,products,balances,source){
+    const partial=source==='database';
     const keys=new Map(),stocks=new Map();
     const counts={products:0,unpriced:0,unpricedWithStock:0,positive:0,zero:0,unknown:0,
       identified:0,unpricedIdentified:0,series:0};
     const checked=new Set();
     for(const p of products){
       const row=balances.get(p.id);
-      if(!row||row.size!==stores.length||keys.has(p.id))throw Error('missing');
-      const stock={};
+      if((!partial&&row?.size!==stores.length)||keys.has(p.id))throw Error('missing');
+      const stock={...zeroStock};
       keys.set(p.id,identity(p));
       for(const s of stores){
-        const state=row.get(s);
-        if(!state||state.stale)throw Error('incomplete');
+        const state=row?.get(s);
+        if((!state||state.stale)&&!partial)throw Error('incomplete');
+        if(!state||state.stale){counts.unknown++;continue}
         const n=state.store_stock?.[s];
         if(n==null){counts.unknown++;continue}
         if(!Number.isSafeInteger(n)||n<0)throw Error('quantity');
@@ -41,8 +82,8 @@ function refresher({read,registers,stores,clock=Date.now}){
         if(n>0){counts.positive++;checked.add(s)}else counts.zero++;
         if(state.tracked&&state.lots?.length)counts.series++;
       }
-      const identified=Object.keys(stock).length>0;
-      stocks.set(p.id,identified?stock:null);
+      const identified=stores.some(s=>row?.get(s)?.store_stock?.[s]!=null);
+      stocks.set(p.id,stock);
       counts.products++;
       if(identified)counts.identified++;
       if(p.unpriced){
@@ -51,8 +92,8 @@ function refresher({read,registers,stores,clock=Date.now}){
         if(Object.values(stock).some(n=>n>0))counts.unpricedWithStock++;
       }
     }
-    if(!checked.size)throw Error('empty');
-    if(published){
+    if(!checked.size&&!partial)throw Error('empty');
+    if(published&&published.source!=='database'){
       checkLoss('catalog',published.keys.size,keys.size,20);
       for(const store of stores){
         let before=0,after=0;
@@ -63,11 +104,10 @@ function refresher({read,registers,stores,clock=Date.now}){
         checkLoss(store,before,after,20);
       }
     }
-    published={time,at:new Date(time).toISOString(),keys,stocks,balances,counts};
-    stage='ready';
+    return {time,at:new Date(time).toISOString(),keys,stocks,balances,counts,source};
   }
   function update(){
-    if(!job)job=refresh().catch(()=>{stage+='-error'}).finally(()=>{job=null});
+    if(!job)job=restore().then(refresh).catch(()=>{stage+='-error'}).finally(()=>{job=null});
     return job;
   }
   function start(report){
@@ -81,19 +121,20 @@ function refresher({read,registers,stores,clock=Date.now}){
     return ()=>{stopped=true;clearTimeout(timer);return job};
   }
   function availability(snapshot){
-    const active=current();
-    if(!active||snapshot?.stale)return null;
-    const {keys,stocks,at}=active;
+    const active=published;
+    if(snapshot?.stale||!active&&(!snapshot||!restored))return null;
+    const {keys,stocks,at=null}=active||{};
     if(!snapshot)return {stocks,at};
     const matched=new Map(),packs=forCheckout(snapshot);
     for(const p of packs){
-      if(keys.get(p.id)===key(p.item,p.variant,p.unit,p.factor))matched.set(p.id,stocks.get(p.id));
+      const same=keys?.get(p.id)===key(p.item,p.variant,p.unit,p.factor);
+      matched.set(p.id,same?stocks.get(p.id):zeroStock);
     }
     // Resolve only the packs of an open product. Keep the stock count and
     // the lots on the same generation, even during a background refresh.
     function dates(ids,store){
       const result=new Map();
-      if(current()!==active||snapshot.stale||!stores.includes(store)||!ids?.length)return result;
+      if(!active||published!==active||snapshot.stale||!stores.includes(store)||!ids?.length)return result;
       const wanted=new Set(ids),day=moscowDay();
       for(const p of packs){
         if(!wanted.has(p.id)||!(matched.get(p.id)?.[store]>0))continue;
@@ -107,17 +148,18 @@ function refresher({read,registers,stores,clock=Date.now}){
     return {stocks:matched,at,expiryDates:dates};
   }
   function overlay(rows,store){
-    const active=current();
-    if(!active)return;
+    const active=published;
+    if(!restored||!stores.includes(store))return;
     for(const p of rows){
-      if(active.keys.get(p.id)!==identity(p))continue;
-      const state=active.balances.get(p.id)?.get(store);
-      if(!state)continue;
-      Object.assign(p,state,{stock_snapshot_at:active.at,stock:state.store_stock?.[store]??null,
-        store_stock:active.stocks.get(p.id),explicit:true});
+      const same=active?.keys.get(p.id)===identity(p);
+      const row=same&&active.balances.get(p.id)?.get(store);
+      const stocks=same?active.stocks.get(p.id):zeroStock;
+      const state=row&&!row.stale&&row.available!=null&&row.store_stock?.[store]!=null?row:empty;
+      Object.assign(p,state,{stock_snapshot_at:state===empty?null:active.at,stock:stocks[store],
+        store_stock:stocks,explicit:true});
     }
   }
-  const health=()=>({...registers.health(),stage,at:published?.at||null,fresh:!!current(),coverage:published?.counts});
+  const health=()=>({...registers.health(),stage,at:published?.at||null,fresh:!!published&&clock()-published.time<maxAge,source:published?.source,cacheError,coverage:published?.counts});
   return {start,update,availability,overlay,health};
 }
 module.exports={refresher};

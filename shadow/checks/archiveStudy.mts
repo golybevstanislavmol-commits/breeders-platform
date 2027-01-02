@@ -64,19 +64,19 @@ try{
         const note=[r.note,r.delivery,r.extra].join('\n');
         const address=r.address;
         const data={АдресДоставки:address,Комментарий:note};
-        const courier=/^наша машина(?:[ .!]|$)/imu.test(note);
-        if(courier)count('courier');
-        if(method==='ДоКлиента'&&required===false&&courier)count('oldCourier');
-        if(archiveFacts(data).street)count('skipped');
-        if(archiveFacts({АдресДоставки:address}).street)count('clean');
-        if(require('../addressRules.mts').parse(address))count('strict');
-        if(require('../../scripts/archive-addresses.js').orderAddress({address}))count('legacy');
-        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(address))count('street');
-        if(/^(?:г\.? ?|город )?[а-яё-]{2,},/iu.test(address))count('town');
-        if(/(?:^|[ ,])(?:область|обл|район|р-н|г\.о|МО|ЛО)[., ]/iu.test(address))count('region');
-        if(/(?:^|[ ,])(?:дом|д)\.? ?\d+/iu.test(address))count('d');
-        if(/^[а-яё0-9 ,./-]+$/iu.test(address))count('formatted');
-        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(note))count('streetInNote');
+
+        const legacy=require('../../scripts/archive-addresses.js').orderAddress({address});
+        if(legacy&&!archiveFacts({АдресДоставки:address}).street){
+          const city=legacy.city.toLowerCase();
+          const parts=city.split(', ');
+          count('n'+Math.min(5,parts.length));
+          const line=parts.map((s:string)=>s.split(/\s+/).map(t=>/^([гдсхп]|город|дер|улица|снт|ул|край|деревня|ш|обл|область|р-н|район|пос|округ|мо|г\.о|ло|россия|мкр|поселок|пр-кт|село|станица|респ|республика|тер|муниципальный|городской)\.?$/u.test(t)?t:'*').join(' ')).join(', ');
+          count('city '+line);
+        }
+        if(archiveFacts({АдресДоставки:address}).street&&!archiveFacts(data).street){
+          if(note.includes(address))count('duplicate');
+          if(note.match(/адрес[ \t:]/iu))count('addr-in-note');
+        }
       }
     }
     if(street)stats.address++;
@@ -91,7 +91,7 @@ try{
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();
   stage='publish';
-  if(mode==='report')console.log('Cutover detail '+JSON.stringify(distribution));
+  if(mode==='report')console.log('Cutover detail '+JSON.stringify(Object.entries(distribution).sort((a,b)=>b[1]-a[1]).slice(0,25)));
   else await target.connect(config,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();

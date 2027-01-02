@@ -2,6 +2,7 @@
 // phone numbers or addresses can enter logs or API diagnostics.
 import {createRequire} from 'node:module';
 import {archiveFacts} from '../archiveFacts.mts';
+import {review,verify,totals} from './archivePlan.mts';
 const require=createRequire(import.meta.url);
 const target:import('../v2Database.cts').Module=require('../v2Database.cts');
 const source:import('../source.cts').Module=require('../source.cts');
@@ -15,12 +16,13 @@ type Row={ref:string;num:string;ordered:string;total:string;single:boolean;signa
   method?:string;form?:string;carrier?:string;required?:boolean;ship?:string};
 const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'other':'';
 const mode=env.ARCHIVE_JOB;
+const applying=!!mode&&/^fill-[0-9a-f]{64}$/u.test(mode);
 let stage='binding';
 try{
-  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report','patterns','sample'].includes(mode!))throw Error();
+  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!applying&&!['collect','rebuild','report','preview'].includes(mode!))throw Error();
   const config={SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to,SHADOW_LIVE_PG_CA:env.V2_COMPARE_CA};
   if(target.mode(config)!=='copy')throw Error();
-  const rows=await source.readOnly(to,env.V2_COMPARE_CA,async db=>{
+  const load=()=>source.readOnly(to,env.V2_COMPARE_CA,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
     stage='projection';
@@ -29,19 +31,12 @@ try{
       to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS') AS ordered,
       cardinality(a.phones)=1 AND a.group_id IS NULL AND NOT (a.data->'service' ? a.phones[1]) AS single,
       a.data->>'address' AS address,a.data->>'note' AS note,a.data->>'delivery' AS delivery,a.data->>'extra' AS extra
-      ${reuse?',f.method,f.form,f.carrier,f.required,f.ship,f.receive,f.payment,f.city,f.street':''}
+      ${reuse?',f.method,f.form,f.carrier,f.required,f.ship,f.receive,f.payment,f.city,f.street,f.due::text,f.shipped::text':''}
       FROM public.archive_orders a ${reuse?'LEFT JOIN v2.archive_order_facts f ON a.ref=f.ref AND f.signature='+facts.stamp:''}
       WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`)).rows;
   });
+  const rows=await load();
   if(!rows.length)throw Error();
-  if(mode==='patterns'||mode==='sample')(await import('./archivePatterns.mts')).describe(rows);
-  if(mode==='sample'){
-    const other=rows.filter(r=>r.method==='other'&&!r.receive&&/наша машина/iu.test([r.delivery,r.note,r.extra].join(' ')));
-    const ids=Array.from({length:6},(_,i)=>other[Math.floor(i*other.length/6)]!.ref);
-    const docs=await onec.archiveReader(env).sample(ids);
-    const code=(v?:string)=>typeof v==='string'&&/^[А-ЯЁ][а-яёА-ЯЁ]{2,65}$/u.test(v)?v:'';
-    console.log('Cutover detail enum '+JSON.stringify(docs.map(d=>code(d.СпособДоставки))));
-  }
   stage='read';
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
@@ -53,7 +48,7 @@ try{
       stats.conflict++;continue;
     }
     if(d||r.method!=null)stats.matched++;
-    const method=take(d?.СпособДоставки??r.method,['ДоКлиента','Самовывоз','ДоПеревозчика','НашимиСилами','ДоКлиентаНашимиСилами','ДоКлиентаПеревозчиком','Перевозчиком']);
+    const method=take(d?.СпособДоставки??r.method,['ДоКлиента','Самовывоз','СиламиПеревозчика','ДоПеревозчика','НашимиСилами','ДоКлиентаНашимиСилами','ДоКлиентаПеревозчиком','Перевозчиком']);
     const carrier=take(d?.СпособДоставки25??r.carrier,['НашимиСилами','СиламиПеревозчика','Самовывоз','ДоКлиента','Перевозчиком']);
     const pay=d?.ФормаОплаты??r.form,form=pay&&validOnecForm(pay)?pay:pay?'other':'';
     const raw=d?.ДатаОтгрузки??r.ship;
@@ -75,6 +70,32 @@ try{
   console.log('Cutover coverage '+JSON.stringify({mode,orders:rows.length,...stats}));
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*(mode==='collect'?0.9:1)||out.length!==rows.length)throw Error();
+  const scan=()=>history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
+  let saved=0;
+  if(mode==='preview'||applying){
+    stage='plan';
+    const records=(await scan()).orders;
+    const owners=new Set<string>(records.filter(o=>o.primary&&!o.shared).map(o=>o.ref));
+    const plan=review(rows,out,owners);
+    console.log('Cutover detail plan '+JSON.stringify(plan.summary));
+    console.log('Cutover detail digest '+plan.digest);
+    if(applying&&plan.patches.length){
+      stage='guard';
+      if(mode!=='fill-'+plan.digest)throw Error();
+      stage='append';
+      saved=await target.connect(config,async db=>{
+        const m=await target.manifest(db);
+        if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
+        return facts.append(db,plan.patches);
+      });
+      stage='readback';
+      const after=await load();
+      verify(after,plan.expected);
+      console.log('Cutover detail committed '+JSON.stringify({saved,...totals(after)}));
+    }
+    const left=rows.map((r,i)=>({...r,street:r.street||out[i]!.street,receive:r.receive||out[i]!.details.method||'',payment:r.payment||out[i]!.details.paymentLabel||''}));
+    (await import('./archivePatterns.mts')).describe(left);
+  }
   stage='publish';
   if(mode==='rebuild'||mode==='collect')await target.connect(config,async db=>{
     const m=await target.manifest(db);
@@ -82,9 +103,9 @@ try{
     await facts.save(db,out);
   });
   stage='check';
-  const {orders}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
+  const {orders}=await scan();
   const count=(fn:(order:typeof orders[number])=>boolean)=>orders.filter(fn).length;
-  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='rebuild'||mode==='collect'?out.length:0,
+  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='rebuild'||mode==='collect'?out.length:saved,
     visible:orders.length,address:count(r=>!!r.street&&!!r.city),ship:count(r=>!!r.shipDate),
     method:count(r=>!!r.details.method),payment:count(r=>!!r.details.paymentLabel)}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

@@ -38,6 +38,56 @@ async function save(db:Db,rows:RecordRow[]){
     throw e;
   }
 }
-const api={stamp,save};
+type Patch={ref:string;signature:string;city:string;street:string;receive:string|null;payment:string|null};
+// A reviewed batch may only fill gaps. A single stale or ambiguous row
+// invalidates the report, including any other fields on that row.
+async function append(db:Db,rows:Patch[]){
+  if(!rows.length)throw Error('missing');
+  const {cleanArchiveText}:typeof import('./archiveFacts.mts')=require('./archiveFacts.mts');
+  const input=rows.map(({ref,signature,city,street,receive,payment})=>{
+    if(typeof ref!=='string'||typeof signature!=='string'||typeof city!=='string'||typeof street!=='string'||
+      !!city!==!!street||cleanArchiveText(city)!==city||cleanArchiveText(street)!==street||
+      (receive!==null&&receive!=='pickup'&&receive!=='courier')||
+      (payment!==null&&(typeof payment!=='string'||!payment.trim()))||(!city&&!receive&&!payment))
+      throw Error('invalid');
+    return {ref,signature,city,street,receive,payment};
+  });
+  await db.query('BEGIN');
+  try{
+    await db.query("SET LOCAL lock_timeout='4s'");
+    await db.query('SELECT pg_advisory_xact_lock(867021)');
+    // The imported source has a non-unique index on ref. Hold it stable
+    // through commit and reject even an identical second source row.
+    await db.query('LOCK TABLE public.archive_orders IN SHARE MODE');
+    const result=await db.query(`WITH proposed AS (
+      SELECT p.*,count(*) OVER (PARTITION BY p.ref) AS matches
+      FROM jsonb_to_recordset($1::jsonb) p(ref uuid,signature text,city text,street text,receive text,payment text)
+      JOIN public.archive_orders src ON src.ref=p.ref
+    )
+    UPDATE v2.archive_order_facts f SET
+      city=coalesce(nullif(p.city,''),f.city),street=coalesce(nullif(p.street,''),f.street),
+      receive=coalesce(f.receive,p.receive),payment=coalesce(f.payment,p.payment)
+    FROM proposed p JOIN public.archive_orders a ON a.ref=p.ref
+    WHERE p.matches=1 AND f.ref=p.ref AND f.signature=p.signature AND p.signature=${stamp}
+      AND NOT (a.data ? 'redacted')
+      AND (p.payment IS NULL OR f.payment IS NULL)
+      AND (p.receive IS NULL OR f.receive IS NULL)
+      AND (p.receive IS DISTINCT FROM 'pickup' OR (f.city='' AND f.street='' AND p.city=''))
+      AND (p.city='' OR (
+        f.city='' AND f.street='' AND f.receive IS DISTINCT FROM 'pickup'
+        AND f.method<>'Самовывоз' AND f.carrier<>'Самовывоз'
+        AND cardinality(a.phones)=1 AND a.group_id IS NULL AND a.phones[1] ~ '^[+]7[0-9]{10}$'
+        AND NOT coalesce((a.data->'service') ? a.phones[1],false)
+      ))`,[JSON.stringify(input)]);
+    if(result.rowCount!==input.length)throw Error('incomplete');
+    const committed=await db.query('COMMIT');
+    if(!('command' in committed)||committed.command!=='COMMIT')throw Error('incomplete');
+    return result.rowCount;
+  }catch(e){
+    await db.query('ROLLBACK').catch(()=>{});
+    throw e;
+  }
+}
+const api={stamp,save,append};
 export type Module=typeof api;
 module.exports=api;

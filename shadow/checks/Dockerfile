@@ -13,7 +13,7 @@ COPY scripts/archive-addresses.js /srv/scripts/
 COPY shadow/applicationCities.cts shadow/addressMerge.mts shadow/archiveFacts.mts shadow/archiveAddress.mts shadow/addressRules.mts shadow/shopAddresses.mts shadow/profilePages.mts ./
 COPY shadow/archiveSnapshot.cts shadow/v2Delta.cts shadow/disabledTrials.cts ./
 COPY shadow/checks/releaseStatus.mts shadow/checks/mergeSnapshot.mts shadow/checks/releaseReady.mts shadow/checks/legacyPayments.mts shadow/checks/releaseSites.mts shadow/checks/archiveStudy.mts ./checks/
-COPY shadow/checks/archivePatterns.mts ./checks/
+COPY shadow/checks/archivePlan.mts shadow/checks/archivePatterns.mts ./checks/
 COPY shadow/access.mts shadow/roles.mts shadow/historySource.cts ./
 RUN node -e "require('./historySource.cts');require('./archiveFacts.mts');require('./v2Onec.cts');require('./v2CustomersDelta.cts')"
 USER node

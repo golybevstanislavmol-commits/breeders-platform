@@ -1,4 +1,5 @@
 'use strict';
+const {production,railwayHost}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 import type { Row, Db, Connect } from './serverTypes.cts';
 
 type Input = {
@@ -24,8 +25,9 @@ function purposeOf({purpose='register'}){
 }
 
 function shadowTarget(env: NodeJS.ProcessEnv){
-  const host='ll-shadow-production.up.railway.app';
+  const host=railwayHost;
   try{
+    if(env.V2_PUBLIC_HOST)return production(env)&&require('./v2Database.cts').mode(env)==='v2';
     return env.RAILWAY_PUBLIC_DOMAIN===host&&env.SHADOW_PUBLIC_HOST===host&&
       env.RAILWAY_PROJECT_NAME==='breeders-platform'&&env.RAILWAY_ENVIRONMENT_NAME==='production'&&
       env.RAILWAY_SERVICE_NAME==='ll-shadow'&&env.RAILWAY_GIT_BRANCH==='integration/ll-v2'&&

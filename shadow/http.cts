@@ -8,6 +8,7 @@ const fs: typeof import('node:fs')=require('node:fs');
 const views=require('./view.cts');
 const acting=require('./acting.cts');
 const roles=require('./roles.mts');
+const {productionHost,rootHost}: typeof import('./publicHost.mts')=require('./publicHost.mts');
 const {isProfilePath,profileSection}=require('./profilePages.mts');
 const discountAdmin=require('./discountAdmin.cts');
 const discountPrice=require('./discountPrice.mts');
@@ -44,6 +45,7 @@ const equal=(a: string,b: string)=>crypto.timingSafeEqual(digest(a),digest(b));
 const allowedStatuses=new Set(['new','confirmed','shipped','delivered','cancelled']);
 type httpServer = import('node:http').Server & { checkChanges?: () => unknown; preflight?: (snapshot: Snapshot) => unknown };
 const hostPattern=/^(?:localhost|127\.0\.0\.1|\[::1\]|ll-shadow\.railway\.internal)(?::\d{1,5})?$/i;
+const privatePaths=new Set(['/ready','/cjm-summary','/cjm-evidence','/catalog-summary']);
 
 async function form(req: Request,limit=8192,json=false){
   const media=json?'application/json':'application/x-www-form-urlencoded';
@@ -74,8 +76,10 @@ function parseDraft(b: Fields & { status: string; total: string }){
     typeof b.note!=='string'||b.note.length>500)return null;
   return {status:b.status,total:Number(b.total.replace(',','.')).toFixed(2),note:b.note.trim()};
 }
-function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,clock=Date.now,legacyCheckout}: { store: Store; desk: Row; logistics: Row; history: HistoryService; kennelReview?: boolean; status: () => Row; catalog?: () => Snapshot | null; photos: Row; audit?: () => Row | null; inspection?: (row?: Row) => Row | null; reportAccess: string; access: Row; liveAccess: Row; orders: Row; kennel: Row; sites: Row; suggest: typeof import('./addressHints.mts').suggest; training?: boolean; publicHost: string; clock?: () => number; legacyCheckout: Row }){
+function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=>null,photos,audit=()=>null,inspection=()=>null,reportAccess,access,liveAccess,orders,kennel,sites,suggest,training=false,publicHost,suspended=false,clock=Date.now,legacyCheckout}: { store: Store; desk: Row; logistics: Row; history: HistoryService; kennelReview?: boolean; status: () => Row; catalog?: () => Snapshot | null; photos: Row; audit?: () => Row | null; inspection?: (row?: Row) => Row | null; reportAccess: string; access: Row; liveAccess: Row; orders: Row; kennel: Row; sites: Row; suggest: typeof import('./addressHints.mts').suggest; training?: boolean; publicHost: string; suspended?: boolean; clock?: () => number; legacyCheckout: Row }){
   if(!access?.login||!access.current)throw Error('ACCESS');
+  const production=publicHost===productionHost;
+  if(production&&(training||!liveAccess))throw Error('LIVE_ACCESS');
   if(liveAccess&&(training||!liveAccess.login||!liveAccess.current))throw Error('LIVE_ACCESS');
   if(orders&&!liveAccess)throw Error('V2_ORDERS');
   const sessions=require('./sessions.mts').create({storage:training?null:store.sessions,training,clock});
@@ -112,12 +116,13 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       versions.has(name)?prefix+name+'?v='+versions.get(name)+'"':original);
   }
   const attachCart=require('./savedCart.mts').create(store.profiles);
-  const accounts=require('./accounts.mts').create({access,profiles:training?null:store.profiles,
+  const accounts=require('./accounts.mts').create({access,profiles:training||production?null:store.profiles,
     expire:(role: string)=>sessions.revoke(roles.loginName(role))
   });
-  const members=!training&&history&&require('./historyAccess.cts').create({access,history,profiles:store.profiles});
+  const members=!training&&!production&&history&&require('./historyAccess.cts').create({access,history,profiles:store.profiles});
   async function authenticate(name: string,password: string,network: string | undefined){
     // Local trial names stay in their own namespace, even after revocation.
+    if(production&&/^(?:shadow|customer)\./i.test(name))return null;
     if(/^customer\./i.test(name))
       return members&&require('./historyAccess.cts').member.test(name)?members.login(name,password):null;
     if(/^shadow\./i.test(name))
@@ -222,19 +227,39 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     }
     if(req.method==='GET'&&path==='/live')return send(200,'ok','text/plain');
     if(req.method==='GET'&&path==='/health')return ready()?send(200,'ok','text/plain'):send(503,'starting','text/plain');
+    const privateRequest=req.method==='GET'&&privatePaths.has(path)&&!req.headers['x-forwarded-host']&&
+      /^ll-shadow\.railway\.internal(?::8080)?$/.test(host);
+    if(production){
+      // Use the exact configured host. The Railway endpoint and aliases
+      // must never serve a second copy of an authenticated page.
+      const forwarded=req.headers['x-forwarded-host'];
+      if(forwarded!==undefined&&String(forwarded).toLowerCase()!==host)return send(403);
+      if(!req.url.startsWith('/')||req.url.startsWith('//')||req.url.includes('\\'))return send(400);
+      if(privatePaths.has(path)&&(!privateRequest||req.headers['x-forwarded-proto']))return send(403);
+      if(/^\/(?:roles|history\/access)(?:\?|$)/.test(req.url))return send(403);
+      if(host===rootHost){
+        if(req.headers['x-forwarded-proto']!=='https'||!['GET','HEAD'].includes(req.method))return send(403);
+        res.setHeader('Location','https://'+productionHost+req.url);
+        return send(301);
+      }
+      if(!privateRequest&&host!==publicHost&&!host.endsWith('.'+rootHost))return send(403);
+    }
     const sub=!!publicHost&&!!kennel?.subdomain?.(host);
     const secure=!!publicHost&&(host===publicHost||sub);
     if(secure){
       if(req.headers['x-forwarded-proto']!=='https')return send(403);
       res.setHeader('Strict-Transport-Security','max-age=31536000');
     }else if(!hostPattern.test(host))return send(403);
-    if(!secure&&req.method==='GET'&&['/ready','/cjm-summary','/cjm-evidence','/catalog-summary'].includes(path)&&!req.headers['x-forwarded-host']&&
-      /^ll-shadow\.railway\.internal(?::8080)?$/.test(host)){
-      return internal(req,path,send);
-    }
+    if(!secure&&privateRequest)return internal(req,path,send);
     if(!secure&&publicHost)return send(403);
+    if(production&&suspended&&!(req.method==='GET'&&path==='/login'&&host===productionHost))return send(503);
     const origin=(secure?'https://':'http://')+host;
-    const name=secure?'__Host-ll_shadow':'ll_shadow';
+    // Both the Railway edge and the V1 gateway overwrite this header.
+    // Never treat a chain supplied in X-Forwarded-For as a customer.
+    const address=secure&&req.headers['x-real-ip'];
+    const ip=typeof address==='string'&&!address.includes('%')&&require('node:net').isIP(address)?
+      address:req.socket.remoteAddress;
+    const name=production?'__Host-ll_v2':secure?'__Host-ll_shadow':'ll_shadow';
     const cookie=(s: string | undefined,age: number)=>name+'='+s+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':'');
     if(req.method!=='GET'&&req.method!=='POST')return send(405);
     const post=req.method==='POST';
@@ -245,7 +270,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(pay)res.setHeader('Content-Security-Policy',String(res.getHeader('Content-Security-Policy')||'')
         .replace("form-action 'self'","form-action 'self' https://payeko.ru https://epay.sberbank.ru"));
       productPhotos=pay&&post&&path.endsWith('/items');
-      return orders.payment({req,path,post,send,form,redirect,catalog});
+      return orders.payment({req,path,post,send,form,redirect,catalog,ip});
     }
     const assetPath=path.replace(/\?v=\d+$/,'');
     if(sub&&!['/brand/ligalap.svg','/brand/latin.woff2','/brand/cyrillic.woff2','/favicon.ico','/shadow-shell.css','/deskPhone.js','/uiRuntime.js'].includes(assetPath)){
@@ -288,6 +313,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const session=sessions.resume(sid,origin,now);
     const authorized=()=>{
       const principal=session.admin||session.identity;
+      if(production&&principal.role!=='admin'&&principal.live!==true)return false;
       return principal.live===true?liveAccess?.current(principal):
         principal.customerId?members?.current(principal):accounts.current(principal);
     };
@@ -344,8 +370,6 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       const destination=signin?(session?'/password':'/access'):'/application';
       const id=(req.headers.cookie||'').split(/;\s*/).find((s: string)=>s.startsWith(key+'='))?.slice(key.length+1);
       const input=signin?{id,binding,purpose:'access'}:{id,binding,identity:session?.identity.version??null};
-      const address=secure&&req.headers['x-real-ip'];
-      const ip=require('node:net').isIP(address)?address:req.socket.remoteAddress;
       const saveCookie=(value: string)=>res.appendHeader('Set-Cookie',key+'='+value+
         '; Path=/; HttpOnly; SameSite=Strict; Max-Age='+(value?600:0)+(secure?'; Secure':''));
       function begin({id}: { id: string }){
@@ -543,7 +567,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       let identity;
       active++;
       try{
-        identity=await authenticate(name,b.password,req.socket.remoteAddress);
+        identity=await authenticate(name,b.password,ip);
       }catch{return retry(503)}
       finally{active--}
       // A requested destination is never an authority for granting a role.
@@ -621,7 +645,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     if(!post&&(path==='/login'||path==='/access'))return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
-      if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,
+      if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,trialAccess:!production,
         replace:(next: () => void)=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
@@ -788,6 +812,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         intake:activeReviewer?intake:null,current:stillOpen});
       if(path==='/team')return require('./cabinets.cts').team({store,status:status(),session,send,index:staffIndex,partial,trials:staffTrials()});
       profile.hasArchive=!!history;
+      profile.trialAccess=!production;
       profile.hasLogistics=!!logistics;
       profile.hasEmployees=!!orders?.employees;
       profile.hasSites=role==='breeder'&&!!kennel&&!!sites?.health().ready&&

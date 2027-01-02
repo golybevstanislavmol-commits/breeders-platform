@@ -171,12 +171,12 @@ function deliveryReview(row:ReceiptRow,fee:number|null){
   }
   return issues.join(' ');
 }
-const authorizedLink=/^https:\/\/ll-shadow-production\.up\.railway\.app\/v2\/pay\/[A-Za-z0-9_-]{43}$/;
-async function payment(db:Db,row:ReceiptRow,bank:PaymentBank){
+const {paymentLink}:typeof import('./publicHost.mts')=require('./publicHost.mts');
+async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
   if(!bank?.offer||row.details.payment!=='online'||row.fee_cents==null||
      !['new','confirmed','warehouse','to_ship','prepared'].includes(row.status))return null;
   const offer=await bank.offer(db,row.id);
-  if(!offer||typeof offer.url!=='string'||!authorizedLink.test(offer.url)||
+  if(!offer||typeof offer.url!=='string'||!paymentLink(offer.url,env)||
     !Number.isSafeInteger(offer.paid)||offer.paid<0||!Number.isSafeInteger(offer.amount)||offer.amount<=0||
     offer.total!==Number(row.total_cents)||offer.total!==offer.amount+offer.paid||
     !Number.isSafeInteger(offer.expiresAt)||offer.expiresAt<=Date.now())return null;
@@ -249,7 +249,7 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
       ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${readable(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
-    const offer=row.can_act&&await payment(db,row,bank);
+    const offer=row.can_act&&await payment(db,row,bank,env);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
     return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx)};

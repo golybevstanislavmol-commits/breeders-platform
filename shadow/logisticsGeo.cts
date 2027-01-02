@@ -1,4 +1,5 @@
 'use strict';
+const {publicHost}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 import type { DeliveryAddress } from './addressRules.mts';
 type Zones=Awaited<ReturnType<typeof import('./deskTerms.mts').read>>['zones'];
 type Address=Pick<DeliveryAddress,'city'|'street'>;
@@ -42,7 +43,7 @@ function create(env: NodeJS.ProcessEnv,{request=fetch,clock=Date.now}: { request
     YANDEX_GEOCODER_ENABLED:env.V2_YANDEX_GEOCODER_ENABLED,
     YANDEX_SUGGEST_KEY:env.SHADOW_YANDEX_SUGGEST_KEY,
     DADATA_TOKEN:env.V2_DADATA_TOKEN,
-    PUBLIC_URL:'https://'+env.RAILWAY_PUBLIC_DOMAIN
+    PUBLIC_URL:'https://'+publicHost(env)
   }:{};
   const status=geo.status(config);
   const cache=new Map<string,Cached>();

@@ -62,11 +62,17 @@ test('Питомник · черновик, публикация, фото, по
     publicHost:'example.invalid',access:{login:async()=>null,current:async()=>false},status:()=>({})});
   await new Promise(resolve=>shadow.listen(0,'127.0.0.1',resolve));
   t.after(()=>{shadow.close();shadow.closeAllConnections();store.close()});
-  function child(path,status=200,name='iris',post=false,origin='https://'+name+'.ligalap.ru'){
+  const {productionHost,rootHost}=require('../publicHost.mts');
+  const access={login:async()=>null,current:async()=>false};
+  const live=require('../http.cts').web({store,publicHost:productionHost,access,liveAccess:access,status:()=>({}),
+    kennel:create({connect:fn=>fn(db),base:'https://'+productionHost,domain:rootHost}),sites:{health:()=>({ready:true})}});
+  await new Promise(resolve=>live.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{live.close();live.closeAllConnections()});
+  function child(path,status=200,name='iris',post=false,origin='https://'+name+'.ligalap.ru',target=shadow){
     return new Promise((resolve,reject)=>{
-      const headers={host:name+'.ligalap.ru','x-forwarded-proto':'https',cookie:'ll_shadow=invalid',
+      const headers={host:name+'.ligalap.ru','x-forwarded-proto':'https',cookie:'ll_shadow=invalid; __Host-ll_v2=invalid',
         ...(post&&{'content-type':'application/x-www-form-urlencoded',origin})};
-      const req=request({host:'127.0.0.1',port:shadow.address().port,path,headers,method:post?'POST':'GET'},res=>{
+      const req=request({host:'127.0.0.1',port:target.address().port,path,headers,method:post?'POST':'GET'},res=>{
         const data=[];
         res.on('data',chunk=>data.push(chunk));
         res.on('end',()=>{
@@ -118,6 +124,10 @@ test('Питомник · черновик, публикация, фото, по
   await get(site,0,404);
   await get(site+'?preview=1',2,404);
   await child('/?preview=1',404);
+  const publicSite=(path,status=200)=>child(path,status,'iris',false,undefined,live);
+  await publicSite('/?preview=1',404);
+  await publicSite('/account',404);
+  await publicSite('/v2/pay/node',404);
   await child('/app/site',404);
   await child('/v2/pay/node',404);
   await child('/k/iris',404);
@@ -163,6 +173,9 @@ test('Питомник · черновик, публикация, фото, по
   assert.match(await (await get(site+'/a/1',0)).text(),/Астра/);
   await get(img,0);
   assert.match(await child('/'),/Ирис/);
+  assert.match(await publicSite('/'),/Ирис/);
+  assert.ok((await publicSite('/apply')).includes('https://'+productionHost+'/privacy'));
+  await publicSite(img);
   await child('/a/1');
   await child('/l/1');
   await child('/gallery');

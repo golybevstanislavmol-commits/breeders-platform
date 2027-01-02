@@ -4,7 +4,7 @@ import type { Connect, Snapshot } from './v2Types.cts';
 import type { Bank, Contents, Summary } from './v2Bank.cts';
 
 export type PaymentRequest={
-  req:IncomingMessage;path:string;post:boolean;
+  req:IncomingMessage;path:string;post:boolean;ip?:string|undefined;
   send(status:number,body?:string,mime?:string):void;redirect(url:string):void;
   form(req:IncomingMessage,limit:number):Promise<Record<string,string>|null>;
   catalog?():Snapshot;
@@ -35,7 +35,7 @@ function summary(path:string,result:Summary,changed:boolean){
 
 // A callback only wakes up the existing worker. Query parameters from the
 // bank never confirm a payment, and order numbers alone grant no access.
-async function paymentPage({req,path,post,send,redirect,form,catalog}:PaymentRequest,connect:Connect,bank:Bank){
+async function paymentPage({req,path,post,send,redirect,form,catalog,ip}:PaymentRequest,connect:Connect,bank:Bank){
   const hook=path.match(/^\/v2\/sber\/([A-Za-z0-9_-]{43})(?:\?[^#]{0,512})?$/);
   if(hook&&post){
     let length=0;
@@ -49,7 +49,7 @@ async function paymentPage({req,path,post,send,redirect,form,catalog}:PaymentReq
   const b=post?await form(req,256):null;
   if(post&&(!b||Object.keys(b).length!==1))return send(400);
   if(action==='items'){
-    const result=await connect(db=>bank.contents(db,key!,b!.digits,req.socket.remoteAddress));
+    const result=await connect(db=>bank.contents(db,key!,b!.digits,ip??req.socket.remoteAddress));
     return send(result.status,itemsPage(base,result,catalog));
   }
   if(post&&!/^[A-Za-z0-9_-]{43}$/.test(b!.ticket||''))return send(400);

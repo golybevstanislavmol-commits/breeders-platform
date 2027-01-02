@@ -76,7 +76,7 @@ function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,tr
       profile.hasArchive&&roles.allowed(role,'/history/report',false)&&['/history/report','list-ordered','Продажи по менеджерам','По данным в заказах'],
       admin&&profile.hasArchive&&['/history/review','users','Связать с клиентами','Проверить совпадения в заказах'],
       admin&&['/cjm','git-compare-arrows','Сверка с 1С','Заказы и интеграции'],
-      admin&&['/roles','shield-check','Тестовые кабинеты','Доступ к проверочным ролям']
+      admin&&profile.trialAccess!==false&&['/roles','shield-check','Тестовые кабинеты','Доступ к проверочным ролям']
     ];
   }else if(roles.shopper(role)){
     main=ownOrders(profile,snapshot,partial);

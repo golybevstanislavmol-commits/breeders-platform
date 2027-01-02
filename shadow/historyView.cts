@@ -199,7 +199,7 @@ function customer(u: Client,index: HistoryIndex,session: Session,members: Row,bu
     conflict:u.roleConflict&&session.role==='admin'&&roles.title(u.role),
     admin:!!u.id&&session.role==='admin'&&{token:session.token,subject:'u'+u.id,
       roles:(u.role?[u.role]:['owner','breeder']).map(role=>({role,title:roles.title(role)})),
-      access:!u.guest&&members.panel(u,session),hints:timeline(hints,true)},
+      access:!u.guest&&members&&members.panel(u,session),hints:timeline(hints,true)},
     stats:summary(entries),rows:rows.map((p: Row)=>view.orderProps(p,{personal:true,snapshot}))
   });
 }
@@ -217,7 +217,7 @@ function handle({history,staffIndex,partial,trials,catalog,session,path:route,po
   if(!index)return page('История заказов',message('Обновляем историю. Попробуйте снова через минуту.','/','К заказам'),503);
   const q=b?.q?.trim()||'';
   if(q.length>120)return send(400);
-  if(post&&route==='/history/access')return admin?members.manage({session,b,send,redirect}):send(403);
+  if(post&&route==='/history/access')return admin&&members?members.manage({session,b,send,redirect}):send(403);
   if(post&&route==='/history/confirm'){
     if(!admin)return send(403);
     if(!index.decide(b,session.identity))return page('Повторная проверка',message('Данные изменились. Сверьте профиль и заказ ещё раз.','/history/review','Вернуться к проверке'),409);

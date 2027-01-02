@@ -98,6 +98,15 @@ try{
         (SELECT count(*)::int FROM v2.desk_clients) AS guests,
         (SELECT count(*)::int FROM public.users WHERE name ~* '(тест|test|проверка)' OR phone LIKE '700000%') AS legacy`);
       console.log('Cutover trials '+JSON.stringify(flags.rows[0]));
+      const candidates=await dst.query(`SELECT count(*)::int AS all_v2,
+        count(*) FILTER (WHERE a.name ~* '(тест|test|проверка)')::int AS marker_name,
+        count(*) FILTER (WHERE a.phone LIKE '+700000%')::int AS marker_phone,
+        count(*) FILTER (WHERE EXISTS(SELECT FROM v2.desk_clients d WHERE d.id=a.id AND d.phone=a.phone))::int AS linked_desk,
+        count(*) FILTER (WHERE EXISTS(SELECT FROM public.users u WHERE u.id=a.id OR u.phone IN (a.phone,substr(a.phone,2))) OR
+          EXISTS(SELECT FROM public.verified_phones WHERE phone=a.phone))::int AS clashes,
+        count(*) FILTER (WHERE EXISTS(SELECT FROM v2.client_applications x WHERE x.user_id=a.id AND x.verified_at IS NOT NULL))::int AS verified
+        FROM v2.client_accounts a`);
+      console.log('Cutover candidates '+JSON.stringify(candidates.rows[0]));
       stage='customers';
       try{
         const clients:import('../v2CustomersDelta.cts').Module=require('../v2CustomersDelta.cts');

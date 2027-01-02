@@ -8,7 +8,7 @@ const view=require('./actingView.cts');
 // Owner authentication stays independent of the single role used to render
 // pages. Each change rotates the CSRF token and drops in-flight forms.
 // The HTTP layer owns session renewal. Switching roles never issues a password.
-function handle({session,store,history,post,b,send,redirect,replace}: Handler & { store: Store; history: HistoryService; replace: (session: Session) => void }){
+function handle({session,store,history,post,b,send,redirect,replace,trialAccess=true}: Handler & { store: Store; history: HistoryService; replace: (session: Session) => void; trialAccess?: boolean }){
   const admin=session.admin||session.identity;
   if(admin.role!=='admin')return send(403);
   const {token,role}=session;
@@ -44,7 +44,7 @@ function handle({session,store,history,post,b,send,redirect,replace}: Handler & 
     if(!buyer)return page('',undefined,'Кабинет недоступен. Найдите клиента заново.');
     return switchTo(target,{admin,customer:{subject:buyer.subject,phone:buyer.phone,role:b.role,stamp:buyer.stamp}});
   }
-  const account=store.profiles.get(roleKey);
+  const account=trialAccess?store.profiles.get(roleKey):undefined;
   if(account?.hash&&account.owner?.id===owner.id&&account.owner.epoch===owner.epoch)
     target.version=account.version;
   else{

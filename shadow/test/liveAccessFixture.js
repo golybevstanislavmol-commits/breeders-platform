@@ -72,7 +72,7 @@ async function fixture(t,desk={}){
     else await visit('/cart',200,session);
     return scopes.at(-1);
   };
-  return {origin,store,history,admin,access,buyer,other,identities,logins,visit,login,issue,change,scope};
+  return {origin,store,history,admin,access,liveAccess,snapshot,buyer,other,identities,logins,visit,login,issue,change,scope};
 }
 
 module.exports={fixture};

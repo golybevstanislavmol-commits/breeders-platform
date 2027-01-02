@@ -1,3 +1,4 @@
+import { publicHost, production } from './publicHost.mts';
 import { createRequire } from 'node:module';
 import { regionalPlan } from '../src/delivery/config.js';
 import { choices } from '../src/services/v2/shipHints.js';
@@ -205,11 +206,11 @@ export function createHints({ env = process.env, request = globalThis.fetch, clo
     const result = await localHints(safe);
     if (diagnostics) result.providerStatus = null;
     if (!safe || safe.localOnly || interactive !== true || env.SHADOW_MODE === 'training') return result;
-    const key = env.SHADOW_YANDEX_SUGGEST_KEY?.trim(), domain = env.RAILWAY_PUBLIC_DOMAIN;
+    const key = env.SHADOW_YANDEX_SUGGEST_KEY?.trim(), domain = publicHost(env);
     const query = [safe.city, safe.street].filter(Boolean).join(', ');
     if (query.length < 3 || Object.keys(body).some(k => !['city', 'street', 'token'].includes(k))) return result;
     result.offline = true;
-    if (!key || !domain || !/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain) || !allow(session)) return result;
+    if (!key || !domain || (!production(env) && !/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)) || !allow(session)) return result;
     active++;
     try {
       // No customer data, session, browser headers or other API credentials

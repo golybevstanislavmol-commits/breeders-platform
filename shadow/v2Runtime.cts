@@ -1,4 +1,5 @@
 'use strict';
+const {production,railwayHost}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 import type { Index } from './addressImport.mts';
 import type { TrialStore } from './priceOrders.cts';
 import type { Summary } from './statePostgres.cts';
@@ -49,7 +50,8 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   // The V2-only service can run indefinitely on its own DB before cutover.
   // Neither copied credentials nor a restart are an instruction to send.
   const dispatch=env.V2_ORDER_MODE==='live'&&env.V2_PREVIOUS_EXCHANGE==='stopped'&&
-    /^KM-\d{6,10}$/.test(env.V2_FINAL_KM||'')&&env.RAILWAY_PUBLIC_DOMAIN==='ll-shadow-production.up.railway.app';
+    /^KM-\d{6,10}$/.test(env.V2_FINAL_KM||'')&&env.RAILWAY_PUBLIC_DOMAIN===railwayHost&&
+    (!env.V2_PUBLIC_HOST||production(env));
   // Observe denials without wrapping the bank's transport. Its certificate
   // verification depends on the original fetch identity.
   let last:Health={enabled:false},stopped=false,task:Promise<void>|undefined,timer:NodeJS.Timeout|undefined;

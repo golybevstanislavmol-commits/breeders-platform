@@ -1,4 +1,5 @@
 'use strict';
+const {publicHost,production,rootHost,releaseBranch}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 import type { Row } from './serverTypes.cts';
 // Independent entry point. No legacy application boot or exchange workers.
 const fs: typeof import('node:fs')=require('node:fs');
@@ -13,10 +14,13 @@ function validate(env: NodeJS.ProcessEnv){
   const adjacent=env.RAILWAY_PROJECT_NAME==='breeders-platform'&&env.RAILWAY_ENVIRONMENT_NAME==='production';
   const mode=env.SHADOW_MODE;
   const domain=env.RAILWAY_PUBLIC_DOMAIN;
+  const released=production(env);
+  if(env.V2_PUBLIC_HOST&&!released)throw Error('V2_PUBLIC_HOST');
+  if(env.V2_ORDER_MODE==='live'&&!released)throw Error('V2_LIVE_DOMAIN');
   if(domain&&(!/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)||domain!==env.SHADOW_PUBLIC_HOST))
     throw Error('DOMAIN');
   if(env.RAILWAY_SERVICE_NAME!=='ll-shadow'||
-    env.RAILWAY_GIT_BRANCH!=='integration/ll-v2'||env.RAILWAY_VOLUME_MOUNT_PATH!=='/data'||
+    env.RAILWAY_GIT_BRANCH!==(released?releaseBranch:'integration/ll-v2')||env.RAILWAY_VOLUME_MOUNT_PATH!=='/data'||
     !((staging&&mode==='training')||(adjacent&&mode==='mirror')))throw Error('CONTOUR');
   if(Object.keys(env).some(k=>/^(DATABASE_URL$|PG[A-Z_]|ADMIN_|ONEC_|SBER_|TBANK_|SMS|TELEGRAM_|MAIL_|EMAIL_|SMTP_|NODE_TLS_REJECT_UNAUTHORIZED$)/.test(k)&&env[k]))
     throw Error('UNEXPECTED_CONFIGURATION');
@@ -43,7 +47,7 @@ async function start(env: NodeJS.ProcessEnv){
   const endReaders=snapshot&&require('./source.cts').enableReadPool(env.SHADOW_SOURCE_URL,env.SHADOW_PG_CA);
   const liveAccess=snapshot?require('./liveAccess.cts').create(env):null;
   const sites=snapshot?require('./siteDatabase.cts').create(env,snapshot):null;
-  const kennel=sites?require('./kennel.cts').create({connect:sites.connect,base:'https://'+env.RAILWAY_PUBLIC_DOMAIN,domain:'ligalap.ru'}):null;
+  const kennel=sites?require('./kennel.cts').create({connect:sites.connect,base:'https://'+publicHost(env),domain:rootHost}):null;
   const store=snapshot?await require('./statePostgres.cts').create(env,snapshot,file,()=>{
     // A projection without the owning PG session may not serve requests.
     console.error('V2 storage session closed. Restart required.');
@@ -66,6 +70,12 @@ async function start(env: NodeJS.ProcessEnv){
     }
   }
   const access=ownerAccess(env);
+  if(production(env)){
+    const offers=require('./discountAdmin.cts').read(store).campaigns;
+    const active=offers.filter((x:Row)=>x.stoppedAt==null&&x.end>Date.now());
+    console.log('Release offers '+JSON.stringify({total:offers.length,enabled:active.length,
+      trial:active.filter((x:Row)=>/^(пробная скидка|тестовая скидка)$/iu.test(x.name?.trim())).length}));
+  }
   const photos=require('./catalogImageCache.mts').create({file:'/data/catalog-photos.sqlite'});
   const sync=synchronizer(store,env,{access,snapshot,photos});
   const desk=history?require('./deskData.cts').createDesk(env,history,!!orders?.intake,store.profiles):null;
@@ -73,7 +83,7 @@ async function start(env: NodeJS.ProcessEnv){
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
   const logistics=snapshot?require('./logistics.cts').create(env):null;
   const server=web({store,desk,logistics,history,kennelReview:!!snapshot&&!!history,liveAccess,orders,sites,kennel,photos,suggest:require('./addressHints.mts').createHints({env}),
-    catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:env.RAILWAY_PUBLIC_DOMAIN});
+    catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:publicHost(env),suspended:production(env)&&env.V2_ORDER_MODE!=='live'});
   let stop: (() => Promise<void>) | undefined;
   server.listen(8080,'::',()=>{
     console.log('LigaLap ready. Source: '+mode);

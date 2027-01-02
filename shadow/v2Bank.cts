@@ -44,7 +44,7 @@ const {createHash,createHmac,randomBytes}:typeof import('node:crypto')=require('
 const {createOrderGateway,inspectStatus,liveForm}:GatewayApi=require('../src/payments/gateway');
 const {guid}:{guid(id:unknown):id is string}=require('../src/onec/identity');
 const {transaction,number}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
-const site='https://ll-shadow-production.up.railway.app';
+const {paymentOrigin}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 const tokenOK=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s);
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const {single}:import('./v2Sql.cts').Module=require('./v2Sql.cts');
@@ -152,6 +152,7 @@ async function acquire(db:Db,pollOnly:boolean){
 }
 
 function create(env:Env={}, {transport,verify,onDenied}:Options={}){
+  const site=paymentOrigin(env);
   const {V2_SBER_ENABLED:enabled,V2_SBER_USERNAME:user,V2_SBER_PASSWORD:password,
     V2_SBER_SECRET:secret,V2_SBER_CA_PEM:ca}=env;
   const ready=enabled==='1'&&live(user)&&live(password)&&live(secret)&&secret.trim().length>=32&&

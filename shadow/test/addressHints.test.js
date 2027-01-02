@@ -68,11 +68,46 @@ test('Single-line and split fields stop before private details, including glued 
   }
 });
 
+test('Геосаджест ищет дома без улицы в деревнях вне списка зон, в том числе после выбора поселения',async()=>{
+  const parts=[['COUNTRY','Россия'],['PROVINCE','Московская область'],['LOCALITY','Домодедово'],
+    ['LOCALITY','деревня Ляхово'],['HOUSE','22']];
+  const house={tags:['house'],address:{component:parts.map(([kind,name])=>({kind:[kind],name}))}};
+  const {calls,suggest}=fixture({response:()=>Response.json({results:[house]})});
+  const city='Московская область, Домодедово, деревня Ляхово';
+  for(const [input,query] of [
+    [{street:'ляхово 22'},'Ляхово, 22'],
+    [{street:'ляхово'},'Ляхово'],
+    [{street:'Ляхово, домофон 222'},'Ляхово'],
+    [{street:'д. Ляхово, 22, кв. 9, подъезд 3'},'д. Ляхово, 22'],
+    [{city:'Ляхово',street:'22'},'Ляхово, 22'],
+    [{city:'Рязань',street:'дом 17'},'Рязань, дом 17'],
+    [{city,street:'22'},city+', 22'],
+    [{street:city+', 22, домофон 111'},city+', 22'],
+    [{street:'Московская область, городской округ Домодедово, деревня Ляхово, дом 22'},
+      'Московская область, городской округ Домодедово, деревня Ляхово, дом 22'],
+    [{street:'Солосцово, ул. Солнечная, 3'},'Солосцово, ул. Солнечная, 3'],
+    [{street:'Тверская улица 12, кв. 65'},'Тверская улица 12']
+  ]){
+    const count=calls.length;
+    const result=await suggest(input,live());
+    assert.equal(calls.length,count+1,query);
+    assert.equal(calls.at(-1).url.searchParams.get('text'),query);
+    assert.deepEqual(result.choices[0],{city,street:'22',hasHouse:true,source:'Яндекс Геосаджест'});
+  }
+  const offline=await fixture({env:{}}).suggest({street:'ляхово 22, квартира 456'},live());
+  assert.equal(offline.offline,true);
+  assert.deepEqual(offline.choices,[{city:'Ляхово',street:'22',hasHouse:true,source:'Введённый адрес'}]);
+  const {house:forQuote}=require('../logisticsGeo.cts');
+  assert.deepEqual(forQuote({city,street:'22, домофон 123'}),{city,street:'22'});
+});
+
 test('Do not send uncertain text, unmarked names, a partial place or extra form fields',async()=>{
   const {calls,suggest}=fixture();
   for(const body of [
     {city:'Иванов Иван',street:address.street},{city:'Иванов'},{street:'Иван'},
     {street:'Анна'},{street:'Иван Петров, Москва, Тверская, 13'},
+    {street:'Иванов 22'},{street:'Ляхово Иван Петров 22'},{street:'Ляхово 9991234567'},
+    {street:'Анна 22'},{street:'код 222'},{street:'Петрова, дом 22'},
     {city:'Москва',street:'Иван Иванов, 7'},{city:'Москва',street:'ул. Алексей'},
     {city:'Москва',street:'Тверская д. 9991234567'},
     {city:'Москва',street:'тел. 9991234567'},{city:'Москва',street:'test@example.invalid'},

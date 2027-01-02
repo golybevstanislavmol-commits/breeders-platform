@@ -337,6 +337,7 @@ function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrde
   });
   return {...order,displayNumber:number,statusLabel:status,total,provisional,tone,active,due,shipDate,requested,method,
     address:method==='Самовывоз'||ownAddress?address:'',warehouse,payMethod,payLabel,pay,
+    ...(display.paymentSummary&&{paymentSummary:display.paymentSummary}),
     reorder:match?match(source,null,e.origin==='archive'):[]};
 }
 function purchases(index: HistoryIndex,uid: number,snapshot: Snapshot | null,preview=false){

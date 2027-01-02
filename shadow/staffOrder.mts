@@ -6,7 +6,7 @@ import { order as assignedOrder, type AssignmentIndex, type Client } from './sta
 import { orderStatus, ORDER_STATUS } from '../src/orderStatus.js';
 import { paymentLabel } from '../src/paymentMethods.js';
 import { amounts } from './amount.mts';
-import { confirmedCapture } from './legacyBank.mts';
+import { confirmedCapture, recent } from './legacyBank.mts';
 import { validDay } from '../src/delivery/runs.js';
 import { toHouse } from '../src/delivery/geo.js';
 import warehouseLabel from '../src/warehouseLabel.js';
@@ -31,7 +31,7 @@ type Order = MoneyOrder & Address & {
 };
 type Archive = Order & {
   num?: string; shipDate?: string; primary?: string; phones?: readonly string[]; name?: string; kennel?: string;
-  warehouse?: string; managerId?: number | null; managerRef?: string | null; payment?: { state?: string };
+  warehouse?: string; managerId?: number | null; managerRef?: string | null; payment?: { state?: string; paid?: number; due?: number; checkedAt?: string };
 };
 type StoredAmount = MoneyOrder['total'];
 type Row = {
@@ -42,15 +42,17 @@ type Row = {
     ut?: { ref?: string; number?: string; state?: string; shipment?: { warning?: boolean; uncertain?: boolean } };
     payment?: { state?: string; edit_revision?: number | null; amount_kopecks?: StoredAmount };
     payments?: readonly { bank_state?: string }[];
-    ut_payment?: { total?: StoredAmount; paid?: StoredAmount; due?: StoredAmount; state?: string };
+    ut_payment?: { total?: StoredAmount; paid?: StoredAmount; due?: StoredAmount; state?: string;
+      ref?: string; checked_at?: string; stale?: boolean; verified?: boolean; reason?: string; bank?: string };
   };
 };
+export type PaymentSnapshot = { total: number; paid: number; due: number; checkedAt: string };
 export type Entry = {
   origin: 'site' | 'archive' | 'draft' | 'v2'; ref: string; number?: string; path?: string;
   pricing?: boolean; pendingPrice?: boolean; channel?: string; date?: string; total?: number | null;
   uid?: number | null; contact?: Client | null; row?: Row; order?: Archive;
   manager?: string; managerRef?: string | null; managerPending?: boolean;
-  statusLabel?: string; exchangeState?: string; paymentReason?: string;
+  statusLabel?: string; exchangeState?: string; paymentReason?: string; paymentSnapshot?: PaymentSnapshot | null;
   duplicate?: boolean; needsReview?: boolean; decided?: boolean; archiveDestination?: boolean;
 };
 const { currentBalance, invoiceReason }: {
@@ -161,34 +163,92 @@ function receiving(e: Entry, hidden?: boolean) {
 }
 
 const paidStates = { paid: 'Оплачен', unpaid: 'Не оплачен', partial: 'Частично оплачен', extra: 'Переплата', review: 'На проверке' };
+const reversals = { reversed: 'Платёж отменён', refunded: 'Оплата возвращена', partial: 'Частичный возврат' };
+const linkedStates = { pending: 'Ожидается', expired: 'Срок оплаты истёк', ...reversals };
 const bankStates = {
   bank_paid: 'Оплачен', settled_in_onec: 'Оплачен', bank_pending: 'Ожидается',
   bank_expired: 'Срок оплаты истёк', bank_review: 'На проверке', bank_checking: 'Проверяем платёж',
-  bank_check: 'Проверяем платёж', awaiting_reconciliation: 'До согласования'
+  bank_check: 'Проверяем платёж', awaiting_reconciliation: 'До согласования',
+  bank_repricing: 'Уточняем остаток', overpaid_in_onec: 'Переплата'
 };
 const methods = { online: 'По ссылке', qr_cash: 'QR или наличные', card: 'Картой', cash: 'Наличными', qr: 'QR', invoice: 'По счёту' };
-function settlement(e: Entry, provisional: boolean) {
-  if (e.origin === 'draft') return 'Не запрошена';
-  if (e.origin === 'archive') return from(paidStates, e.order?.payment?.state);
-  if (e.origin === 'v2') return from(bankStates, e.paymentReason);
-  const r = e.row, related = r?.related || {}, o = r?.order || {}, p = related.ut_payment, bank = related.payment;
-  if (o.details?.payment_review) return paidStates.review;
-  // A link, a posted invoice and a delivered order alone never prove payment.
-  if (!provisional && r && confirmedCapture(r,e.total)) return paidStates.paid;
-  if (p) {
-    const total = Number(p.total), paid = Number(p.paid), due = Number(p.due);
-    const state = paid === 0 ? 'unpaid' : due === 0 ? 'paid' : due < 0 ? 'extra' : 'partial';
-    if (provisional || !r || !currentBalance(r) || total !== e.total || total <= 0 || paid < 0 || total - paid !== due || p.state !== state ||
-      due > 0 && (bank?.state === 'paid' || related.payments?.some(a => a.bank_state === 'paid'))) return paidStates.review;
-    return paidStates[state];
+// All sources converge on one customer-safe display in kopecks. The bank
+// and ledger can describe the same money; never sum their reported totals.
+export type PaymentSummary = { paid: number; due: number; checkedAt?: string; previous?: boolean };
+type Settlement = { pay: string; paymentSummary?: PaymentSummary };
+const review = { pay: paidStates.review };
+function amountsDue(total: number | null | undefined, paid: number, due: number, checkedAt?: string, previous = false) {
+  if (!total || total <= 0 || !Number.isSafeInteger(total) || !Number.isSafeInteger(paid) ||
+      !Number.isSafeInteger(due) || paid < 0 || total - paid !== due) return;
+  const state: keyof typeof paidStates = paid === 0 ? 'unpaid' : due === 0 ? 'paid' : due < 0 ? 'extra' : 'partial';
+  return { state, paymentSummary: { paid, due, previous, ...(checkedAt && Number.isFinite(Date.parse(checkedAt)) && { checkedAt }) } };
+}
+function paidInFull(total: number | null | undefined): Settlement {
+  const amount = total && amountsDue(total, total, 0);
+  return amount ? { pay: paidStates.paid, paymentSummary: amount.paymentSummary } : review;
+}
+export function v2Balance(total: number | null | undefined, snapshot: PaymentSnapshot) {
+  const age = Date.now() - Date.parse(snapshot.checkedAt);
+  if (snapshot.total !== total || !Number.isFinite(age) || age < -5000) return;
+  return amountsDue(total, snapshot.paid, snapshot.due, snapshot.checkedAt, age > 300000);
+}
+function settlement(e: Entry, provisional: boolean): Settlement {
+  const unknown = { pay: 'Нет данных' };
+  if (e.origin === 'draft') return { pay: 'Не запрошена' };
+  if (e.origin === 'archive') {
+    const p = e.order?.payment;
+    const pay = from(paidStates, p?.state);
+    if (!p || !pay) return unknown;
+    // The archive reader already checks posting, currencies and freshness.
+    // Convert the archive's decimal rubles to kopecks for the shared card.
+    if (p.paid == null || p.due == null) return { pay };
+    const amount = amountsDue(e.total, Math.round(p.paid * 100), Math.round(p.due * 100), p.checkedAt);
+    return amount && amount.state === p.state ? { pay, paymentSummary: amount.paymentSummary } : review;
   }
-  if (!bank) return;
+  if (e.origin === 'v2') {
+    const reason = e.paymentReason, snapshot = e.paymentSnapshot;
+    const pay = from(bankStates, reason);
+    const amount = !provisional && snapshot && v2Balance(e.total, snapshot);
+    if (amount && amount.state === 'extra') return { pay: paidStates.extra, paymentSummary: amount.paymentSummary };
+    if (reason === 'bank_paid' || reason === 'settled_in_onec') return provisional ? review : paidInFull(e.total);
+    if (snapshot && !amount) return review;
+    if (!amount) return pay ? { pay } : unknown;
+    const status = amount.state === 'unpaid' && pay ? pay : paidStates[amount.state];
+    return { pay: reason === 'bank_review' ? paidStates.review : status, paymentSummary: amount.paymentSummary };
+  }
+  const r = e.row, related = r?.related || {}, o = r?.order || {}, bank = related.payment;
+  const p: NonNullable<Row['related']>['ut_payment'] = related.ut_payment?.verified ? related.ut_payment :
+    (r && recent(r,e.total)) ?? related.ut_payment;
+  if (o.details?.payment_review) return review;
+  const liveBank = p?.verified && p.stale === false ? p.bank : undefined;
+  // A link, a posted invoice and a delivered order alone never prove payment.
+  if (!liveBank && !provisional && r && confirmedCapture(r, e.total)) return paidInFull(e.total);
+  if (p) {
+    if (provisional || !r || p.reason || !p.ref || !related.ut?.ref ||
+        String(p.ref).toLowerCase() !== String(related.ut.ref).toLowerCase() ||
+        ![p.total,p.paid,p.due].every(n=>typeof n==='number'||typeof n==='string'&&/^-?\d+$/.test(n)) ||
+        Number(p.total) !== e.total) return review;
+    // A read-only verification can be newer than the failed exchange. The
+    // previous snapshot is display-only evidence, never permission to charge.
+    const previous = p.stale !== false || !!r.failed && !p.verified;
+    if (!p.verified && !previous && !currentBalance(r)) return review;
+    const amount = amountsDue(e.total, Number(p.paid), Number(p.due), p.checked_at, previous);
+    if (!amount || p.state !== amount.state) return review;
+    // A refund can post after the imported capture. The original 1C amount
+    // gives neither the refunded amount nor permission to pay again.
+    const reversal = from(reversals, liveBank);
+    if (reversal) return { pay: reversal };
+    if (liveBank === 'paid' && amount.state === 'unpaid') return paidInFull(e.total);
+    if (amount.paymentSummary.due > 0 && (liveBank === 'paid' || liveBank === 'review' ||
+        bank?.state === 'paid' || related.payments?.some(a => a.bank_state === 'paid'))) return review;
+    const pay = amount.state === 'unpaid' && liveBank === 'expired' ? linkedStates.expired : paidStates[amount.state];
+    return { pay: previous ? paidStates.review : pay, paymentSummary: amount.paymentSummary };
+  }
+  if (!bank) return unknown;
   if (provisional || o.details?.payment !== 'online' || bank.edit_revision == null || bank.edit_revision !== o.edit_revision ||
-    bank.amount_kopecks == null || Number(bank.amount_kopecks) !== e.total) return paidStates.review;
-  return from({
-    paid: 'Оплачен', pending: 'Ожидается', expired: 'Срок оплаты истёк', reversed: 'Платёж отменён',
-    refunded: 'Оплата возвращена', partial: 'Частичный возврат'
-  }, bank.state) || paidStates.review;
+    bank.amount_kopecks == null || Number(bank.amount_kopecks) !== e.total) return review;
+  if (bank.state === 'paid') return paidInFull(e.total);
+  return { pay: from(linkedStates, bank.state) || paidStates.review };
 }
 function stage(e: Entry) {
   if (e.pricing) return { status: e.statusLabel, tone: e.pendingPrice ? 'new' : 'confirmed', active: true };
@@ -234,7 +294,7 @@ export function project(e: Entry, index?: Index) {
     phone: who.phone || '', kennel: who.kennel || '', ...stage(e), ...receiving(e, who.hidden),
     owner: assignee?.key, ownerOnly: !!assignee?.ownerOnly, manager: e.manager || assignee?.name || '', managerRef: e.managerRef || '',
     managerId: o?.onec_manager_id || d.onec_manager_id || e.order?.managerId || null,
-    payMethod: from(methods, d.payment) || payLabel, payLabel, pay: settlement(e, provisional) || 'Нет данных',
+    payMethod: from(methods, d.payment) || payLabel, payLabel, ...settlement(e, provisional),
     date: e.date, total: e.total ?? null, ...(e.pendingPrice && { pendingPrice: true }), provisional, action: '', operational: ''
   };
   p.action = attention(e, p, true);

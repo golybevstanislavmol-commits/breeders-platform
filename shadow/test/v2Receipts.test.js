@@ -241,6 +241,40 @@ test('V2. Просмотр заказов отдела и персональны
     assert.doesNotMatch(card.rendered,/Перейти к оплате/);
   });
 
+  await t.test('Расчёт виден без ссылки. После изменения суммы нельзя выдать старую ссылку даже при гонке',async()=>{
+    await db.query('ALTER TABLE v2.queue ADD COLUMN IF NOT EXISTS payment_snapshot jsonb');
+    const update=(reason,paid)=>db.query(`UPDATE v2.queue SET reason=$1,payment_snapshot=$2
+      WHERE order_id=101 AND target='bank'`,[reason,paid==null?null:{total:4008500,paid,due:4008500-paid,checkedAt:new Date()}]);
+    await update('bank_pending',1500);
+    const active=await load(buyer);
+    assert.equal(active.rendered.match(/Уже оплачено/g)?.length,1);
+    assert.match(active.rendered,/Перейти к оплате/);
+    await update('bank_pending',1501);
+    assert.ok(!(await load(buyer)).rendered.includes(link));
+    await update('bank_repricing',4008499);
+    for(const who of [buyer,manager]){
+      const {rendered}=await load(who);
+      assert.match(rendered,/Частично оплачен[\s\S]*Уже оплачено[\s\S]*40\s084,99 ₽[\s\S]*Остаток[\s\S]*0,01 ₽/);
+      assert.ok(!rendered.includes(link));
+    }
+    await update('overpaid_in_onec',4008501);
+    const team=await staffHistory(db,manager,index,env);
+    const shown=require('../staffOrder.mts').project(team.visible.find(e=>e.ref==='v101'),team);
+    assert.equal(shown.pay,'Переплата');
+    assert.equal(shown.paymentSummary.due,-1);
+    for(const who of [buyer,manager]){
+      const {rendered}=await load(who);
+      assert.match(rendered,/Уже оплачено[\s\S]*40\s085,01 ₽[\s\S]*Переплата[\s\S]*0,01 ₽/);
+      assert.doesNotMatch(rendered,/К оплате|Перейти к оплате|СМС со ссылкой|Открыть оплату/);
+      assert.ok(!rendered.includes(link));
+    }
+    await update('bank_paid',1500);
+    const {rendered}=await load(buyer);
+    assert.match(rendered,/Уже оплачено[\s\S]*40\s085 ₽[\s\S]*Остаток[\s\S]*0 ₽/);
+    assert.ok(!rendered.includes(link));
+    await update('bank_paid',null);
+  });
+
   await t.test('Отдел находит оба канала, «Мои» учитывает ответственного, клиент видит только своё',async()=>{
     const keyShop=randomUUID();
     await insert(108,keyShop,4,4,{...details,onec_manager_id:null,managerRef:null,managerName:null});

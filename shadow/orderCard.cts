@@ -50,6 +50,18 @@ function repeatUrl(key: string,subject?: string){
   return base+'/new?repeat='+key+(subject?'&subject='+subject:'');
 }
 const day=(value: string)=>/^\d{4}-\d\d-\d\d$/.test(value)?value.split('-').reverse().join('.'):value;
+function paymentFields(p: Row,staff: boolean) {
+  const summary: import('./staffOrder.mts').PaymentSummary | undefined = p.paymentSummary;
+  const fields: Field[] = [['Способ оплаты',p.payLabel||p.payMethod||'Не указан'],
+    ['Статус оплаты',p.pay==='Оплачен'?'Оплачено':p.pay||'Нет данных']];
+  if (summary) {
+    const {paid,due,checkedAt,previous} = summary;
+    if (previous) fields.push([staff?'Последние данные 1С':'Последние данные',
+      (checkedAt?time(checkedAt)+' МСК. ':'')+(staff?'До сверки не запрашивайте оплату повторно.':'До сверки не оплачивайте повторно.')]);
+    fields.push(['Уже оплачено',rub(paid)],due<0?['Переплата',rub(-due)]:['Остаток',rub(due)]);
+  }
+  return details(fields);
+}
 function render(p: Row,{title,kind,staff=false,admin=false,prior,snapshot,items=[],actions,badges,notices,edit,token,customer=[],delivery=[],
     deliveryNote,processing=[],instructions,extra,price=[],goods,fee,settlement,payment,below,amount,meta,unavailable=false}: Card={}){
   const source=p.entry?.row?.order;
@@ -82,7 +94,7 @@ function render(p: Row,{title,kind,staff=false,admin=false,prior,snapshot,items=
     buyer:buyer||[],hasDelivery,unavailable,method:p.method,deliveryFields,deliveryNote,extra:slot(extra),
     handling:handling||[],price:details([['Товары',goods==null||p.pendingPrice?null:rub(goods)],[pickup?'Самовывоз':'Доставка',shipping],...price]),
     total:total+' · '+(p.pendingPrice&&!p.total?'Цена уточняется':amount??rub(p.total)),
-    paymentFields:details([['Способ оплаты',p.payLabel||p.payMethod||'Не указан'],['Статус оплаты',p.pay==='Оплачен'?'Оплачено':p.pay||'Нет данных']]),
+    paymentFields:paymentFields(p,staff),
     settlement:slot(settlement),payment:slot(payment),below:slot(below),
     timeline:staff?change.changes(edit,admin&&prior):null
   });

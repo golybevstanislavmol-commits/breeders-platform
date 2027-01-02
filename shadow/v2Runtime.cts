@@ -59,7 +59,7 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const denied=(target:Target)=>()=>{pause[target]=Date.now()+denialBackoff;last.enabled=false};
   const onec=dispatch&&onecApi.create(env.V2_ONEC_CREDENTIALS==='local'?onecSettings(env):env,
     {onDenied:denied('onec')});
-  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o)=>onec.verify(db,o)});
+  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o,ids)=>onec.verify(db,o,ids)});
   const configured=!!(onec&&onec.ready&&bank&&bank.ready);
   let inspection:Inspection|undefined;
   async function report(db:Db){
@@ -192,9 +192,15 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const legacyInstructions=(scope:Scope,row:import('./serverTypes.cts').Row,entry?:import('./serverTypes.cts').Row,paymentOnly=false)=>
     (require('./legacyInstructions.cts') as import('./legacyInstructions.cts').Module).allowed({scope,row,entry,connect,env,paymentOnly});
   const actions:import('./staffPayments.cts').Module=require('./staffPayments.cts');
+  const legacyPayment=(scope:Scope,row:import('./serverTypes.cts').Row,entry:import('./serverTypes.cts').Row)=>
+    last.enabled&&bank&&env.LL_PAYMENT_BRIDGE?
+    connect(db=>require('./legacySettlement.cts').context(db,env,scope,row,entry)).catch(()=>undefined):undefined;
   const staffPayment=(input:Parameters<typeof actions.act>[3])=>last.enabled&&bank?
     connect(db=>actions.act(db,env,bank,input,smsRequest)):undefined;
-  return {intake,sms,smsAccess,tasks,employees,staffPayment,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
+  const watchPayments=(history:import('./serverTypes.cts').HistoryService)=>
+    configured&&production(env)&&env.LL_PAYMENT_BRIDGE?
+      require('./legacySettlement.cts').watch(history,env,connect):undefined;
+  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,watchPayments,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
 }
 const api={create};
 export type Module=typeof api;

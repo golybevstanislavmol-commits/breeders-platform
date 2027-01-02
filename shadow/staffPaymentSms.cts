@@ -79,6 +79,7 @@ function check(input:Input){
     typeof order!=='string'||typeof url!=='string'||!Number.isSafeInteger(expiresAt)||expiresAt<=Date.now()+60000)
     throw unavailable();
   const prefix='https://'+productionHost+'/v2/pay/';
+  if(order==='import:'+number&&require('./legacySettlement.cts').validUrl(url,number))return;
   if(order.startsWith('ledger:')&&guid(order.slice(7))&&url.startsWith(prefix)&&
     /^[A-Za-z0-9_-]{43}$/.test(url.slice(prefix.length)))return;
   throw unavailable();

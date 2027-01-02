@@ -9,7 +9,7 @@ type Link={
 };
 export type LegacyOrder={
   id?:number|string;removed?:boolean;
-  order?:{edit_revision?:number;payment_choice?:unknown;details?:{payment?:string;payment_review?:boolean}|null};
+  order?:{user_id?:number;edit_revision?:number;payment_choice?:unknown;details?:{payment?:string;payment_review?:boolean}|null};
   related?:{
     payment?:{state?:string;edit_revision?:number|null;amount_kopecks?:Money;bank_id?:string;bank_number?:string};
     ut?:{ref?:string};page?:{ut_ref?:string;ut_ambiguous?:boolean;settled_revision?:number};
@@ -49,4 +49,28 @@ export function confirmedCapture(row:LegacyOrder,total:number|null|undefined){
   return !p||reflected(row,total)||!!(p.state==='unpaid'&&!p.reason&&p.ref&&
     p.ref===row.related?.ut?.ref?.toLowerCase()&&Number(p.total)===total&&
     String(p.paid)==='0'&&Number(p.due)===total);
+}
+
+// Display only. No link, ticket or contact is cached in the history service.
+type Reading={total:number;paid:number;due:number;timestamp:number;state:string;bank:string;closed:boolean};
+type Balance=Reading&{ref:string;verified:true;stale:false;checked_at:string};
+const readings=new Map<string,Balance>();
+function identity(r:LegacyOrder,total:number|null|undefined){
+  const b=existingAttempt(r,total);
+  if(b)return JSON.stringify([r.id,r.order?.user_id,r.order?.edit_revision,r.related?.ut?.ref,b.orderId,b.orderNumber,b.amount,b.paid]);
+}
+export function remember(r:LegacyOrder,d:Reading){
+  const key=identity(r,d.total);
+  if(!key)return;
+  const {total,paid,due,timestamp,state,bank,closed}=d;
+  if((readings.get(key)?.timestamp||0)>timestamp)return;
+  for(const [id,item] of readings)if(item.timestamp<Date.now()-330000)readings.delete(id);
+  readings.set(key,{total,paid,due,state,bank,closed,timestamp,verified:true,stale:false,
+    checked_at:new Date(timestamp).toISOString(),ref:r.related!.ut!.ref!.toLowerCase()});
+}
+export function recent(r:LegacyOrder,total:number|null|undefined){
+  if(!readings.size)return;
+  const key=identity(r,total);
+  const item=key&&readings.get(key);
+  if(item&&item.timestamp>=Date.now()-330000)return item;
 }

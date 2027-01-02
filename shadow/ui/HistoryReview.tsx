@@ -172,12 +172,11 @@ export function historyActions({ history, compare, repeat, search }: Actions) {
     </details>}
   </>);
 }
-type Extra = { duplicate?: string; label?: string; shared?: boolean; paid?: string; due?: string; related?: Entry[] };
-export function historyExtra({ duplicate, label, shared, paid, due, related }: Extra) {
+type Extra = { duplicate?: string; label?: string; shared?: boolean; related?: Entry[] };
+export function historyExtra({ duplicate, label, shared, related }: Extra) {
   return renderToStaticMarkup(<>
     {duplicate && <p>Учтён в истории один раз · <a href={'/orders/' + duplicate}>Заказ № {duplicate}</a></p>}
     {label && <small>{label}</small>}{shared && <SharedWarning/>}
-    {paid && <p>Внесено · {paid} · Остаток · {due}</p>}
     {related && <details className="panel"><summary>Связанные документы · {related.length}</summary>
       <p>Заказы с тем же телефоном, именем и питомником. У каждого заказа может быть своя привязка.</p>
       <Timeline rows={related}/>

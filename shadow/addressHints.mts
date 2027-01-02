@@ -8,7 +8,7 @@ import type { Suggestion } from './addressRules.mts';
 const require = createRequire(import.meta.url);
 type Directory = { cities: Map<string, string>; areas: Map<string, string> };
 type Input = Record<string, unknown>;
-type Place = { city: string; street: string; partial?: boolean };
+type Place = { city: string; street: string; partial?: boolean; village?: boolean };
 type SafeAddress = Suggestion & { street: string; localOnly: boolean };
 type Hint = Required<Suggestion> & { source: string };
 type Denial = 'referer' | 'ip' | 'quota' | 'key' | 'denied' | 'unknown';
@@ -62,13 +62,34 @@ function matchPlace(raw: string, names: ReadonlyMap<string, string>) {
   }
   return match;
 }
+// The list of delivery zones is not an address directory. A village can
+// have numbered houses without streets. Recognise a single toponym, never
+// passing a free-form locality, district or customer note to the provider.
+const settlement = /^(?:пос[её]лок|пос|пгт|деревня|дер|село|станица|ст-ца|хутор|п|д|с|х)(?:\.\s*|\s+)(?=[а-яё])/iu;
+const village = /^[а-яё]{2,32}(?:[оеё]во|ино|ыно|ское|цкое|овка|евка|ёвка)(?=[ ,]|$)/iu;
+const district = /^(?:городской округ|муниципальный округ|г\.?\s?о\.?|м\.?\s?о\.?)\s+/iu;
+function settlementPart(text: string, names: ReadonlyMap<string,string>) {
+  const type = settlement.exec(text)?.[0] || '';
+  const rest = text.slice(type.length);
+  const known = matchPlace(rest, names);
+  if (known) return { name: type + known.name, rest: known.rest };
+  const name = village.exec(rest)?.[0];
+  if (!name) return;
+  return { name: type + name[0]!.toUpperCase() + name.slice(1), rest: trim(rest.slice(name.length)) };
+}
 function locality(raw: string): Place | null {
   const { cities, areas } = places();
   const area = matchPlace(raw, areas);
   const region = area?.rest ? area.name + ', ' : '';
-  const place = (area?.rest || raw).replace(/^(?:город|г|посёлок|поселок|пос|пгт|деревня|село|д|с)(?:\.\s*|\s+)/iu, '');
-  const city = matchPlace(place, cities);
-  if (city) return { city: region + city.name, street: city.rest };
+  const value = area?.rest || raw;
+  const prefix = district.exec(value)?.[0] || '';
+  const place = value.slice(prefix.length).replace(/^(?:город|г)(?:\.\s*|\s+)/iu, '');
+  const city = settlementPart(place, cities);
+  if (city) {
+    const nested = settlement.test(city.rest) && settlementPart(city.rest, cities);
+    if (nested) return { city: region + prefix + city.name + ', ' + nested.name, street: nested.rest, village: true };
+    if (!prefix) return { city: region + city.name, street: city.rest, village: settlement.test(place) || village.test(place) };
+  }
   if (/^[а-яё-]{2,36}(?: [а-яё-]{1,30})?$/iu.test(place)) {
     const prefix = fold(place);
     for (const name of cities.keys()) if (name.startsWith(prefix)) return { city: region + place, street: '', partial: true };
@@ -120,7 +141,14 @@ export function address(body: Input): SafeAddress | null {
   const place = locality(geo.toHouse(city || street));
   if (!place || city && place.street) return null;
   const line = city ? geo.toHouse(street) : place.street;
-  if (!line) return { city: place.city, street: '', localOnly: place.partial || !city || !!street.trim() };
+  if (!line) return { city: place.city, street: '',
+    localOnly: place.partial || (city ? !!street.trim() : !place.village) };
+  const number = building.exec(line)?.[0];
+  if (!place.partial && number && number.length === line.length) {
+    // An unqualified place name can also be a first name (e.g. Анна).
+    const localOnly = !city && !place.village && /^\d/u.test(number);
+    return { city: place.city, street: number, localOnly, hasHouse: true };
+  }
   const safe = !place.partial && roadOnly(line);
   return safe ? { city: place.city, ...safe } : null;
 }
@@ -205,9 +233,16 @@ export function createHints({ env = process.env, request = globalThis.fetch, clo
     const safe = address(body);
     const result = await localHints(safe);
     if (diagnostics) result.providerStatus = null;
-    if (!safe || safe.localOnly || interactive !== true || env.SHADOW_MODE === 'training') return result;
+    if (interactive !== true || env.SHADOW_MODE === 'training') return result;
+    // A street and house typed without a city can be searched, but cannot
+    // become a local delivery address until a locality has been selected.
+    const raw = body.street;
+    const road = !safe && (body.city === undefined || body.city === '') && typeof raw === 'string' &&
+      raw.length <= 300 && !/[\x00-\x1f\x7f]/.test(raw) && roadOnly(geo.toHouse(raw));
+    const hint = safe || (road && road.hasHouse ? { city: '', ...road } : null);
+    if (!hint || hint.localOnly) return result;
     const key = env.SHADOW_YANDEX_SUGGEST_KEY?.trim(), domain = publicHost(env);
-    const query = [safe.city, safe.street].filter(Boolean).join(', ');
+    const query = [hint.city, hint.street].filter(Boolean).join(', ');
     if (query.length < 3 || Object.keys(body).some(k => !['city', 'street', 'token'].includes(k))) return result;
     result.offline = true;
     if (!key || !domain || (!production(env) && !/^ll-shadow[-a-z0-9]*\.up\.railway\.app$/.test(domain)) || !allow(session)) return result;

@@ -103,6 +103,19 @@ test('Присоединение React сохраняет начатый вво�
     page.setDefaultTimeout(4000);
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',route=>route.abort());
+    const {createHints}=require('../addressHints.mts');
+    const requests=[];
+    const hints=createHints({
+      env:{SHADOW_YANDEX_SUGGEST_KEY:'mock',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-test.up.railway.app'},
+      request:async url=>{
+        requests.push(new URL(url).searchParams.get('text'));
+        const parts=[['COUNTRY','Россия'],['PROVINCE','Московская область'],['LOCALITY','Домодедово'],
+          ['LOCALITY','деревня Ляхово'],['HOUSE','22']];
+        return Response.json({results:[{tags:['house'],
+          address:{component:parts.map(([type,name])=>({kind:[type],name}))}}]});
+      }
+    });
+    await page.exposeFunction('villageHints',parts=>hints(parts,{session:{},interactive:true}));
     await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1">'+html);
     const initial='Москва, ул. Мира, 12, кв. 5, домофон 123';
     const input=page.locator('#df-full-address');
@@ -120,6 +133,10 @@ test('Присоединение React сохраняет начатый вво�
         offline:line.offline,
         async search(_input,_signal,parts){
           window.sent=parts;
+          if(parts.street==='ляхово 22'){
+            const {choices,offline}=await window.villageHints(parts);
+            return {suggestions:choices,offline};
+          }
           throw Error('offline');
         }
       });
@@ -139,6 +156,19 @@ test('Присоединение React сохраняет начатый вво�
     assert.equal(await page.locator('[name=intercom]').inputValue(),'123');
     assert.equal(await page.locator('[name=flat]').inputValue(),'5');
     assert.equal(await page.locator('#df-parse-address').count(),0);
+    await input.fill('ляхово 22, кв. 7, домофон 456');
+    const village=option.filter({hasText:'деревня Ляхово, дом 22'});
+    await village.waitFor();
+    assert.deepEqual(requests,['Ляхово, 22']);
+    assert.match(await village.innerText(),/Московская область, Домодедово/);
+    if(mobile)await village.tap();else await village.click();
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await page.locator('[name=city]').inputValue(),'деревня Ляхово');
+    assert.equal(await page.locator('[name=street]').inputValue(),'22');
+    assert.equal(await page.locator('[name=intercom]').inputValue(),'456');
+    assert.equal(await page.locator('[name=flat]').inputValue(),'7');
+    assert.equal(await page.locator('form[data-shop]').evaluate(form=>new FormData(form).get('city')),
+      'Московская область, Домодедово, деревня Ляхово');
     assert.deepEqual(errors,[]);
   });
 });

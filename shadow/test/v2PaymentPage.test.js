@@ -13,12 +13,12 @@ test('Платёжная страница на локальном HTTP. Толь
   const store=openStore(':memory:',key());
   const target='https://epay.sberbank.ru/pp/pay_ru?orderId='+randomUUID();
   const number='KM-000102';
-  let state='pending',opens=0;
+  let state='pending',opens=0,overpaid;
   const bank={
     open:async(_,id,signed)=>{
       if(id!==token)return null;
       opens++;
-      return {number,total:12345,amount:10045,paid:2300,state,expiresAt:Date.now()+3600000,
+      return {number,total:12345,amount:10045,paid:2300,state,overpaid,expiresAt:Date.now()+3600000,
         ...(state==='pending'&&(signed===ticket?{formUrl:target}:{ticket}))};
     },
     contents:async(_,id,digits,ip)=>{
@@ -90,4 +90,8 @@ test('Платёжная страница на локальном HTTP. Толь
     assert.doesNotMatch(back.body,/Доплатить в Сбере|name="ticket"|orderId/);
     if(state==='paid')assert.match(back.body,/Заказ оплачен/);
   }
+  state='paid';overpaid=123;
+  const excess=await call(path);
+  assert.match(excess.body,/Переплата 1,23 ₽/);
+  assert.doesNotMatch(excess.body,/в Сбере|name="ticket"|orderId/);
 });

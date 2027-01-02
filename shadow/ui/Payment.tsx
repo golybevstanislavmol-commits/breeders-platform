@@ -47,8 +47,8 @@ export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls }
         <button type="submit" className="quiet" name="action" value="sync">Проверить оплату</button>
       </form>}
     </div>}
-    {balance && url && expiresAt != null && <>
-      <Balance {...balance} />
+    {(balance || staff && controls) && url && expiresAt != null && <>
+      {balance && <Balance {...balance} />}
       <div className="entry" data-tbank-link="" data-expires-at={expiresAt}>
         <a data-tbank-open="" className="primary" href={url} rel="noreferrer" referrerPolicy="no-referrer">
           {staff ? 'Открыть оплату' : 'Перейти к оплате'}</a>

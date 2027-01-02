@@ -155,12 +155,13 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
 function fields(pairs: [name: string, value: unknown][]) {
   return pairs.filter(([,value])=>!missing(value)).map(([name,value])=>[name,String(value)]);
 }
-function settlement(row: Row) {
+function settlement(row: Row,summary?:import('./staffOrder.mts').PaymentSummary) {
   const r = row.related || {}, u = r.ut_payment;
   const attempts = items(r.payments);
   if (!attempts.length && r.payment) attempts.push(r.payment);
   return reactScreen('orderSettlement',{
-    totals:fields([['Зачтено в 1С',number(u?.paid)?rub(u.paid):null],['Остаток в 1С',number(u?.due)?rub(u.due):null]]),
+    totals:summary&&Number(u?.paid)===summary.paid&&Number(u?.due)===summary.due?[]:
+      fields([['Зачтено в 1С',number(u?.paid)?rub(u.paid):null],['Остаток в 1С',number(u?.due)?rub(u.due):null]]),
     payments:attempts.map(p=>fields([['Платёж',p.bank_number],['Состояние',p.bank_state||p.state],
       ['Сумма',rub(p.amount_kopecks)],['Возвращено',number(p.refunded_kopecks)?rub(p.refunded_kopecks):null],
       ['Дата оплаты',p.paid_at&&time(p.paid_at)]])),
@@ -241,7 +242,7 @@ function invoicePanel(row: Row,history: Row[],diagnostic: boolean){
       ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):undefined
   };
 }
-function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,bankEnabled=false,paymentMessage}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; bankEnabled?:boolean; paymentMessage?:string|undefined }) {
+function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,bankEnabled=false,paymentMessage,paymentContext,paymentNonce}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; bankEnabled?:boolean; paymentContext?:import("./legacySettlement.cts").Context|undefined; paymentNonce?:string|undefined; paymentMessage?:string|undefined }) {
   const info=staffEntry||require('./staffOrder.mts').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const admin=role==='admin'||!role,restricted=!admin;
   const o = row.order;
@@ -268,8 +269,8 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
       ['Маршрут',!hidden&&(d.route||d.delivery?.route)],['Заметка менеджера',!hidden&&!restricted&&o.manager_note]],
     goods:a?.goods,fee:a?.fee,price:[['Списано баллов',Number(o.points_used)?o.points_used:null],
       ['В том числе повторный выезд',number(d.redeliveryCents)?rub(d.redeliveryCents):null]],
-    payment:canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage),
-    settlement:!restricted&&settlement(row),below:!restricted&&reactScreen('orderReview',{
+    payment:canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage,paymentContext,paymentNonce),
+    settlement:!restricted&&settlement(row,info.paymentSummary),below:!restricted&&reactScreen('orderReview',{
       bill:invoicePanel(original,history,diagnostic),open:!!(original.different||original.failed||original.pending),
       review:comparison(original,edit?.local),draft:row.training===true&&!edit&&experiment(row,token,error)
     })

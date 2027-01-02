@@ -99,7 +99,6 @@ function archive(e: HistoryEntry,index: HistoryIndex,session: Session,q: string,
     notices:admin&&e.duplicate&&extra({duplicate:e.duplicate}),
     extra:extra({label:admin&&(subject?.startsWith('c')?'Гостевая карточка':label(e)),shared:!!o.shared}),
     customer:[['Другие телефоны',join(o.phones.filter((p: string)=>p!==receipt.phone))]],
-    settlement:o.payment?.state==='partial'&&extra({paid:rub(Math.round(o.payment.paid*100)),due:rub(Math.round(o.payment.due*100))}),
     below:admin&&group.length>1&&extra({related:timeline(group,false,true)})
   });
 }

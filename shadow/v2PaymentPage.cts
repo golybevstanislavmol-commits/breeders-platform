@@ -29,7 +29,7 @@ function summary(path:string,result:Summary,changed:boolean){
   const messages={pending:'Оплата заказа',paid:'Заказ оплачен',expired:'Срок оплаты истёк',
     review:'Сумма уточняется',checking:'Проверяем оплату'};
   const pending=result.state==='pending'&&result.ticket?{ticket:result.ticket,changed,balance:balance(result)}:undefined;
-  return page(messages[result.state]||messages.checking,{
+  return page(result.overpaid?'Переплата '+rub(result.overpaid):messages[result.state]||messages.checking,{
     view:'summary',path,number:result.number,total:rub(result.total),state:result.state,pending});
 }
 

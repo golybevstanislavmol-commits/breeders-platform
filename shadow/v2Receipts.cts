@@ -1,6 +1,6 @@
 'use strict';
 import type { Session } from './sessions.mts';
-import type { Entry } from './staffOrder.mts';
+import type { Entry, PaymentSnapshot } from './staffOrder.mts';
 import type { Index } from './addressImport.mts';
 import type { Balance, Bank, Offer } from './v2Bank.cts';
 import type { Access, Db, Env, Order, OrderLine, QueueState, Scope, Snapshot, Viewer } from './v2Types.cts';
@@ -9,7 +9,7 @@ import type { Markup } from './uiAssets.mts';
 export type ReceiptContext={paymentMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
 type SummaryRow=Pick<Order,'id'|'number'|'channel'|'checkout_key'|'created_at'|'status'|'total_cents'|'fee_cents'>&{
   exchange_state:QueueState;exchange_reason:string|null;payment_reason:string|null;
-  count?:number;doc_ref?:string;doc_number?:string;
+  count?:number;doc_ref?:string;doc_number?:string;payment_snapshot?:PaymentSnapshot|null;
 };
 type ReceiptRow=SummaryRow&Pick<Order,'user_id'|'kind'|'goods_cents'|'items'|'details'>&{can_act:boolean};
 type HistoryRow=SummaryRow&Pick<Order,'user_id'|'kind'>&{
@@ -96,10 +96,10 @@ const params=(who:Viewer)=>who.staff?[who.id]:who.decision?
 // Only a revalidated staff viewer may read the team. Mutations and bank
 // offers keep the narrower ownerSQL policy, including active substitutes.
 const readable=(who:Viewer)=>who.staff?'true':ownerSQL(who);
-const ordersWithExchange="FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'";
+const ordersWithExchange=`FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'
+  LEFT JOIN v2.queue bq ON bq.order_id=o.id AND bq.target='bank'`;
 const orderFields=`o.id,o.number,o.channel,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
-  q.state AS exchange_state,
-  (SELECT reason FROM v2.queue WHERE order_id=o.id AND target='bank') AS payment_reason`;
+  q.state AS exchange_state,bq.reason AS payment_reason,to_jsonb(bq)->'payment_snapshot' AS payment_snapshot`;
 const projection=`${orderFields},
   (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
 const docJoin=`LEFT JOIN v2.onec_documents doc ON doc.order_id=o.id AND doc.external=o.number
@@ -176,15 +176,21 @@ const {paymentLink}:typeof import('./publicHost.mts')=require('./publicHost.mts'
 async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
   if(!bank?.offer||row.details.payment!=='online'||row.fee_cents==null||
      !['new','confirmed','warehouse','to_ship','prepared'].includes(row.status))return null;
+  // A request may straddle a balance change. Never pair a previously read
+  // receipt with a later link for a different amount or a settled order.
+  if (row.payment_reason && !['bank_pending','bank_check'].includes(row.payment_reason))return null;
+  const snapshot=row.payment_snapshot;
+  const current=snapshot&&(require('./staffOrder.mts') as typeof import('./staffOrder.mts')).v2Balance(Number(row.total_cents),snapshot);
+  if(snapshot&&(!current||current.paymentSummary.due<=0))return null;
   const offer=await bank.offer(db,row.id);
-  if(!offer||typeof offer.url!=='string'||!paymentLink(offer.url,env)||
+  if(!offer||current&&current.paymentSummary.due!==offer.amount||typeof offer.url!=='string'||!paymentLink(offer.url,env)||
     !Number.isSafeInteger(offer.paid)||offer.paid<0||!Number.isSafeInteger(offer.amount)||offer.amount<=0||
     offer.total!==Number(row.total_cents)||offer.total!==offer.amount+offer.paid||
     !Number.isSafeInteger(offer.expiresAt)||offer.expiresAt<=Date.now())return null;
   return offer;
 }
 function balance({paid,amount,expiresAt}:Balance){
-  return {paid:paid>0?rub(paid):undefined,due:rub(amount),expires:time(new Date(expiresAt))};
+  return {paid:rub(paid),due:rub(amount),expires:time(new Date(expiresAt))};
 }
 function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,controls?:object):Markup{
   return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),staff,nonce,controls});
@@ -214,9 +220,10 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
     actions=buyer.actions(session,order,snapshot);
     items=buyer.items(order,snapshot).map((item:PublicItem,i:number)=>({...item,supply:row.items[i]!.supply}));
   }
-  const awaiting=who.staff&&row.payment_reason==='bank_paid'&&status?.state==='paid'&&!status.reflected;
+  const awaiting=who.staff&&row.payment_reason==='bank_paid'&&p.paymentSummary?.due===0&&status?.state==='paid'&&!status.reflected;
   const settled=awaiting?require('./staffPayments.cts').waiting:who.role==='admin'&&status?.reflected?'Зачтена в 1С':null;
-  const body=card.render({...p,address:address||p.address},{
+  // The active panel already shows these amounts beside its expiry.
+  const body=card.render({...p,address:address||p.address,paymentSummary:offer?undefined:p.paymentSummary},{
     staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
     delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
       ['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
@@ -229,6 +236,7 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
       ['Маршрут',!pickup&&d.route]],instructions:who.staff&&row.can_act&&d.onecNotes,
     goods:Number(row.goods_cents),fee:o.fee_cents,
     settlement:({bank_paid:settled,settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
+      bank_repricing:'Старая ссылка недоступна. Ждём подтверждения банка для расчёта доплаты.',
       awaiting_reconciliation:'Ссылка появится после согласования'} as Record<string,string|false>)[row.payment_reason??''],
     payment:!hidden&&(offer||controls)&&paymentPanel(offer,who.staff,nonce,controls)
   });

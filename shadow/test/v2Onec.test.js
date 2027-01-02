@@ -81,7 +81,7 @@ function fake(factor=2){
             Recorder:id(),Сумма:x.paid,КОплате:x.paid}]:[])];
       }
       case 'AccumulationRegister_РасчетыСКлиентами/Balance':return [{...payment,СуммаBalance:-x.paid,
-        КОплатеBalance:price-x.paid,ОплачиваетсяBalance:x.pending||0}];
+        КОплатеBalance:Number((price-x.paid).toFixed(2)),ОплачиваетсяBalance:x.pending||0}];
       default:throw Error('Unexpected GET '+entity);
     }
   }
@@ -208,6 +208,14 @@ test('Синтетические KM в изолированной очереди
     assert.equal(proof.paid,1000);
     assert.equal(proof.due,1602400);
     assert.ok(proof.checkedAt instanceof Date);
+    assert.equal(proof.invoice.version,x.bill.DataVersion);
+    assert.deepEqual((await x.api.verify(db,o,[id()])).credits,[{cash:true,amount:1000,bankId:null}]);
+    x.paid=16034.01;
+    const excess=await x.api.verify(db,o);
+    assert.equal(excess.paid,1603401);
+    assert.equal(excess.due,-1);
+    assert.equal(x.posts.length,4);
+    x.paid=10;
     x.pending=1;
     await assert.rejects(x.api.verify(db,o),/ONEC_PAYMENT/);
     x.pending=0;

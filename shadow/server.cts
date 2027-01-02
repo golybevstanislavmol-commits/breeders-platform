@@ -82,7 +82,8 @@ async function start(env: NodeJS.ProcessEnv){
   const transfer=mode==='copy'?{state:'running'}:null;
   const status=transfer?()=>({...sync.status(),transfer}):sync.status;
   const logistics=snapshot?require('./logistics.cts').create(env):null;
-  const server=web({store,desk,logistics,history,kennelReview:!!snapshot&&!!history,liveAccess,orders,sites,kennel,photos,suggest:require('./addressHints.mts').createHints({env}),
+  const suggest=require('./addressHints.mts').createHints({env});
+  const server=web({store,desk,logistics,history,kennelReview:!!snapshot&&!!history,liveAccess,orders,sites,kennel,photos,suggest,
     catalog:sync.catalog,status,audit:sync.audit,inspection:sync.inspection,reportAccess:env.SHADOW_REPORT_ACCESS,access,training:env.SHADOW_MODE==='training',publicHost:publicHost(env),suspended:production(env)&&env.V2_ORDER_MODE!=='live'});
   let stop: (() => Promise<void>) | undefined;
   server.listen(8080,'::',()=>{
@@ -90,6 +91,13 @@ async function start(env: NodeJS.ProcessEnv){
     if(transfer)require('./v2Import.cts').run(env,transfer)
       .then((ok: unknown)=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     stop=require('./background.cts').start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access});
+    if(production(env)&&/^\d{13}$/.test(env.LL_VERIFY_UNTIL||'')&&Date.now()<Number(env.LL_VERIFY_UNTIL)){
+      for(const kind of ['village','control'] as const){
+        require('./desk.cts').geoCheck(suggest,kind)
+          .then(({status,reason,count,house}:Row)=>console.log('Address verification '+JSON.stringify({kind,status,reason,count,house})))
+          .catch(()=>console.log('Address verification '+JSON.stringify({kind,status:0,reason:'unknown',count:0,house:false})));
+      }
+    }
   });
   let closing=false;
   async function shutdown(){

@@ -29,9 +29,11 @@ async function inspectOrder(o:Row,io=inspection,stage: (name:string)=>void=()=>{
  stage('lookup');
  const x=await io.lookup(number(o.id));
  if(!x)return;
- // A dispatch date can move after checkout. Such a change does not
- // alter the invoice. Every other term and every line is still compared.
- const doc={...j.doc,ДатаОтгрузки:x.ДатаОтгрузки};
+ // Dispatch date and planning mode can change after checkout. Recheck
+ // this snapshot again at confirmation. The address, delivery method,
+ // warehouse, parties, amounts and every invoice line must still match.
+ const doc={...j.doc,ДатаОтгрузки:x.ДатаОтгрузки,
+   ВидПланированияДоставки:x.ВидПланированияДоставки};
  stage('terms');
  if(!sameTerms(x,doc)){
   const fields=['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key',

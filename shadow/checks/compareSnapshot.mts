@@ -13,14 +13,14 @@ try{
       const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
       const hits=await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>
         (await db.query(`WITH candidates AS (
-          SELECT a.ref::text ref,a.num,a.total=7128 exact,a.ordered::date=DATE '2026-12-22' dated,false site,
+          SELECT a.ref::text ref,a.num,a.total doc_amount,a.total=7128 exact,a.ordered::date=DATE '2026-12-22' dated,false site,
             false onsite, false bank FROM public.archive_orders a WHERE NOT a.data?'redacted'
           UNION ALL
-          SELECT u.job->>'ref',u.job->>'number',o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0)=7128,
+          SELECT u.job->>'ref',u.job->>'number',o.total,o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0)=7128,
             o.created_at::date=DATE '2026-12-22',true,o.details->>'payment' in ('qr_cash','qr'),
             EXISTS(SELECT FROM public.order_payment_links l WHERE l.order_id=o.id)
             FROM public.orders o JOIN public.ut_orders u ON u.order_id=o.id)
-        SELECT exact,dated,site,onsite,bank, sp.ref IS NOT NULL AS recorded, sp.state='paid' AS paid, sp.due=0 AS no_due,
+        SELECT doc_amount,sp.total,sp.paid as credited,sp.due,sp.checked_at,sp.closed,sp.due=712800 due_matches,exact,dated,site,onsite,bank, sp.ref IS NOT NULL AS recorded, sp.state='paid' AS paid, sp.due=0 AS no_due,
           sp.total=712800 AS matched_total, sp.paid=712800 AS matched_paid,sp.stale,sp.reason IS NOT NULL AS review,
           sp.checked_at::date>=DATE '2026-12-31' AS since_credit
           FROM candidates a LEFT JOIN public.ut_payment_snapshots sp ON sp.ref::text=lower(a.ref)

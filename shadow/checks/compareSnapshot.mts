@@ -9,23 +9,6 @@ try{
   const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
   const mode=privateJob&&process.env.CUTOVER_RUN;
   if(mode==='links'){
-    try{
-      const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
-      const {existingAttempt,confirmedCapture}=await import('../legacyBank.mts');
-      await reader.scan(process.env.V2_COMPARE_URL!,rows=>{
-        for(const item of rows){
-          const {id,order:o,related:r}=item;
-          if(!['113','119'].includes(id)&&r.ut?.number!=='00УТ-019759')continue;
-          const d=o.details as {onecNotes?:{order?:string;delivery?:string};payment?:string};
-          const notes=d?.onecNotes;
-          console.log('Card read '+JSON.stringify({id,status:o.status,stage:o.warehouse_status,active:!r.buyer?.stopped&&!r.buyer?.unavailable,
-            paid:id==='113'&&confirmedCapture(item,704200),bound:id==='113'&&!!existingAttempt(item,704200),closed:r.ut?.closed,
-            noted:!!notes?.order,instructions:!!notes?.delivery,linked:o.created_by===o.onec_manager_id,
-            buyer:r.buyer?.id===o.user_id,attempts:r.payments?.length,mode:d.payment,settled:r.ut_payment?.state,
-            stale:r.ut_payment?.stale,verified:!!r.ut?.ref}));
-        }
-      },{ca:process.env.V2_COMPARE_CA,independent:true});
-    }catch{console.log('Card check incomplete')}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));
     await import("./releaseSites.mts").then(m=>m.checkSites()).catch(()=>console.log("Cutover incomplete sites"));

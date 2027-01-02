@@ -4,9 +4,7 @@ WORKDIR /srv
 COPY shadow/package.json shadow/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 WORKDIR /srv/shadow
-COPY shadow/replay/ ./replay/
-COPY shadow/amount.mts ./
-COPY shadow/legacyBank.mts shadow/source.cts shadow/v2Database.cts shadow/v2Ledger.cts shadow/v2Sql.cts shadow/v2Import.cts shadow/v2Tables.cts shadow/v2Compare.cts ./
+COPY shadow/source.cts shadow/v2Database.cts shadow/v2Ledger.cts shadow/v2Sql.cts shadow/v2Import.cts shadow/v2Tables.cts shadow/v2Compare.cts ./
 COPY shadow/checks/compareSnapshot.mts ./checks/
 COPY src /srv/src
 COPY public/deskRedemption.js public/loyaltyPoints.js public/productOffers.js public/shopOffers.js /srv/public/

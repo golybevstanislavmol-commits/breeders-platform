@@ -730,13 +730,13 @@ async function inspectNumbers(env:Env, last:number, linked:string|null, {fetch:s
 }
 // One-off private archive backfill. GET only, never requested by the storefront.
 type ArchivedRow={Ref_Key:string;Number:string;Date:string;СуммаДокумента:number;ФормаОплаты?:string;
-  СпособДоставки?:string;ТребуетсяДоставка?:boolean;ДатаОтгрузки?:string;АдресДоставки?:string};
+  СпособДоставки?:string;СпособДоставки25?:string;ТребуетсяДоставка?:boolean;ДатаОтгрузки?:string;АдресДоставки?:string};
 function archiveReader(env:Env,{fetch:send=globalThis.fetch}:Options={}){
   const config=settings(env,true);
   ensure(config,'CONFIG');
   const {read}=transport(config!,send,true).inspection;
   const columns=['Ref_Key','Number','Date','СуммаДокумента','ФормаОплаты','СпособДоставки',
-    'ТребуетсяДоставка','ДатаОтгрузки','АдресДоставки'];
+    'ТребуетсяДоставка','СпособДоставки25','ДатаОтгрузки'];
   return {
     sample(ids:string[]){
       ensure(ids.length>0&&ids.length<=6&&ids.every(id=>guid(id)),'REFERENCE');

@@ -17,3 +17,6 @@
 !shadow/checks/legacyPayments.mts
 !shadow/checks/releaseSites.mts
 !shadow/checks/archiveStudy.mts
+!shadow/*.mts
+!scripts
+!scripts/archive-addresses.js

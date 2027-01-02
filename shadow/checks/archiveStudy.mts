@@ -1,49 +1,84 @@
+// Only the importer sees free text. No free-form comments, buyer identities,
+// phone numbers or addresses can enter logs or API diagnostics.
 import {createRequire} from 'node:module';
+import {archiveFacts} from '../archiveFacts.mts';
 const require=createRequire(import.meta.url);
 const target:import('../v2Database.cts').Module=require('../v2Database.cts');
 const source:import('../source.cts').Module=require('../source.cts');
 const onec:import('../v2Onec.cts').Module=require('../v2Onec.cts');
+const facts:import('../archiveSnapshot.cts').Module=require('../archiveSnapshot.cts');
 const {validOnecForm}=require('../../src/paymentMethods.js');
 const env=process.env,from=env.V1_COMPARE_URL,to=env.V2_COMPARE_URL;
 const wanted=['19080','16493','13885'];
-const selection=`SELECT a.ref,a.num,regexp_replace(a.num,'^.*[^0-9]|^0+','','g') AS n,a.total,
-  to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS') AS ordered,
-  cardinality(a.phones)=1 AND a.group_id IS NULL AS single,
-  a.data->>'address' AS address,a.data->>'note' AS note,
-  a.data->>'delivery' AS delivery,a.data->>'extra' AS extra,
-  EXISTS(SELECT FROM public.archive_contact_addresses t WHERE t.source_order_id=a.id) AS book
-  FROM public.archive_orders a WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`;
-type Row={ref:string;num:string;ordered:string;total:string;single:boolean;book:boolean;
-  note?:string;address?:string;delivery?:string;extra?:string};
+type Row={ref:string;num:string;ordered:string;total:string;single:boolean;signature:string;
+  note?:string;address?:string;delivery?:string;extra?:string;
+  method?:string;form?:string;carrier?:string;required?:boolean;ship?:string};
 const number=(n:string)=>n.replace(/^.*?([0-9]+)$/,'$1').replace(/^0+/,'');
+const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'other':'';
+const mode=env.ARCHIVE_JOB;
 let stage='binding';
 try{
-  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||target.mode({SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',
-    SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to})!=='copy')throw Error();
+  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild'].includes(mode!))throw Error();
+  const config={SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to,SHADOW_LIVE_PG_CA:env.V2_COMPARE_CA};
+  if(target.mode(config)!=='copy')throw Error();
   const rows=await source.readOnly(to,env.V2_COMPARE_CA,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
-    return (await db.query<Row>(selection)).rows;
+    stage='projection';
+    const reuse=mode==='rebuild';
+    return (await db.query<Row>(`SELECT a.ref,a.num,a.total,${facts.stamp} AS signature,
+      to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS') AS ordered,
+      cardinality(a.phones)=1 AND a.group_id IS NULL AND NOT (a.data->'service' ? a.phones[1]) AS single,
+      a.data->>'address' AS address,a.data->>'note' AS note,a.data->>'delivery' AS delivery,a.data->>'extra' AS extra
+      ${reuse?',f.method,f.form,f.carrier,f.required,f.ship':''}
+      FROM public.archive_orders a ${reuse?'LEFT JOIN v2.archive_order_facts f ON a.ref=f.ref AND f.signature='+facts.stamp:''}
+      WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`)).rows;
   });
-  const sample=rows.filter(r=>wanted.includes(number(r.num)));
-  const hasAddress=(r:Row)=>!!r.address?.trim();
-  const has=(r:Row,re:RegExp)=>re.test([r.note,r.delivery,r.extra].join('\n'));
-  const addressInText=(r:Row)=>has(r,/адрес|ул[. ]|улица|снт/iu);
-  const payInText=(r:Row)=>has(r,/оплат|наличн|QR|СБП/iu);
-  console.log('Cutover coverage '+JSON.stringify({orders:rows.length,single:rows.filter(r=>r.single).length,
-    book:rows.filter(r=>r.book).length,address:rows.filter(hasAddress).length,comment:rows.filter(addressInText).length,
-    pay:rows.filter(payInText).length,sample:sample.length}));
-  stage='sample';
-  if(sample.length!==3)throw Error();
-  const documents=await onec.archiveReader(env).sample(sample.map(r=>r.ref));
-  for(const r of sample){
-    const d=documents.find(x=>x.Ref_Key.toLowerCase()===r.ref);
-    const payment=d?.ФормаОплаты,delivery=d?.СпособДоставки;
-    console.log('Cutover sample '+JSON.stringify({order:number(r.num),single:r.single,book:r.book,structured:hasAddress(r),
-      comment:addressInText(r),payText:payInText(r),dateInText:has(r,/\d{1,2}[.]\d{1,2}/),matched:!!d&&
-      d.Date.slice(0,19)===r.ordered&&d.Number===r.num&&Number(r.total)===Number(d.СуммаДокумента),
-      location:!!d?.АдресДоставки?.trim(),ship:!!d?.ДатаОтгрузки&&!d.ДатаОтгрузки.startsWith('0001'),
-      method:delivery&&['ДоКлиента','Самовывоз','ДоПеревозчика'].includes(delivery)?delivery:'other',
-      payment:payment&&validOnecForm(payment)?payment:'unknown'}));
+  stage='read';
+  const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
+  const out:Parameters<typeof facts.save>[1]=[];
+  const stats={matched:0,conflict:0,address:0,ship:0,due:0,method:0,payment:0,unavailable:0};
+  stage='parse';
+  for(const r of rows){
+    const d=documents?.get(r.ref);
+    if(d&&(d.Number!==r.num||d.Date.slice(0,19)!==r.ordered||Number(r.total)!==Number(d.СуммаДокумента))){
+      stats.conflict++;continue;
+    }
+    if(d||r.method!=null)stats.matched++;
+    const method=take(d?.СпособДоставки??r.method,['ДоКлиента','Самовывоз','ДоПеревозчика','НашимиСилами','ДоКлиентаНашимиСилами','ДоКлиентаПеревозчиком','Перевозчиком']);
+    const carrier=take(d?.СпособДоставки25??r.carrier,['НашимиСилами','СиламиПеревозчика','Самовывоз','ДоКлиента','Перевозчиком']);
+    const pay=d?.ФормаОплаты??r.form,form=pay&&validOnecForm(pay)?pay:pay?'other':'';
+    const raw=d?.ДатаОтгрузки??r.ship;
+    const ship=raw&&/^\d{4}-\d\d-\d\d/.test(raw)?raw.slice(0,10):'';
+    const required=d?.ТребуетсяДоставка??r.required??null;
+    const result=archiveFacts({Date:r.ordered,АдресДоставки:r.address,Комментарий:r.note,
+      ДополнительнаяИнформацияПоДоставке:r.delivery,ДополнительнаяИнформация:r.extra,
+      СпособДоставки:method,СпособДоставки25:carrier,ФормаОплаты:form,ТребуетсяДоставка:required,ДатаОтгрузки:ship});
+    if(!r.single)result.city=result.street='';
+    const {details,street,shipDate}=result;
+    if(street)stats.address++;
+    if(shipDate)stats.ship++;
+    if(details.method)stats.method++;
+    if(details.date)stats.due++;
+    if(details.paymentLabel)stats.payment++;
+    if(!(street||shipDate||details.method||details.date||details.paymentLabel))stats.unavailable++;
+    out.push({...result,signature:r.signature,ref:r.ref,method,form,required,carrier,ship});
+    if(wanted.includes(number(r.num))){
+      const text=[r.note,r.delivery,r.extra].join('\n');
+      const markers=Array.from(new Set(text.toLowerCase().match(/оплата|оплачен|наличн|безнал|ссылк|картой|qr|сбп|доставк|самовывоз|наша машина|курьер|нал при|получател|адрес|сдэк|банк|забер|по сч[её]ту|транспортн/gu)));
+      const location=Array.from(new Set(r.address?.toLowerCase().match(/мо,|павлово-посадск|г\.о\.|снт|округ|деревня|улица|дом |д\.|область|район|ул\.|подъезд|телефон|получател|рядом|код|этаж|домофон|россия|квартира/gu)));
+      console.log('Cutover sample '+JSON.stringify({order:number(r.num),matched:!!d||r.method!=null,method,carrier,required,form,
+        address:!!street,ship:!!shipDate,due:!!details.date,receive:details.method,label:details.paymentLabel,markers,location}));
+    }
   }
+  console.log('Cutover coverage '+JSON.stringify({mode,orders:rows.length,...stats}));
+  stage='validation';
+  if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();
+  stage='publish';
+  await target.connect(config,async db=>{
+    const m=await target.manifest(db);
+    if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
+    await facts.save(db,out);
+  });
+  console.log('Cutover archive '+JSON.stringify({mode,saved:out.length}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

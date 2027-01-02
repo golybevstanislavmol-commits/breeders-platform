@@ -9,35 +9,6 @@ try{
   const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
   const mode=privateJob&&process.env.CUTOVER_RUN;
   if(mode==='links'){
-    if(process.env.CARD_REVIEW==='fields')try{
-      const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
-      const hits=await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>
-        (await db.query(`WITH candidates AS (
-          SELECT a.ref::text ref,a.num,a.total doc_amount,a.total=7128 exact,a.ordered::date=DATE '2026-12-22' dated,false site,
-            false onsite, false bank FROM public.archive_orders a WHERE NOT a.data?'redacted'
-          UNION ALL
-          SELECT u.job->>'ref',u.job->>'number',o.total,o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0)=7128,
-            o.created_at::date=DATE '2026-12-22',true,o.details->>'payment' in ('qr_cash','qr'),
-            EXISTS(SELECT FROM public.order_payment_links l WHERE l.order_id=o.id)
-            FROM public.orders o JOIN public.ut_orders u ON u.order_id=o.id)
-        SELECT CASE WHEN a.num ~ '^(00)?УТ-[0-9]{2,10}$' THEN a.num END AS matched_no,
-          (SELECT bool_or(b.phones && t.phones) FROM public.archive_orders b JOIN public.archive_orders t
-            ON t.num='00УТ-019428' WHERE b.ref::text=a.ref) same_contact,
-          (SELECT bool_or(nullif(trim(b.data->>'name'),'')=trim(t.data->>'name')) FROM public.archive_orders b JOIN public.archive_orders t
-            ON t.num='00УТ-019428' WHERE b.ref::text=a.ref) same_name,
-          regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19428$' same_number,
-          doc_amount,sp.total,sp.paid as credited,sp.due,sp.checked_at,sp.closed,sp.due=712800 due_matches,exact,dated,site,onsite,bank, sp.ref IS NOT NULL AS recorded, sp.state='paid' AS paid, sp.due=0 AS no_due,
-          sp.total=712800 AS matched_total, sp.paid=712800 AS matched_paid,sp.stale,sp.reason IS NOT NULL AS review,
-          sp.checked_at::date>=DATE '2026-12-31' AS since_credit
-          FROM candidates a LEFT JOIN public.ut_payment_snapshots sp ON sp.ref::text=lower(a.ref)
-          WHERE (regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19428$' OR (a.dated AND a.exact))
-          LIMIT 15`)).rows);
-      const source1=await reader.readOnly(process.env.V1_COMPARE_URL!,process.env.V1_COMPARE_CA,async db=>
-        (await db.query(`SELECT a.total AS old_total,sp.paid,sp.due,sp.total,sp.closed FROM public.archive_orders a
-          LEFT JOIN public.ut_payment_snapshots sp ON sp.ref=a.ref
-          WHERE NOT a.data?'redacted' AND regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19428$' LIMIT 3`)).rows);
-      console.log("Card order reconciliation "+JSON.stringify({hits,source1}));
-    }catch{console.log('Card check incomplete')}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));
     await import("./releaseSites.mts").then(m=>m.checkSites()).catch(()=>console.log("Cutover incomplete sites"));

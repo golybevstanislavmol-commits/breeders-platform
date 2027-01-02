@@ -55,7 +55,7 @@ function entry(index: HistoryIndex,r: Row,summary: Row){
   return {origin:'v2',channel:r.channel,ref:'v'+r.id,number:r.number,path:summary.path,row,
     uid:linked?user.id??null:null,contact:linked&&contact||null,date,total,items,lines:items,statusLabel:summary.label,
     manager:d.managerName||'',managerRef,exchangeState:r.exchange_state,
-    exchangeReason:r.exchange_reason,paymentReason:r.payment_reason,paymentSnapshot:r.payment_snapshot,
+    exchangeReason:r.exchange_reason,paymentReason:r.payment_reason,paymentSnapshot:r.payment_snapshot,bankObservation:r.bank_observation,
     sale:['confirmed','warehouse','to_ship','prepared','shipped','delivered'].includes(r.status)&&total>0&&r.fee_cents!=null};
 }
 

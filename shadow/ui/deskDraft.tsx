@@ -8,6 +8,7 @@ import { query } from './query';
 type Context = {
   form: HTMLFormElement;
   cart: Cart;
+  itemsOnly: boolean;
   lineSeries(choice?: Lot[] | null): { key: string; packs: number }[] | null;
   calculator: { selectedDate(): string; restoreDate(value: string): void } | false | undefined;
   addressFields: ReturnType<Window['checkoutAddress']>;
@@ -30,7 +31,7 @@ const time = (stamp: number) => new Date(stamp).toLocaleString('ru-RU', {
 const field = (form: HTMLFormElement, key: string) => form.querySelector<Control>(
   '[name="' + (key === 'name' ? 'buyer_name' : key) + '"]');
 const value = (form: HTMLFormElement, selector: string) => form.querySelector<HTMLInputElement>(selector)?.value;
-const applicable = ({ form, calculator }: Context, key: string) =>
+const applicable = ({ form, calculator, itemsOnly }: Context, key: string) => !itemsOnly &&
   !(key === 'date' && calculator || key === 'kennel_names' && form.querySelector<HTMLFieldSetElement>('#df-kennels')?.disabled);
 
 // Only editable fields go to this session's draft. The server supplies fresh products,
@@ -45,15 +46,17 @@ function snapshot(ctx: Context) {
     else if (key === 'who' && input instanceof HTMLInputElement) data.who = input.checked ? 'other' : 'me';
     else data[key] = input.value;
   }
-  Object.assign(data, addressFields?.read());
-  if (calculator) data.date = calculator.selectedDate() || '';
-  data.recalculate = form.querySelector('#df-recalculate:checked') ? '1' : '0';
+  if (!ctx.itemsOnly) {
+    Object.assign(data, addressFields?.read());
+    if (calculator) data.date = calculator.selectedDate() || '';
+    data.recalculate = form.querySelector('#df-recalculate:checked') ? '1' : '0';
+  }
   data.query = value(form, '#df-product') || '';
   const lines = [...cart.values()].map(({ p, qty, name, price, previousPrice, customPrice, seriesChoice }) => p
     ? { id: p.id, sku: p.sku || '', price: Number(p.price), qty, previousPrice, customPrice, seriesChoice: lineSeries(seriesChoice) }
     : { name: (name || '').slice(0, 500), qty, price: Number(price) || 0 });
   const { order_manager: manager, ...saved } = data;
-  return JSON.stringify({ fields: saved, lines, manager, address: value(form, '#df-full-address') });
+  return JSON.stringify({ fields: saved, lines, manager, address: ctx.itemsOnly ? undefined : value(form, '#df-full-address') });
 }
 
 function restore(ctx: Context, draft: Draft): Notice {
@@ -87,14 +90,14 @@ function restore(ctx: Context, draft: Draft): Notice {
   ctx.show('other', !!form.querySelector('[name=who]:checked'));
   field(form, 'r_phone')?.dispatchEvent(new Event('input'));
   const full = form.querySelector<HTMLInputElement>('#df-full-address');
-  if (draft.address && full) {
+  if (!ctx.itemsOnly && draft.address && full) {
     full.value = draft.address;
     full.dispatchEvent(new Event('input', { bubbles: true }));
   }
   addressFields?.load();
   const recalculate = form.querySelector<HTMLInputElement>('#df-recalculate');
   if (recalculate) recalculate.checked = data.recalculate === '1';
-  if (calculator) calculator.restoreDate(data.date || '');
+  if (!ctx.itemsOnly && calculator) calculator.restoreDate(data.date || '');
   cart.clear();
   for (const line of draft.lines) cart.set(line.p?.id ?? Symbol(), line);
   ctx.renderCart();

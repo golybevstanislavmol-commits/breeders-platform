@@ -5,6 +5,7 @@ const {html,frame,time,rub,statusNames,phoneMask,accessScreen,reactScreen}=requi
 const {randomUUID}: typeof import('node:crypto')=require('node:crypto');
 const {amounts}=require('./amount.mts');
 const staff=require('./staffList.cts');
+const {paymentText}=require('./staffView.cts');
 const notificationEmail=require('./notificationEmail.mts');
 const choices=require('./applicationChoices.cts');
 const privacy=require('./privacy.cts');
@@ -43,7 +44,7 @@ function summary(store: Store,index: HistoryIndex,records: Row[],role: string,ro
   if(cached&&cached.revision===revision)return cached;
   const counts=Object.fromEntries(Object.keys(labels).map(key=>[key,0]));
   const recent=[],issues=[];
-  let active=0;
+  let active=0,livePayment=false;
   const stages=new Map(Object.entries(tags).map(([key,label])=>[label,key]));
   rows??=feed(store,index,records,role);
   for(const r of rows){
@@ -51,7 +52,10 @@ function summary(store: Store,index: HistoryIndex,records: Row[],role: string,ro
     counts[stage]!++;
     if(r.active)active++;
     const amount=amountOf(r);
-    if(recent.length<6)recent.push({number:r.number,path:r.path,label:r.status,at:r.date,amount});
+    if(recent.length<6){
+      livePayment||=staff.livePayment(r.entry);
+      recent.push({number:r.number,path:r.path,label:[r.status,paymentText(r)].filter(Boolean).join(' · '),at:r.date,amount});
+    }
     const row=r.entry.row;
     if(!row||row.pending||row.failed)continue;
     const invoice=require('./replay/evidence.cts').invoiceReason(row)==='amount';
@@ -60,7 +64,7 @@ function summary(store: Store,index: HistoryIndex,records: Row[],role: string,ro
         label:invoice?'Сверить счёт':row.ut?.deleted?'Пометка на удаление':'Нулевая сумма в 1С'});
   }
   const result={revision,counts,recent,total:rows.length,active,issues};
-  if(cacheable)summaries.set(index||store,result);
+  if(cacheable&&!livePayment)summaries.set(index||store,result);
   return result;
 }
 function trials(records: Row[],viewer: string){

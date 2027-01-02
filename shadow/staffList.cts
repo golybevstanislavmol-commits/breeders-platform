@@ -47,13 +47,15 @@ function read(body: Row,kind: string,defaultScope='all'){
  if(scope==='mine')delete f.owner;
  return {sort,tab,scope,q:q.trim(),page,f};
 }
+// A bank reading can arrive or expire independently of the published history.
+const livePayment=(e: Row)=>(e.origin==='site'||e.origin==='v2')&&e.row?.order?.details?.payment==='online';
 function project(e: Row,index: HistoryIndex,role: string){
- if(!models.has(e)){
-  const p=orders.project(e,index);
-  models.set(e,Object.assign(p,{owner:p.owner||noManager,
-   day:dateKey(p.date),created:ms(p.date)}));
+ let p=models.get(e);
+ if(!p){
+  p=orders.project(e,index);
+  Object.assign(p,{owner:p.owner||noManager,day:dateKey(p.date),created:ms(p.date)});
+  if(!livePayment(e))models.set(e,p);
  }
- const p=models.get(e);
  return role==='admin'?p:orders.operationalView(p);
 }
 function person(u: Client,index: HistoryIndex){
@@ -118,19 +120,27 @@ function select({kind,index,people,session,state,trials,now=Date.now(),mine=assi
   if(!byRole)recentOrders.set(index,byRole=new Map());
   const saved=byRole.get(session.role);
   initial=index.visible.length;
+  // Payment updates affect facets and alerts, but never the sort key.
+  // Reuse the ordering and the counts of unchanged entries only.
+  let refresh:number[];
   if(saved&&saved.source===index.visible&&saved.hits.length===initial){
-   hits=saved.hits;
+   refresh=saved.refresh;
+   hits=refresh.length?saved.hits.slice():saved.hits;
+   for(const i of refresh)hits[i]=project(hits[i].entry,index,session.role);
    for(const k of keys)choices[k]=new Map(saved.choices[k]);
    Object.assign(counts,saved.counts);
   }else{
-   for(const e of index.visible){
-    const r=project(e,index,session.role);
-    describe(r);count(r);hits.push(r);
-   }
+   refresh=[];
+   for(const e of index.visible)hits.push(project(e,index,session.role));
    hits.sort(newest);
-   byRole.set(session.role,{source:index.visible,hits,counts:{...counts},
+   for(const [i,r] of hits.entries()){
+    if(livePayment(r.entry))refresh.push(i);
+    else {describe(r);count(r)}
+   }
+   byRole.set(session.role,{source:index.visible,hits,refresh,counts:{...counts},
      choices:Object.fromEntries(keys.map(k=>[k,new Map(choices[k])]))});
   }
+  for(const i of refresh){describe(hits[i]);count(hits[i])}
   if(rows.length>initial)hits=hits.slice();
  }
  const query=q&&/\d|[a-f]{8}/i.test(q)?orders.numberQuery(q):null;
@@ -201,4 +211,4 @@ async function handle(opts: Row){
  }
  return send(200,require('./staffView.cts').list(model,{...opts,buyers,direct:index.direct}));
 }
-module.exports={select,read,project,dateKey,handle,queue,newest};
+module.exports={select,read,project,dateKey,handle,queue,newest,livePayment};

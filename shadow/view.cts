@@ -16,17 +16,10 @@ const items = (v: unknown) => Array.isArray(v) ? v.filter(x => x && typeof x ===
 const missing = (v: unknown) => v === '' || v == null;
 const number = (v: unknown) => !missing(v) && Number.isFinite(Number(v));
 const cents = (v: unknown) => number(v) ? Math.round(Number(v)*100) : null;
-const money = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
-const rub = (v: number | null | undefined) => number(v) ? money.format(v!/100)+' ₽' : '—';
+const {rub,time}:typeof import('./paymentFormat.mts')=require('./paymentFormat.mts');
 const v2 = (o: Order) => Number(o.details?.version)===2;
 const {amounts}=require('./amount.mts');
 const netCents=(o: Order)=>amounts(o)?.total??null;
-const clock = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
-const time = (v: string | number | Date | null | undefined) => {
-  if(!v&&v!==0)return '—';
-  const at=new Date(v);
-  return Number.isFinite(at.getTime())?clock.format(at):'—';
-};
 const orderPath = (id: number | string) => /^[0-9]+$/.test(String(id)) ? '/orders/'+id : null;
 const buyerOf = ({order,related}: OrderRow) => {
   const d = order.details || {}, saved = related?.buyer || {};

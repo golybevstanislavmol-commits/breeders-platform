@@ -15,7 +15,8 @@ test('Платёжная страница на локальном HTTP. Толь
   const number='KM-000102';
   let state='pending',opens=0,overpaid;
   const bank={
-    open:async(_,id,signed)=>{
+    open:async(_,id,signed,renew)=>{
+      assert.equal(renew,!signed);
       if(id!==token)return null;
       opens++;
       return {number,total:12345,amount:10045,paid:2300,state,overpaid,expiresAt:Date.now()+3600000,

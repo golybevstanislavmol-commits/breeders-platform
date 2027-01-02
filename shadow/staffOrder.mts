@@ -6,7 +6,8 @@ import { order as assignedOrder, type AssignmentIndex, type Client } from './sta
 import { orderStatus, ORDER_STATUS } from '../src/orderStatus.js';
 import { paymentLabel } from '../src/paymentMethods.js';
 import { amounts } from './amount.mts';
-import { recent, type LegacyOrder } from './legacyBank.mts';
+import { describePayment, type Reading } from './paymentDisplay.mts';
+import { recent, readClosed, type LegacyOrder } from './legacyBank.mts';
 import { validDay } from '../src/delivery/runs.js';
 import { toHouse } from '../src/delivery/geo.js';
 import warehouseLabel from '../src/warehouseLabel.js';
@@ -52,7 +53,7 @@ export type Entry = {
   pricing?: boolean; pendingPrice?: boolean; channel?: string; date?: string; total?: number | null;
   uid?: number | null; contact?: Client | null; row?: Row; order?: Archive;
   manager?: string; managerRef?: string | null; managerPending?: boolean;
-  statusLabel?: string; exchangeState?: string; paymentReason?: string; paymentSnapshot?: PaymentSnapshot | null;
+  statusLabel?: string; exchangeState?: string; paymentReason?: string; paymentSnapshot?: PaymentSnapshot | null; bankObservation?: Reading | null;
   duplicate?: boolean; needsReview?: boolean; decided?: boolean; archiveDestination?: boolean;
 };
 const { currentBalance, invoiceReason }: {
@@ -199,6 +200,9 @@ const closedPending = { pay: 'Банк не подтвердил оплату п
 // Only an acquiring response or the exact recorded bank attempt is evidence.
 function linkedPayment(r: Row, total: Entry['total']): Settlement {
   const o = r.order!, related = r.related;
+  const closed = readClosed(r,total);
+  if (closed?.state === 'paid') return paidInFull(total);
+  if (closed) return {pay: from(reversals,closed.state) || closedPending.pay};
   const p: NonNullable<Row['related']>['ut_payment'] = related?.ut_payment?.verified ? related.ut_payment : recent(r, total);
   if (p?.verified && p.stale === false && p.bank) {
     if (p.total !== total || p.reason || typeof p.paid !== 'number' || typeof p.due !== 'number') return review;
@@ -323,12 +327,15 @@ export function project(e: Entry, index?: Index) {
   const who = person(e, index), o = e.row?.order, d = o?.details || e.order?.details || {}, assignee = assignedOrder(index, e);
   const provisional = e.pricing ? d.feeCents == null : e.origin === 'v2' ? d.feeCents === null : !!o && !!amounts(o)?.provisional;
   const payLabel = trim(d.paymentLabel) || trim(paymentLabel(d)) || 'Не указан';
+  const payment = settlement(e, provisional);
+  const linked = d.payment === 'online' && e.origin !== 'draft' || archivedLink(e);
   const p = {
     entry: e, number: number(e), path: path(e), subject: who.subject || '', name: who.name,
     phone: who.phone || '', kennel: who.kennel || '', ...stage(e), ...receiving(e, who.hidden),
     owner: assignee?.key, ownerOnly: !!assignee?.ownerOnly, manager: e.manager || assignee?.name || '', managerRef: e.managerRef || '',
     managerId: o?.onec_manager_id || d.onec_manager_id || e.order?.managerId || null,
-    payMethod: from(methods, d.payment) || payLabel, payLabel, ...settlement(e, provisional),
+    payMethod: from(methods, d.payment) || payLabel, payLabel, ...payment,
+    ...(linked && describePayment(e, payment, provisional)),
     date: e.date, total: e.total ?? null, ...(e.pendingPrice && { pendingPrice: true }), provisional, action: '', operational: ''
   };
   p.action = attention(e, p, true);
@@ -354,6 +361,6 @@ export function matches(p: Projection, q: string) {
   const phones = [p.phone, ...who?.phones || []].filter((n): n is string => !!n);
   if (phone) return phones.some(n => normalize(n) === phone);
   if (phones.some(phoneSearch(query).matches)) return true;
-  const haystack = norm([p.name, p.kennel, p.address, p.status, ...who?.names || [], ...phones].join(' '));
+  const haystack = norm([p.name, p.kennel, p.address, p.status, p.payDisplay || p.pay, ...who?.names || [], ...phones].join(' '));
   return query.split(' ').every(word => haystack.includes(word));
 }

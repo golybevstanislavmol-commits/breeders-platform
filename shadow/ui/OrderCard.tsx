@@ -1,12 +1,14 @@
-import { Fragment, type ComponentProps } from 'react';
+import { Fragment, isValidElement, type ReactElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ProductThumb } from './ProductThumb';
+import { Icon, type Icons } from './Icon';
 import { Token } from './Login';
 
 // The server wraps each slot with the view template's escaping helper first.
 // These are only for pre-rendered, role-specific components (e.g. bank payment).
-type Slot = { content: string } | null;
+type Slot = { content: string } | ReactElement | null;
 function SectionContent({ slot, className }: { slot: Slot; className?: string }) {
+  if (isValidElement(slot)) return className ? <div className={className}>{slot}</div> : slot;
   return slot?.content ? <div className={className} dangerouslySetInnerHTML={{ __html: slot.content }} /> : null;
 }
 
@@ -87,10 +89,45 @@ type Card = {
   products: Product[]; unavailable: boolean; method?: string; hasDelivery: boolean; deliveryNote?: string;
   handling: Pairs; buyer: Pairs; deliveryFields: Pairs; price: Pairs; total: string; paymentFields: Pairs;
   meta: Slot; badges: Slot; notices: Slot; actions: Slot; extra: Slot; settlement: Slot; payment: Slot; below: Slot;
-  controls?: Controls; timeline?: Timeline;
+  controls?: Controls; timeline?: Timeline; paths?: Icons;
+  paymentView?: {label:string; tone:'pending'|'ok'|'warning'|'error'; advice?:string; history:Pairs};
+  bankInfo?: Pairs;
+  buyerPayment?: { revision:string; waiting:boolean; nonce?:string };
 };
-export function orderCard(card: Card) {
-  return renderToStaticMarkup(<article className="order-card">
+type PaymentProps = Pick<Card,'paymentFields'|'paymentView'|'buyerPayment'|'bankInfo'|'paths'|'payment'|'settlement'>;
+function PaymentSection({paymentFields, paymentView: view, bankInfo, paths, payment, settlement, buyerPayment}: PaymentProps) {
+  if (!view) return <>
+    <Details fields={paymentFields} /><SectionContent slot={settlement} /><SectionContent slot={payment} />
+  </>;
+  const [method, ...balance] = paymentFields;
+  const icon = view.tone === 'ok' ? 'circle-check' : view.tone === 'pending' ? 'clock-3' : 'info';
+  return <>
+    {method && <Details fields={[method]} />}
+    <div className="oc-pay" data-buyer-payment={buyerPayment?.revision} data-waiting={buyerPayment?.waiting || undefined}>
+      <div className={'oc-pay-state oc-pay-' + view.tone} role="status" aria-label="Статус оплаты">
+        {paths && <Icon paths={paths} name={icon} size={18} />}<strong>{view.label}</strong>
+      </div>
+      <Details fields={balance} />
+      {view.advice && <p className="oc-pay-note">{view.advice}</p>}
+      <SectionContent slot={payment} className="oc-pay-actions" />
+      <details className="oc-pay-history">
+        <summary>История оплаты</summary>
+        <ol>{view.history.map(([at,event],i) => <li key={i}><small>{at}</small>{event}</li>)}</ol>
+        {!!bankInfo?.length && <Details fields={bankInfo} />}
+        <SectionContent slot={settlement} />
+      </details>
+    </div>
+    {buyerPayment?.waiting && buyerPayment.nonce && <>
+      <span data-payment-watch="" role="status" />
+      <script nonce={buyerPayment.nonce} src="/paymentClient.js?v=3" defer />
+    </>}
+  </>;
+}
+export function orderPayment(props: PaymentProps) {
+  return renderToStaticMarkup(<PaymentSection {...props} />);
+}
+export function OrderCard(card: Card) {
+  return <article className="order-card">
     <a className="back" href={card.staff ? '/' : '/purchases'}>← Все заказы</a>
     <div className="heading oc-title"><div><h1>{card.title}</h1>
       {card.created && <small>Создан · {card.created}</small>}<SectionContent slot={card.meta} /></div>
@@ -117,12 +154,15 @@ export function orderCard(card: Card) {
     </div><aside className="oc-side"><section className="panel">
       <h2>Сумма заказа</h2><Details fields={card.price} />
       <div className="entry oc-total"><strong>{card.total}</strong></div>
-      <h3>Оплата</h3><Details fields={card.paymentFields} />
-      <SectionContent slot={card.settlement} /><SectionContent slot={card.payment} />
+      <h3>Оплата</h3><PaymentSection {...card} />
     </section></aside></div>
     <SectionContent slot={card.below} />
     {card.timeline && <Changes {...card.timeline} />}
-  </article>);
+  </article>;
+}
+
+export function orderCard(card: Card) {
+  return renderToStaticMarkup(<OrderCard {...card} />);
 }
 
 export function orderProducts(props: { products: Product[] }) {

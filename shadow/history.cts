@@ -318,7 +318,8 @@ function compile(data: Generation,store: Store,profiles=store.profiles){
 function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrder.mts').project(e)){
   // Only copy public display fields. The full staff projection also holds
   // contacts, internal references, comments and reconciliation data.
-  const {number,status,tone,active,due,shipDate,requested,method,address,warehouse,payMethod,payLabel,pay,total,provisional}=display;
+  const {number,status,tone,active,due,shipDate,requested,method,address,warehouse,payMethod,payLabel,pay,payDisplay,total,provisional}=display;
+  const {paymentView,paymentSummary}=display;
   const d=e.row?.order?.details;
   // A historic telephone match can establish order ownership, not the
   // identity of a recipient. Keep their street out of the customer's view.
@@ -327,6 +328,7 @@ function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrde
     d&&!d.for_other&&!d.recipientOther&&!d.recipientPhone;
   const source=e.origin==='v2'?e.lines.filter((l: Row)=>l.id&&l.packKey):e.lines;
   const order=project(e);
+  if(e.origin==='archive'&&require('./staffOrder.mts').archivedLink(e))order.payment=payMethod;
   const buyer=e.row?.related?.buyer;
   if(e.row&&!buyer?.stopped&&!buyer?.unavailable)
     Object.assign(order,require('./actingCustomer.cts').customerNotes(e.row.order));
@@ -337,7 +339,13 @@ function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrde
   });
   return {...order,displayNumber:number,statusLabel:status,total,provisional,tone,active,due,shipDate,requested,method,
     address:method==='Самовывоз'||ownAddress?address:'',warehouse,payMethod,payLabel,pay,
-    ...(display.paymentSummary&&{paymentSummary:display.paymentSummary}),
+    ...(payDisplay&&{payDisplay}),
+    ...(paymentView&&{paymentView:{label:paymentView.label,tone:paymentView.tone,
+      ...(paymentView.advice&&{advice:paymentView.advice}),
+      history:paymentView.history.map(([at,text]:[string,string])=>[at,text])}}),
+    ...(paymentSummary&&{paymentSummary:{paid:paymentSummary.paid,due:paymentSummary.due,
+      ...(paymentSummary.checkedAt&&{checkedAt:paymentSummary.checkedAt}),
+      ...(paymentSummary.previous!=null&&{previous:paymentSummary.previous})}}),
     reorder:match?match(source,null,e.origin==='archive'):[]};
 }
 function purchases(index: HistoryIndex,uid: number,snapshot: Snapshot | null,preview=false){

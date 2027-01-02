@@ -17,7 +17,7 @@ type Details=Omit<Order['details'],'addr'>&{
 };
 type CatalogRow={
   Ref_Key:string;DeletionMark:boolean;Code?:string;Description?:string;Недействителен?:boolean;
-  Подразделение_Key?:string;СтавкаНДС_Key?:string;
+  Подразделение_Key?:string;СтавкаНДС_Key?:string;ТипНоменклатуры?:string;
 };
 type Line=Record<string,unknown>&{
   Сумма:number;СтавкаНДС_Key:string;Склад_Key:string;Количество:number;ВариантОбеспечения:string;
@@ -45,11 +45,14 @@ type ExchangeStep={
 type Link=DocumentId&{
   doc:Document;request_hash:string;invoice_ref:string;invoice_number:string;invoice_version:string;
 };
-type Leased=Link&Pick<Order,'id'|'status'|'total_cents'>&{km:string};
+type Leased=Link&Pick<Order,'id'|'status'|'total_cents'>&{km:string;online?:boolean};
+type RevisionAuthor={id:number;name:string;role:'admin'|'lead'|'manager';acting:boolean};
+export type Revision={proof:PaymentProof;items:OrderLine[];total:number;goods:number;changed:boolean};
 type Balance={free:number;shipping:number;need?:number;seriesMatch?:boolean};
 type Shipment={state:string;paymentCoverage?:string;orders:{deleted:boolean;posted:boolean}[]};
 type Transport=ReturnType<typeof transport>;
 type Inspection=Transport['inspection'];
+export type {Link,Inspection,Document,Remote};
 type Read=Inspection['read'];
 type Fetch=(url:URL,options:RequestInit)=>Promise<Response>;
 
@@ -57,6 +60,7 @@ type Fetch=(url:URL,options:RequestInit)=>Promise<Response>;
 // No scheduler, connection or default exchange client. The caller supplies a
 // dedicated V2 client. Only a fresh, explicitly activated KM may send POSTs.
 const {isDeepStrictEqual}:typeof import('node:util')=require('node:util');
+const {createHash}:typeof import('node:crypto')=require('node:crypto');
 const ledger:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {mode}:import('./v2Database.cts').Module=require('./v2Database.cts');
 const {configuration}:{configuration(env:Env):Pick<Config,'url'|'authorization'>}=require('../src/onec/metadata');
@@ -95,6 +99,24 @@ function ensure(ok:unknown,code:string):asserts ok {if(!ok)throw new Halt('ONEC_
 function reason(error:unknown){return error instanceof Halt?error.message:'ONEC_REVIEW'}
 
 async function install(db:Db){
+  await db.query(`ALTER TABLE v2.queue ADD COLUMN IF NOT EXISTS revision_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS warehouse_clear boolean, ADD COLUMN IF NOT EXISTS edit_request jsonb`);
+  await db.query(`CREATE INDEX IF NOT EXISTS v2_onec_edits_due ON v2.queue(revision_due_at,order_id)
+    WHERE target='onec' AND revision_due_at IS NOT NULL`);
+  // A verified external change is not an action by the original salesperson.
+  // Keep the existing positive staff IDs, reserving zero for this source only.
+  await db.query(`DO $$ BEGIN
+    IF to_regclass('v2.order_changes') IS NOT NULL AND NOT EXISTS(
+        SELECT FROM pg_constraint WHERE conrelid=to_regclass('v2.order_changes')
+          AND conname='order_changes_actor_source') THEN
+      ALTER TABLE v2.order_changes
+        DROP CONSTRAINT order_changes_actor_id_check,
+        DROP CONSTRAINT order_changes_actor_role_check,
+        ADD CONSTRAINT order_changes_actor_source CHECK(
+          actor_id>0 AND actor_role IN ('admin','lead','manager')
+          OR actor_id=0 AND actor_role='onec' AND actor_name='1С' AND NOT acting);
+    END IF;
+  END $$`);
   await db.query(`CREATE TABLE IF NOT EXISTS v2.onec_documents (
     order_id integer PRIMARY KEY REFERENCES v2.orders(id),
     external text NOT NULL UNIQUE, request_hash text NOT NULL,
@@ -129,12 +151,13 @@ function financialRows(remote:Remote|undefined,expected:Document){
       ['ИдентификаторСтроки','Сумма','СуммаСНДС','СуммаНДС','СтавкаНДС_Key'].every(k=>remote.Товары[i]?.[k]===t[k]));
 }
 function transport(config:Config,send:Fetch,readOnly=false,onDenied?:()=>void){
-  async function request(path:string,method='GET',body?:unknown){
+  async function request(path:string,method='GET',body?:unknown,etag?:string,single?:{id:string;version:string}){
     ensure(!readOnly||method==='GET','READ_ONLY');
     const target=new URL(path,config.url);
     ensure(target.origin===config.url.origin&&target.pathname.startsWith(new URL('.',config.url).pathname),'ENDPOINT');
     const response=await send(target,{method,redirect:'error',signal:AbortSignal.timeout(25000),
-      headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json;charset=utf-8'},
+      headers:{...(etag&&{'If-Match':etag}),Authorization:config.authorization,
+        Accept:single?'application/json;odata=fullmetadata':'application/json','Content-Type':'application/json;charset=utf-8'},
       body:body?JSON.stringify(body):undefined} as RequestInit);
     if([401,403,429].includes(response.status))onDenied?.();
     if(!response.ok||method!=='GET'){
@@ -151,6 +174,15 @@ function transport(config:Config,send:Fetch,readOnly=false,onDenied?:()=>void){
     }
     const data:{value?:unknown;'odata.nextLink'?:string;'@odata.nextLink'?:string;d?:{results?:unknown;__next?:string}}=
       JSON.parse(Buffer.concat(parts).toString().replace(/^\uFEFF/,''));
+    if(single){
+      // Never use the collection ETag or invent a token from DataVersion.
+      const record=(data.d??data) as Record<string,unknown>;
+      const tags=[response.headers.get('ETag'),record['odata.etag'],record['@odata.etag']].filter(t=>t!=null);
+      const token=tags[0];
+      ensure(ref(record.Ref_Key)===single.id&&record.DataVersion===single.version&&
+        typeof token==='string'&&/^(?:W\/)?"[!#-~]{1,256}"$/.test(token)&&tags.every(t=>t===token),'EDIT_VERSION');
+      return {value:[token]};
+    }
     const value=data.value??data.d?.results;
     ensure(Array.isArray(value)&&!data['odata.nextLink']&&!data['@odata.nextLink']&&!data.d?.__next,'INCOMPLETE');
     return {value};
@@ -179,6 +211,31 @@ function transport(config:Config,send:Fetch,readOnly=false,onDenied?:()=>void){
     stock:(doc:Document,id:string|null):Promise<Balance[]>=>require('../src/onec/orderStock').stock(doc,id,read),
     shipment:(id:string,_:unknown,items:Line[],payment:boolean)=>warehouse.shipment(id,read,items,payment),
     invoice:{find:gateway.find,findActive:gateway.findActive}};
+  // Some deployments omit entity tags in JSON lists. Resolve only the two
+  // already bound entities, once per exact version during this explicit edit.
+  function editInspection(link:Link,resize:boolean){
+    const tags=new Map<string,string>();
+    async function tagged<T extends Remote|Bill>(row:T,entity:string,id:string):Promise<T>{
+      const data=row as Record<string,unknown>,version=data.DataVersion;
+      if(data['odata.etag']!=null||data['@odata.etag']!=null||!guid(id)||ref(row.Ref_Key)!==id||
+        typeof version!=='string'||!version.trim())return row;
+      const key=id+'/'+version;
+      if(!tags.has(key)){
+        const response=await request(entity+"(guid'"+id+"')",'GET',undefined,undefined,{id,version});
+        const token=response?.value[0];
+        ensure(typeof token==='string','EDIT_VERSION');
+        tags.set(key,token);
+      }
+      return {...row,'odata.etag':tags.get(key)};
+    }
+    return {...inspection,lookup:async(number:string)=>{
+      const order=await lookup(number);
+      return order&&tagged(order,orderEntity,link.ref);
+    },invoice:{...inspection.invoice,find:async(id:string)=>{
+      const bills=await gateway.find(id);
+      return !resize||!bills?bills:Promise.all(bills.map(b=>tagged(b,'Document_СчетНаОплатуКлиенту',link.invoice_ref)));
+    }}};
+  }
   // No PATCH, deletes, old documents, payment postings or catalogue writes.
   function writer(order:DispatchOrder,save:ReturnType<typeof checkpoint>){
     let created=false,posted=false,billed=false,invoicePosted=false,latest:Remote|undefined,expected:Document;
@@ -220,7 +277,7 @@ function transport(config:Config,send:Fetch,readOnly=false,onDenied?:()=>void){
       }
     };
   }
-  return {inspection,writer};
+  return {inspection,writer,request,editInspection};
 }
 
 async function catalog(read:Read,entity:string,id:string|null|undefined,fields:string[]){
@@ -237,7 +294,7 @@ async function rubles(read:Read,id:string){
 
 // The original draft() loads legacy tables and global configuration. Build
 // the same retail fields from the reviewed V2 snapshot and live catalogues.
-function project(order:DispatchOrder,config:Config){
+function project(order:DispatchOrder,config:Config,approvedEdit=false){
   const d=order.details;
   const staff=order.channel==='desk'?order.actor_id:order.editor;
   const desk=Number.isInteger(staff)&&staff!>0;
@@ -255,7 +312,9 @@ function project(order:DispatchOrder,config:Config){
   ensure(details.buyer.name&&details.buyer.phone&&(d.recipientOther||
     d.recipientName===d.buyerName&&d.recipientPhone===d.buyer_phone),'CONTACT');
   if(d.method==='delivery'){
-    ensure(validDay(d.date)&&d.date!>=moscowDay(),'DELIVERY_DATE');
+    // A composition-only edit retains the existing shipment date on the
+    // posted document, including when a previously scheduled day has passed.
+    ensure(validDay(d.date)&&(approvedEdit||d.date!>=moscowDay()),'DELIVERY_DATE');
     details.method='courier';
     details.addr={city:d.city,street:d.street,flat:d.flat,entrance:d.entrance,floor:d.floor,intercom:d.intercom};
     details.address=composeAddress(details.addr);
@@ -270,7 +329,7 @@ function project(order:DispatchOrder,config:Config){
     ensure(!products.has(id)&&!rest.length&&guid(key)&&variant(v)&&guid(p)&&Number.isSafeInteger(factor)&&
       factor>=1&&factor<=1000000&&Number.isSafeInteger(qty)&&qty>0&&qty<=999,'PRODUCT');
     ensure(Number.isSafeInteger(unit)&&unit>0&&price===unit/100&&
-      (item.manual?desk&&item.manualPrice===true&&item.base_price===item.base/100:item.base===unit),'PRICE');
+      (item.manual?(desk||approvedEdit)&&item.manualPrice===true&&item.base_price===item.base/100:item.base===unit),'PRICE');
     total+=unit*qty;
     products.set(id,{id,sku,pack,name,brand,onec_ref:ref(key)!,onec_pack:ref(p)!,onec_variant:variant(v)!,onec_units:factor});
     items.push({product_id:id,price,qty,name});
@@ -300,11 +359,11 @@ async function receiving(o:ReturnType<typeof project>['o'],map:Mapping,read:Read
   }catch{throw new Halt('ONEC_DELIVERY_POINT')}
 }
 
-async function draft(order:DispatchOrder,config:Config,account:Account,io:Inspection){
-  const {read}=io,{o,products}=project(order,config),d=o.details;
+async function draft(order:DispatchOrder,config:Config,account:Account,io:Inspection,edit=false){
+  const {read}=io,{o,products}=project(order,config,edit),d=o.details;
   const map={partner:account.partner,party:account.party,warehouse:d.warehouseRef,retail:true};
   const live=await simulator.lookup([...products.values()],order.number,read,map);
-  ensure(live.duplicate===false,live.duplicate?'DUPLICATE':'LOOKUP');
+  ensure(live.duplicate===edit,live.duplicate?'DUPLICATE':'LOOKUP');
   ensure(!live.limited&&live.template,'CATALOG');
   const s=simulator.build(o,products,live),a=live.template;
   const fields:{СкидкиРассчитаны:boolean;Товары:Line[]}=orderFields({...s,retail:true});
@@ -349,7 +408,7 @@ async function draft(order:DispatchOrder,config:Config,account:Account,io:Inspec
     if(doc.ТребуетсяДоставка&&d.onecNotes.delivery?.trim())doc.ДополнительнаяИнформацияПоДоставке=d.onecNotes.delivery;
     job.manualNotes=true;
   }
-  if(order.items.some(l=>l.seriesChoice!=null)){
+  if(!edit&&order.items.some(l=>l.seriesChoice!=null)){
     try{await manualLots(job,order.items,io)}catch{throw new Halt('ONEC_SERIES')}
   }
   return job;
@@ -497,15 +556,35 @@ function checkedDocument(link:Link,order:Pick<Order,'total_cents'>,remote:Remote
     typeof remote.DataVersion==='string'&&remote.DataVersion.trim()&&
     remote.СуммаДокумента===Number(order.total_cents)/100&&shipment.paymentTerms(doc,remote)&&
     Array.isArray(remote.Товары)&&same(remote,doc)&&financialRows(remote,doc)&&
-    remote.Товары.every(t=>t.Отменено===false&&t.Склад_Key===remote.Склад_Key),'DOCUMENT');
+    remote.Товары.every((t,i)=>t.Отменено===false&&t.Склад_Key===remote.Склад_Key||
+      t.Отменено===true&&doc.Товары[i]?.Отменено===true),'DOCUMENT');
+}
+
+async function editableWarehouse(io:Inspection,link:Link,remote:Remote,prior?:Shipment){
+  if(prior?.orders.some(o=>!o.deleted&&o.posted))return false;
+  const {checkEditWarehouse}:typeof import('./v2OnecEdit.mts')=require('./v2OnecEdit.mts');
+  try{
+    await checkEditWarehouse(io,{ref:link.ref,doc:remote},prior);
+    return true;
+  }catch{return false}
+}
+// This flag is only a hint for the manager's order card. Re-read UT on
+// entering edit mode and again under the authorized edit command.
+async function editHint(db:Db,link:Leased,clear:boolean){
+  return !!await first(db,`UPDATE v2.queue q SET warehouse_clear=$4
+    FROM v2.orders o ${owned} WHERE o.id=$1 AND q.order_id=o.id AND q.target='onec'
+      AND q.state='done' AND d.stage='done' AND d.version=$2 AND o.request_hash=$3
+      AND o.status IN ('new','confirmed','warehouse','to_ship','prepared')
+      AND NOT EXISTS(SELECT FROM v2.queue b WHERE b.order_id=o.id AND to_jsonb(b)#>>'{edit_request,stage}'='sending')
+    RETURNING q.order_id`,[link.id,link.version,link.request_hash,clear]);
 }
 
 // One outstanding poll per idle worker cycle. A lease never reopens a
 // completed dispatch. No network request occurs inside a SQL transaction.
 async function pollShipment(db:Db,io:Inspection){
   const link=await first<Leased>(db,`UPDATE v2.queue lease SET due_at=clock_timestamp()+interval '5 minutes'
-    FROM (SELECT d.*,o.id,o.status,o.total_cents,o.number AS km ${source} ${owned}
-      WHERE ${eligible} AND q.state='done' AND d.stage='done' AND q.due_at<=clock_timestamp()
+    FROM (SELECT d.*,o.id,o.status,o.total_cents,o.number AS km,o.details->>'payment'='online' AS online ${source} ${owned}
+      WHERE ${eligible} AND q.state='done' AND d.stage='done' AND q.due_at<=clock_timestamp() AND q.revision_due_at IS NULL
         AND (SELECT count(*)=2 FROM v2.order_consumers WHERE ready
           AND checked_at BETWEEN clock_timestamp()-interval '90 seconds' AND clock_timestamp())
         AND o.status IN ('new','confirmed','warehouse','to_ship','prepared')
@@ -515,11 +594,20 @@ async function pollShipment(db:Db,io:Inspection){
   try{
     ensure(link.km===ledger.number(link.id),'BINDING');
     const remote=await io.lookup(link.km);
+    if(remote&&remote.DataVersion!==link.version)await db.query(`UPDATE v2.queue
+      SET revision_due_at=coalesce(revision_due_at,clock_timestamp())
+      WHERE order_id=$1 AND target='bank' AND attempts=1 AND state IN ('done','processing','review')`,[link.id]);
     checkedDocument(link,link,remote);
     ensure(remote.DataVersion===link.version&&series.matches(remote,link.doc)&&
-      remote.Товары.every((t,i)=>['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)&&
+      remote.Товары.every((t,i)=>t.Отменено||['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)&&
         t.ВариантОбеспечения===link.doc.Товары[i]!.ВариантОбеспечения),'DOCUMENT');
     const wh=await io.shipment(link.ref,undefined,remote.Товары,true);
+    if(link.online){
+      const clear=await editableWarehouse(io,link,remote,wh);
+      await editHint(db,link,clear);
+      if(clear)return;
+    }
+    if(!link.online&&wh.orders.some(t=>t.posted&&!t.deleted))await editHint(db,link,false);
     const next=shipment.stage(wh);
     if(next===null&&wh.state==='clear'&&['new','confirmed'].includes(link.status))return;
     ensure(wh.state==='locked'&&wh.paymentCoverage==='full'&&next!=null&&stages.includes(next)&&
@@ -538,19 +626,44 @@ async function pollShipment(db:Db,io:Inspection){
       await advance(db,link,link,next);
     });
   }catch(e){
+    await editHint(db,link,false);
     await event(db,link.id,link.ref,link.version,reason(e));
   }
 }
 
 // This read-only 1C path is used before bank registration and again before
 // redirecting the buyer. A warehouse issue or posted invoice is not payment.
-async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
+async function paymentBinding(db:Db,order:Order,lock=false){
   const link=await first<Link>(db,`SELECT d.* ${source} ${owned} WHERE ${eligible} AND o.id=$1 AND q.state='done'
-    AND d.stage='done' AND o.status IN ('new','confirmed','warehouse','to_ship','prepared') AND o.details->>'payment'='online'
+    AND d.stage='done' AND o.status IN ('new','confirmed','warehouse','to_ship','prepared') AND o.details->>'payment'=$8
     AND o.request_hash=$2 AND o.total_cents=$3 AND o.user_id IS NOT DISTINCT FROM $4 AND o.number=$5 AND o.fee_cents=0
-    AND o.items=$6::jsonb AND o.details=$7::jsonb`,
-    [order.id,order.request_hash,order.total_cents,order.user_id,order.number,JSON.stringify(order.items),JSON.stringify(order.details)]);
+    AND o.items=$6::jsonb AND o.details=$7::jsonb ${lock?'FOR UPDATE OF o,q,d':''}`,
+    [order.id,order.request_hash,order.total_cents,order.user_id,order.number,JSON.stringify(order.items),JSON.stringify(order.details),order.details.payment]);
   ensure(link?.ref&&link.invoice_ref&&order.number===ledger.number(order.id),'BINDING');
+  return link;
+}
+async function paymentCoverage(io:Inspection,link:Link,remote:Remote,changed:boolean,allowUnposted=false){
+  await rubles(io.read,remote.Валюта_Key);
+  const wh=await io.shipment(link.ref,undefined,remote.Товары,true);
+  const stage=shipment.stage(wh);
+  const covered=wh.state==='locked'&&stage!=null&&['warehouse','to_ship','prepared'].includes(stage)&&
+    wh.paymentCoverage==='full'&&wh.orders.every(t=>t.deleted||t.posted);
+  ensure(covered||allowUnposted&&await editableWarehouse(io,link,remote,wh),'COVERAGE');
+  if(changed){
+    const {doc}=link;
+    ensure((remote.ФормаОплаты??'')===(doc.ФормаОплаты??'')&&
+      ['БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','ТребуетсяДоставка','ХозяйственнаяОперация']
+        .every(k=>doc[k]===remote[k]),'DOCUMENT');
+    if(covered){
+      const balances=await io.stock(remote,link.ref);
+      ensure(supply.matches(remote,balances)&&balances.every(b=>b.need===0&&b.seriesMatch!==false),'MOVEMENTS');
+    }
+  }
+  return {wh,covered};
+}
+async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
+  ensure(order.details.payment==='online','BINDING');
+  const link=await paymentBinding(db,order);
   const {doc}=link,remote=await io.lookup(order.number);
   checkedDocument(link,order,remote);
   const changed=remote.DataVersion!==link.version;
@@ -558,7 +671,7 @@ async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
   // rebind. Do not reinterpret another new version as a stock receipt.
   const received=(t:Line,i:number)=>doc.Товары[i]!.ВариантОбеспечения==='КОбеспечению'&&
     t.ВариантОбеспечения==='Отгрузить';
-  ensure((!changed||remote.Товары.some(received))&&remote.Товары.every((t,i)=>
+  ensure((!changed||remote.Товары.some(received))&&remote.Товары.every((t,i)=>t.Отменено||
     ['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)&&
     (t.ВариантОбеспечения===doc.Товары[i]!.ВариантОбеспечения||changed&&received(t,i))),'DOCUMENT');
   const expected=changed?{...doc,Товары:doc.Товары.map((t,i)=>{
@@ -569,18 +682,8 @@ async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
       СтатусУказанияСерий:actual.СтатусУказанияСерий};
   })}:doc;
   ensure(series.matches(remote,expected),'SERIES');
-  await rubles(io.read,remote.Валюта_Key);
   const previous={ref:link.invoice_ref,version:link.invoice_version,number:link.invoice_number,posted:true,annulled:false};
-  const wh=await warehouse.shipment(link.ref,io.read,remote.Товары,true);
-  const stage=shipment.stage(wh);
-  ensure(wh.state==='locked'&&stage!=null&&['warehouse','to_ship','prepared'].includes(stage)&&wh.paymentCoverage==='full','COVERAGE');
-  if(changed){
-    ensure((remote.ФормаОплаты??'')===(doc.ФормаОплаты??'')&&
-      ['БанковскийСчет_Key','БанковскийСчетКонтрагента_Key','ТребуетсяДоставка','ХозяйственнаяОперация']
-        .every(k=>doc[k]===remote[k]),'DOCUMENT');
-    const balances=await io.stock(remote,link.ref);
-    ensure(supply.matches(remote,balances)&&balances.every(b=>b.need===0&&b.seriesMatch!==false),'MOVEMENTS');
-  }
+  const {wh}=await paymentCoverage(io,link,remote,changed);
   const verifyInvoice=()=>invoice.verify(io.invoice,remote,previous,check).catch(()=>{throw new Halt('ONEC_INVOICE')});
   await verifyInvoice();
   const checkedAt=new Date();
@@ -608,6 +711,133 @@ async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
   }
   return {ref:link.ref,number:link.number,external:order.number,version:remote.DataVersion,posted:true,covered:true,
     total,currency:'643',invoice:{...previous,total},checkedAt};
+}
+
+// Inspect document changes independently of the worker. Only GETs are
+// available here. A different invoice is accepted only when the old one
+// is present, explicitly annulled and still belongs to this same order.
+type InvoiceRow=Bill&{DeletionMark:boolean;Аннулирован:boolean;Posted:boolean;DataVersion:string;Number:string};
+async function revisionInvoice(io:Inspection,remote:Remote,link:Link):Promise<InvoiceId>{
+  try{
+    const rows=await io.invoice.find(link.ref) as InvoiceRow[]|null;
+    ensure(rows&&rows.every(b=>typeof b.Аннулирован==='boolean'&&typeof b.DeletionMark==='boolean'),'INVOICE');
+    const prior=rows.filter(b=>b.Ref_Key===link.invoice_ref),active=rows.filter(b=>!b.Аннулирован&&!b.DeletionMark);
+    const old=prior[0],bill=active[0];
+    ensure(prior.length===1&&old&&old.Number===link.invoice_number&&
+      active.length===1&&bill&&guid(bill.Ref_Key)&&bill.Posted===true&&
+      typeof bill.Number==='string'&&bill.Number.trim()&&typeof bill.DataVersion==='string'&&bill.DataVersion.trim()&&
+      (old===bill||old.Аннулирован===true&&invoice.fitsOrder(old,remote)),'INVOICE');
+    const current={ref:bill.Ref_Key,version:bill.DataVersion,number:bill.Number,posted:true,annulled:false};
+    await invoice.verify({find:async()=>rows},remote,current,check);
+    return current;
+  }catch{throw new Halt('ONEC_INVOICE')}
+}
+
+function checkTerms(doc:Document,remote:Remote){
+  // The retail order uses a common customer in UT. Its exact recipient and
+  // delivery instructions also belong to the original checkout.
+  const text=(v:unknown)=>String(v??'').replace(/\r\n/g,'\n').trim();
+  ensure(shipment.paymentTerms(doc,remote)&&remote.ЦенаВключаетНДС===doc.ЦенаВключаетНДС&&
+    ['Комментарий','ДополнительнаяИнформацияПоДоставке','АдресДоставки','Получатель','ТелефонПолучателя',
+      'ФИОПолучателя','СпособДоставки','ДатаОтгрузки'].every(k=>text(doc[k])===text(remote[k]))&&
+    ['КонтактноеЛицо_Key','Грузополучатель_Key','ТочкаДоставки_Key','ЗонаДоставки_Key'].every(k=>
+      variant(remote[k])&&variant(remote[k])===variant(doc[k])),'DOCUMENT');
+}
+
+// Persist only the original checkout header and the fields consumed by
+// subsequent verification. No free-form 1C notes enter the customer model.
+function revisedDocument(doc:Document,remote:Remote):Document{
+  const keys=['LineNumber','КлючСвязи','ИдентификаторСтроки','Номенклатура_Key','Упаковка_Key','Характеристика_Key',
+    'Количество','КоличествоУпаковок','Цена','Сумма','СуммаСНДС','СуммаНДС','СтавкаНДС_Key','Отменено','Склад_Key',
+    'СуммаРучнойСкидки','СуммаАвтоматическойСкидки','ДатаОтгрузки','ВариантОбеспечения','Серия_Key','СтатусУказанияСерий'];
+  const stage=(doc.ЭтапыГрафикаОплаты as Record<string,unknown>[])[0];
+  return {...doc,СуммаДокумента:remote.СуммаДокумента,
+    ЭтапыГрафикаОплаты:[{...stage,СуммаПлатежа:remote.СуммаДокумента}],
+    Товары:remote.Товары.map(t=>Object.fromEntries(keys.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]])) as Line)};
+}
+
+async function checkTaxes(config:Config,io:Inspection,doc:Document,remote:Remote){
+  const known=new Map(doc.Товары.map(t=>[ref(t.Номенклатура_Key),ref(t.СтавкаНДС_Key)]));
+  for(const t of remote.Товары){
+    if(t.Отменено)continue;
+    const key=ref(t.Номенклатура_Key),vat=ref(t.СтавкаНДС_Key),rate=vat&&config.vat[vat];
+    ensure(key&&vat&&typeof rate==='number'&&t.СуммаНДС===Math.round(Math.round(t.Сумма*100)*rate/(100+rate))/100,'VAT');
+    if(known.get(key)!==vat){
+      const product=await catalog(io.read,'Номенклатура',key,['ТипНоменклатуры','СтавкаНДС_Key']);
+      ensure(product.ТипНоменклатуры==='Товар'&&ref(product.СтавкаНДС_Key)===vat,'PRODUCT');
+      known.set(key,vat);
+    }
+  }
+}
+
+const composition=(items:OrderLine[])=>items.map(t=>[t.id,t.packKey,t.qty,t.unit] as const).sort((a,b)=>a[0]-b[0]);
+async function inspectChange(db:Db,order:Order,io:Inspection,config:Config){
+  const link=await paymentBinding(db,order),remote=await io.lookup(order.number);
+  ensure(remote&&Array.isArray(remote.Товары)&&remote.Товары.length&&order.details.feeCents===0&&
+    link.doc.СуммаДокумента===Number(order.total_cents)/100&&order.details.warehouseRef===link.doc.Склад_Key,'DOCUMENT');
+  checkTerms(link.doc,remote);
+  const doc=revisedDocument(link.doc,remote);
+  const {revisionItems}:typeof import('./v2OnecRevision.mts')=require('./v2OnecRevision.mts');
+  const lines=await revisionItems(db,order,link.doc,remote);
+  ensure(lines&&lines.goods===lines.total,'DOCUMENT');
+  checkedDocument({...link,doc},{total_cents:lines.total},remote);
+  const changed=!isDeepStrictEqual(composition(order.items),composition(lines.items));
+  ensure(remote.DataVersion!==link.version||!changed&&same(remote,link.doc)&&
+    financialRows(remote,link.doc)&&series.matches(remote,link.doc),'DOCUMENT');
+  await checkTaxes(config,io,link.doc,remote);
+  const {wh,covered}=await paymentCoverage(io,link,remote,true,true);
+  if(covered)ensure(remote.Товары.every(t=>t.Отменено||['Отгрузить','СоСклада'].includes(t.ВариантОбеспечения)),'COVERAGE');
+  const bill=await revisionInvoice(io,remote,link);
+  const invoiceChanged=bill.ref!==link.invoice_ref||bill.version!==link.invoice_version;
+  ensure(lines.total===Number(order.total_cents)||invoiceChanged,'INVOICE');
+  ensure(isDeepStrictEqual(remote,await io.lookup(order.number))&&
+    isDeepStrictEqual(bill,await revisionInvoice(io,remote,link))&&
+    isDeepStrictEqual(wh,await io.shipment(link.ref,undefined,remote.Товары,true)),'CHANGED');
+  const proof:PaymentProof={ref:link.ref,number:link.number,external:order.number,version:remote.DataVersion,
+    posted:true,covered,total:lines.total,currency:'643',invoice:{...bill,total:lines.total},checkedAt:new Date()};
+  return {link,doc,bill,revision:{...lines,changed,proof}};
+}
+
+// Caller holds the bank row and wraps this in the very same transaction
+// as the decision on the old link. The 1C dispatch remains permanently done.
+async function saveChange(db:Db,order:Order,revision:Revision,original:Awaited<ReturnType<typeof inspectChange>>,
+  author?:RevisionAuthor){
+  const {proof,items,goods,total,changed}=revision,{doc,bill,link}=original;
+  const age=Date.now()-proof.checkedAt.valueOf();
+  ensure(age>=0&&age<=60000&&isDeepStrictEqual(revision,original.revision),'CHANGED');
+  ensure(isDeepStrictEqual(await paymentBinding(db,order,true),link),'CHANGED');
+  const current=await first<Order>(db,'SELECT * FROM v2.orders WHERE id=$1',[order.id]);
+  ensure(current&&current.details.feeCents===0&&current.request_hash===link.request_hash,'CHANGED');
+  let result=current;
+  if(changed){
+    const previous=await first<{version:number;after_hash:string}>(db,
+      'SELECT version,after_hash FROM v2.order_changes WHERE order_id=$1 ORDER BY version DESC LIMIT 1',[order.id]);
+    ensure(!previous||previous.after_hash===current.request_hash,'CHANGED');
+    const version=(previous?.version??1)+1;
+    const actor=author??{id:0,role:'onec',name:'1С',acting:false};
+    const hash=createHash('sha256').update(JSON.stringify([current.request_hash,version,actor.id,
+      actor.role,proof.ref,proof.version,bill.ref,bill.version,items,goods,total])).digest('hex');
+    const before={items:current.items,details:current.details,total:Number(current.total_cents)/100};
+    const label=require('./v2Changes.cts').changeLabel(before,{items,details:current.details,total:total/100});
+    await db.query(`INSERT INTO v2.order_changes(order_id,version,before_hash,after_hash,before_cents,after_cents,
+      actor_id,actor_name,actor_role,acting,label) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [order.id,version,current.request_hash,hash,current.total_cents,total,actor.id,actor.name,actor.role,actor.acting,
+        label||'Изменён состав заказа']);
+    const updated=await first<Order>(db,`UPDATE v2.orders SET items=$2::jsonb,goods_cents=$3,total_cents=$4,request_hash=$5
+      WHERE id=$1 AND request_hash=$6 AND fee_cents=0 RETURNING *`,
+      [order.id,JSON.stringify(items),goods,total,hash,current.request_hash]);
+    ensure(updated,'CHANGED');
+    result=updated;
+  }
+  if(changed||link.version!==proof.version||link.invoice_ref!==bill.ref||link.invoice_version!==bill.version){
+    await db.query(`UPDATE v2.onec_documents SET version=$2,doc=$3::jsonb,invoice_ref=$4,
+      invoice_version=$5,invoice_number=$6,request_hash=$7,updated_at=clock_timestamp() WHERE order_id=$1`,
+      [order.id,proof.version,JSON.stringify(doc),bill.ref,bill.version,bill.number,result.request_hash]);
+    await event(db,order.id,link.ref,proof.version,changed?'revision_confirmed':'version_confirmed');
+  }
+  await db.query(`UPDATE v2.queue SET warehouse_clear=$2 WHERE order_id=$1 AND target='onec'
+    AND state='done' AND warehouse_clear IS DISTINCT FROM $2`,[order.id,!proof.covered]);
+  return result;
 }
 
 const running=new WeakSet<Db>();
@@ -641,7 +871,10 @@ function create(env:Env={},options:Options={}){
       const age=Date.now()-verifiedAt;
       if((age<0||age>10000)&&!await heartbeat(db))return {state:'unavailable'};
       const order=await acquire(db);
-      if(!order){await pollShipment(db,api.inspection);return {state:'idle'}}
+      if(!order){
+        if(!await processEdit(db))await pollShipment(db,api.inspection);
+        return {state:'idle'};
+      }
       try{
         await dispatch(db,order,config!,account!,api);
         return {state:'done',orderId:order.id};
@@ -665,7 +898,108 @@ function create(env:Env={},options:Options={}){
     if(code)throw Error(code);
     return proof;
   }
-  return {ready,heartbeat,runOnce,verify};
+  const checked=new WeakMap<Revision,Awaited<ReturnType<typeof inspectChange>>>();
+  async function inspectRevision(db:Db,order:Order):Promise<Revision>{
+    ensure(api&&config,'DISABLED');
+    try{
+      const result=await inspectChange(db,order,api.inspection,config);
+      checked.set(result.revision,structuredClone(result));
+      return result.revision;
+    }catch(error){throw Error(reason(error))}
+  }
+  async function applyRevision(db:Db,order:Order,revision:Revision,author?:RevisionAuthor):Promise<Order>{
+    const match=checked.get(revision);
+    ensure(match,'CHANGED');
+    return saveChange(db,order,revision,match,author);
+  }
+  async function canEdit(db:Db,orderId:number):Promise<boolean>{
+    if(!api||!Number.isSafeInteger(orderId))return false;
+    const link=await first<Leased>(db,`SELECT d.*,o.id,o.status,o.total_cents,o.number AS km ${source} ${owned}
+      WHERE ${eligible} AND o.id=$1 AND q.state='done' AND d.stage='done'
+        AND o.status IN ('new','confirmed','warehouse','to_ship','prepared') AND o.fee_cents=0`,[orderId]);
+    if(!link)return false;
+    let clear=false;
+    try{
+      ensure(guid(link.ref)&&guid(link.invoice_ref)&&link.km===ledger.number(link.id),'BINDING');
+      const remote=await api.inspection.lookup(link.km);
+      checkedDocument(link,link,remote);
+      checkTerms(link.doc,remote);
+      ensure(link.version===remote.DataVersion&&series.matches(remote,link.doc),'DOCUMENT');
+      clear=await editableWarehouse(api.inspection,link,remote);
+    }catch{/* An incomplete check cannot unlock the editor. */}
+    return await editHint(db,link,clear)&&clear;
+  }
+  // Only the separately authorized edit command can reach this adapter.
+  // Neither the dispatch queue nor inspection receives its transport.
+  async function editRevision(db:Db,order:Order,next:Order,guard:()=>Promise<void>){
+    ensure(api&&config&&typeof guard==='function','EDIT_INVALID');
+    ensure(next.id===order.id&&next.number===order.number&&next.user_id===order.user_id&&
+      next.checkout_key===order.checkout_key&&next.details.payment===order.details.payment,'EDIT_INVALID');
+    try{await guard()}catch{throw new Halt('ONEC_EDIT_GUARD')}
+    // Before handing off to the editor, no write could have reached UT.
+    // After that boundary preserve its uncertain/review result verbatim.
+    const link=await paymentBinding(db,order).catch(()=>{throw new Halt('ONEC_EDIT_VERSION')});
+    const active=await retail.verify(api.inspection.read,config.cfg).catch(()=>{throw new Halt('ONEC_EDIT_INVALID')});
+    ensure(active.partner===link.doc.Партнер_Key&&active.party===link.doc.Контрагент_Key,'EDIT_INVALID');
+    const prepare=()=>draft({...next,status:'new',editor:next.details.deskEditor??null},config!,active,api.inspection,true);
+    const {editOnec}:typeof import('./v2OnecEdit.mts')=require('./v2OnecEdit.mts');
+    const request=(path:string,method:'PATCH'|'POST',body:unknown,etag:string)=>{
+      const suffix=method==='PATCH'?'?$format=json':'/Post()';
+      ensure(/^(?:W\/)?"[!#-~]{1,256}"$/.test(etag)&&
+        (path===orderEntity+"(guid'"+link.ref+"')"+suffix||
+         path==="Document_СчетНаОплатуКлиенту(guid'"+link.invoice_ref+"')"+suffix),'BINDING');
+      return api.request(path,method,body,etag);
+    };
+    const inspection=api.editInspection(link,Number(next.total_cents)!==Number(order.total_cents));
+    await editOnec({order,next,link,inspection,request,prepare,guard});
+  }
+  // An order paid on receipt has no acquiring job. Use its completed
+  // dispatch for the same single-use edit intent, never re-dispatch it.
+  async function processEdit(db:Db){
+    const {sendEdit,matchesIntent}:typeof import('./v2PaymentEdits.mts')=require('./v2PaymentEdits.mts');
+    type Claim=Order&{intent:import('./v2PaymentEdits.mts').Intent;lease:string};
+    // A worker lost between a PATCH and Post() may leave the old Posted
+    // flag on the new rows. Neither re-send nor publish that uncertain edit.
+    await db.query(`UPDATE v2.queue SET edit_request=edit_request||'{"stage":"review"}'::jsonb
+      WHERE target='onec' AND revision_due_at<=clock_timestamp() AND edit_request->>'stage'='sending'`);
+    const job=await first<Claim>(db,`UPDATE v2.queue lease SET revision_due_at=clock_timestamp()+interval '2 minutes'
+      FROM (SELECT o.*,q.edit_request AS intent ${source} ${owned}
+        WHERE ${eligible} AND o.details->>'payment'<>'online'
+          AND o.status IN ('new','confirmed','warehouse','to_ship','prepared')
+          AND q.state='done' AND d.stage='done' AND q.revision_due_at<=clock_timestamp()
+          AND q.edit_request->>'before'=o.request_hash AND q.edit_request->>'stage' IN ('queued','sent')
+          AND NOT EXISTS (SELECT FROM v2.queue other WHERE other.order_id=o.id AND other.target='bank')
+          AND (SELECT count(*)=2 FROM v2.order_consumers WHERE ready
+            AND checked_at BETWEEN clock_timestamp()-interval '90 seconds' AND clock_timestamp())
+        ORDER BY q.revision_due_at,o.id LIMIT 1 FOR UPDATE OF o,q,d SKIP LOCKED) picked
+      WHERE lease.order_id=picked.id AND lease.target='onec'
+      RETURNING picked.*,lease.revision_due_at::text AS lease`);
+    if(!job)return false;
+    const {intent,lease,...order}=job;
+    if(intent.stage==='queued'){
+      await sendEdit(db,order,intent,{editRevision,inspectRevision,applyRevision});
+      return true;
+    }
+    // Read back both posted documents before publishing the new composition.
+    const revision=await inspectRevision(db,order).catch(()=>null);
+    await ledger.transaction(db,async()=>{
+      const current=await first(db,`SELECT order_id FROM v2.queue WHERE order_id=$1 AND target='onec'
+        AND state='done' AND revision_due_at=$2::timestamptz AND edit_request=$3::jsonb FOR UPDATE`,
+        [order.id,lease,JSON.stringify(intent)]);
+      if(!current)return;
+      if(revision&&matchesIntent(intent,revision)){
+        await applyRevision(db,order,revision,intent.author);
+        await db.query("UPDATE v2.queue SET edit_request=NULL, revision_due_at=NULL WHERE order_id=$1 AND target='onec'",[order.id]);
+      }else if(revision){
+        // Confirmed, but not what was submitted. Do not adopt somebody
+        // else's change or repeat verification forever.
+        await db.query(`UPDATE v2.queue SET edit_request=edit_request||'{"stage":"review"}'::jsonb
+          WHERE order_id=$1 AND target='onec'`,[order.id]);
+      }
+    });
+    return true;
+  }
+  return {ready,heartbeat,runOnce,verify,inspectRevision,applyRevision,editRevision,canEdit};
 }
 // Standalone connection check. It accepts a disabled environment, does not
 // open a database connection and cannot dispatch a POST, even by mistake.

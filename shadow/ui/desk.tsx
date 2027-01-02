@@ -46,6 +46,7 @@ function describe(c: Buyer) {
 function mount(form: HTMLFormElement) {
   const { base = '', client = 'null', delivery = '', free = '' } = form.dataset;
   const editing = form.hasAttribute('data-trial-edit');
+  const itemsOnly = editing && form.hasAttribute('data-items-only');
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const request = transport(base, status => {
@@ -86,7 +87,10 @@ function mount(form: HTMLFormElement) {
     const body = new URLSearchParams({ ...data, goods: String(data.goods), token: field('token').value });
     return request('/quote', { method: 'POST', body, signal: job.signal });
   }) : undefined;
-  const notes = window.deskNotes?.(form, editing);
+  // Posted orders keep their original server-rendered notes. Never rebuild
+  // the text from current delivery, contact or payment templates on save.
+  const notes = itemsOnly ? undefined : window.deskNotes?.(form, editing);
+  if (itemsOnly) show('delivery-note', field('method').value === 'courier');
   const buyers = createBuyers({
     form, base, describe, selectClient, searchError, canRepeat: !repeat, hasLines: () => cart.size > 0,
     async findClients(value, signal) {
@@ -139,7 +143,7 @@ function mount(form: HTMLFormElement) {
     show('missing', needsName);
     field('buyer_name').value = matched && needsName ? field('name').value : '';
     field('kennel_names').value = editing ? form.dataset.kennel || '' : '';
-    show('kennels', !!c && !c.stopped && !c.kennel?.trim() && (!fresh || priceKind === 'breeder'));
+    show('kennels', !itemsOnly && !!c && !c.stopped && !c.kennel?.trim() && (!fresh || priceKind === 'breeder'));
     buyers.select(c);
     addresses.select(c);
     if (fresh) {
@@ -294,7 +298,7 @@ function mount(form: HTMLFormElement) {
   function payload() {
     const result = totals();
     if (!result || submit.disabled) return;
-    if (!notes && el('notes')) return error('Не удалось загрузить комментарии 1С. Обновите страницу.');
+    if (!itemsOnly && !notes && el('notes')) return error('Не удалось загрузить комментарии 1С. Обновите страницу.');
     const lines = [...cart.values()];
     if (pending()) return new URLSearchParams({
       key: field('key').value, token: field('token').value, subject: field('subject').value,
@@ -385,7 +389,7 @@ function mount(form: HTMLFormElement) {
   }
   selectClient(JSON.parse(client));
   if (editing && el('draft')) sessionDraft = window.deskDraft({
-    form, cart, lineSeries, calculator, addressFields, renderCart, show, request, error, totals
+    form, cart, itemsOnly, lineSeries, calculator, addressFields, renderCart, show, request, error, totals
   });
 }
 

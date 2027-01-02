@@ -1,5 +1,7 @@
 import './kennelNamesClient';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { query } from './query';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { copyText } from './clipboard';
@@ -50,7 +52,7 @@ function Invitation({ text, url, label, summary, open }: Invite) {
 
 function Payment({ panel }: { panel: HTMLElement }) {
   const [note, setNote] = useState('');
-  const expires = Number(panel.dataset.expiresAt);
+  const expires = panel.dataset.resume === 'true' ? Infinity : Number(panel.dataset.expiresAt);
   const [expired, setExpired] = useState(!(expires > Date.now()));
   useLayoutEffect(() => {
     if (expired) {
@@ -62,7 +64,13 @@ function Payment({ panel }: { panel: HTMLElement }) {
       setExpired(true);
       return false;
     };
-    const timer = window.setTimeout(check, Math.max(0, expires - Date.now()));
+    // Browser timers overflow at ~24.8 days. Rearm for longer sessions.
+    let timer: number | undefined;
+    const schedule = () => {
+      if (Number.isFinite(expires) && check())
+        timer = window.setTimeout(schedule, Math.min(2_147_483_647, expires - Date.now()));
+    };
+    schedule();
     const events = new AbortController();
     const { signal } = events;
     panel.querySelector('[data-tbank-open]')?.addEventListener('click', e => {
@@ -113,3 +121,61 @@ const feedback = document.querySelector<HTMLElement>('[data-tbank-feedback]');
 if (panel && feedback) {
   flushSync(() => createRoot(feedback).render(<Payment panel={panel} />));
 }
+
+// Read only the buyer's receipt fragment. This GET never calls acquiring,
+// checks out a cart or opens a payment URL. Keep sensitive HTML out of cache.
+function WaitingForLink({ target }: { target: HTMLElement }) {
+  const [done, setDone] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const { refetch } = useQuery({
+    queryKey: ['receipt-payment'], enabled: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(location.pathname, {
+        signal, cache: 'no-store', redirect: 'error', headers: { 'X-LigaLap-Section': 'payment' }
+      });
+      if (response.status === 403 || response.status === 404) setDone(true);
+      if (!response.ok) return null;
+      const template = document.createElement('template');
+      template.innerHTML = await response.text();
+      if (signal.aborted || !target.isConnected) return null;
+      const next = template.content.querySelector<HTMLElement>('[data-buyer-payment]');
+      if (!next || next.dataset.buyerPayment !== target.dataset.buyerPayment) {
+        setDone(true);
+        setChanged(true);
+        return null;
+      }
+      const history = target.querySelector('details');
+      const updated = next.querySelector('details');
+      if (history && updated) updated.open = history.open;
+      if (target.innerHTML !== next.innerHTML) {
+        const focused = history?.querySelector('summary') === document.activeElement;
+        target.replaceChildren(...next.childNodes);
+        if (focused) target.querySelector('summary')?.focus({ preventScroll: true });
+      }
+      if (!next.dataset.waiting) {
+        delete target.dataset.waiting;
+        setDone(true);
+      }
+      return null;
+    }
+  }, query);
+  useEffect(() => {
+    if (done) return;
+    const check = () => {
+      if (!document.hidden && navigator.onLine) void refetch({ cancelRefetch: false });
+    };
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+    };
+  }, [done, refetch]);
+  return changed ? <a href={location.pathname}>Заказ изменился. Открыть актуальный заказ</a> : null;
+}
+
+const watch = document.querySelector<HTMLElement>('[data-payment-watch]');
+const waiting = document.querySelector<HTMLElement>('[data-buyer-payment][data-waiting]');
+if (watch && waiting) createRoot(watch).render(<WaitingForLink target={waiting} />);

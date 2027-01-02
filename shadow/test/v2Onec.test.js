@@ -56,7 +56,7 @@ function fake(factor=2){
         if(filter.includes('Posted eq true'))return [{Соглашение_Key:agreement}];
         if(x.duplicate)return [{НомерПоДаннымКлиента:x.duplicate}];
         return o?[o]:[];
-      case bill:return x.bill?[x.bill]:[];
+      case bill:return x.bill?[x.bill,...x.olderBills||[]]:[];
       case 'Catalog_ЗоныДоставки':return [row(zone,{Description:'Москва',IsFolder:false})];
       case 'Catalog_ТочкиДоставки':
         if(filter.includes(warehousePoint))return [row(warehousePoint,{Owner:store,
@@ -64,7 +64,7 @@ function fake(factor=2){
         return x.ambiguous?[destination,{...destination,Ref_Key:id()}]:[destination];
       case wh+'_ТоварыПоРаспоряжениям':return x.warehouse?[row(ship,{...stock,Распоряжение:o.Ref_Key,
         Распоряжение_Type:'StandardODATA.'+doc,LineNumber:1,Количество:x.warehouse})]:[];
-      case wh:return [row(ship,{DataVersion:'1',Number:'R1',Posted:true,Статус:x.stage||'КОтгрузке'})];
+      case wh:return [row(ship,{DataVersion:'1',Number:'R1',Posted:!x.unposted,Статус:x.stage||'КОтгрузке'})];
       case 'AccumulationRegister_ТоварыНаСкладах/Balance':
         return [{...stock,ВНаличииBalance:x.free,КОтгрузкеBalance:out}];
       case 'AccumulationRegister_ЗапасыИПотребности/Balance':
@@ -72,7 +72,7 @@ function fake(factor=2){
           Заказ:o?.Ref_Key,Заказ_Type:'StandardODATA.'+doc,КОбеспечениюBalance:need}];
       case 'AccumulationRegister_ТоварыКОтгрузке/Balance':
         return out?[{...stock,ДокументОтгрузки:o.Ref_Key,ВРезервеBalance:0,КОтгрузкеBalance:out,КОформлениюBalance:out-(x.missing||0),
-          КСборкеBalance:0,СобираетсяBalance:0,СобраноBalance:0}]:[];
+          КСборкеBalance:x.picking||0,СобираетсяBalance:0,СобраноBalance:0}]:[];
       default:throw Error('Unexpected GET '+entity);
     }
   }
@@ -82,8 +82,33 @@ function fake(factor=2){
     assert.equal(options.headers.Authorization,'Basic '+Buffer.from('synthetic:dummy').toString('base64'));
     const entity=decodeURIComponent(url.pathname.slice('/odata/'.length));
     if(options.method==='GET'){
+      if(x.single&&entity.includes("(guid'")){
+        const r=entity.startsWith(doc)?x.order:x.bill;
+        assert.equal(entity,(r===x.order?doc:bill)+"(guid'"+r.Ref_Key+"')");
+        assert.equal(options.headers.Accept,'application/json;odata=fullmetadata');
+        const key=[r.Ref_Key,r.DataVersion].join('/');
+        x.single.push(key);
+        const data={Ref_Key:r.Ref_Key,DataVersion:x.badVersion?'other':r.DataVersion};
+        if(x.noTag)return Response.json(data);
+        if(r===x.bill)return Response.json({...data,'odata.etag':r['odata.etag']});
+        return Response.json(data,{headers:{ETag:r['odata.etag']}});
+      }
       const value=get(entity,url.searchParams.get('$filter')||'');
+      if(x.single&&(entity===doc||entity===bill)){
+        return Response.json({value:value.map(r=>({...r,'odata.etag':undefined}))},{headers:{ETag:'"collection"'}});
+      }
       return Response.json({value,...(x.page?{'odata.nextLink':'bad'}:{})});
+    }
+    if(x.edits){
+      const target=entity.startsWith(doc)?x.order:x.bill;
+      const patch=options.method==='PATCH';
+      assert.ok(patch||options.method==='POST');
+      assert.equal(options.headers['If-Match'],target['odata.etag']);
+      assert.equal(entity,(target===x.order?doc:bill)+"(guid'"+target.Ref_Key+"')"+(patch?'':'/Post()'));
+      x.edits.push(options.method);
+      Object.assign(target,patch?JSON.parse(options.body):{Posted:true,Согласован:true},
+        {DataVersion:id(),'odata.etag':'W/"'+id()+'"'});
+      return new Response(null,{status:204});
     }
     assert.equal(options.method,'POST');
     x.posts.push(entity);
@@ -349,6 +374,225 @@ test('Синтетические KM в изолированной очереди
     assert.equal((await x.api.verify(db,o)).total,1603400);
     assert.deepEqual(calls,[1603400]);
     assert.equal(x.posts.length,4);
+  });
+  await t.test('Изменённый в 1С заказ проверяется только чтением, сохраняется локально без повторного обмена',async()=>{
+    const x=fake(),o=await add();
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    await onec.install(db);
+    const {order,bill}=x,t=order.Товары[0];
+    const change=(qty,unit)=>{
+      const total=qty*unit;
+      Object.assign(t,{КоличествоУпаковок:qty,Количество:qty*2,Цена:unit,Сумма:total,СуммаСНДС:total,
+        СуммаНДС:Math.round(total*100*22/122)/100});
+      for(const d of [order,bill]){
+        d.ЭтапыГрафикаОплаты[0].СуммаПлатежа=total;
+        d.СуммаДокумента=total;
+        d.DataVersion=id();
+      }
+      x.warehouse=t.Количество;
+    };
+    await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,attempts)
+      VALUES ($1,'bank',$2,'processing',1)`,[o.id,'bank/'+o.number]);
+    change(3,8017);
+    const poll=async()=>{
+      await db.query("UPDATE v2.queue SET due_at=now() WHERE target='onec' AND order_id=$1",[o.id]);
+      assert.equal((await x.api.runOnce(db)).state,'idle');
+      assert.equal(x.posts.length,4);
+    };
+    await poll();
+    assert.ok((await one("SELECT revision_due_at FROM v2.queue WHERE order_id=$1 AND target='bank'",[o.id])).revision_due_at);
+    const inspect=()=>x.api.inspectRevision(db,o);
+    const apply=(rev,who)=>ledger.transaction(db,()=>x.api.applyRevision(db,o,rev,who));
+    const before=await one('SELECT * FROM v2.orders WHERE id=$1',[o.id]);
+    const original=await one('SELECT * FROM v2.onec_documents WHERE order_id=$1',[o.id]);
+    for(const [r,key,value] of [[order,'Ref_Key',id()],[order,'Number','other'],[order,'Партнер_Key',id()],
+      [order,'Организация_Key',id()],[order,'Валюта_Key',id()],[order,'Грузополучатель_Key',id()],
+      [order,'Комментарий','Другой получатель'],[order,'ТребуетсяДоставка',true],[order,'АдресДоставки','другой'],
+      [order,'Posted',false],[order,'DataVersion',original.version],[t,'СуммаНДС',1],[bill,'Posted',false],
+      [bill,'СуммаДокумента',3],[bill,'DataVersion',original.invoice_version],[bill,'Ref_Key',id()],
+      [x,'warehouse',5],[x,'missing',1]]){
+      const valueBefore=r[key];r[key]=value;
+      await assert.rejects(inspect(),/ONEC_/,key);
+      r[key]=valueBefore;
+    }
+    const modified=await inspect();
+    modified.items[0].qty=1;
+    await assert.rejects(apply(modified),/ONEC_CHANGED/);
+    const rev=await inspect();
+    assert.deepEqual([rev.changed,rev.total,rev.goods,rev.items[0].qty],[true,2405100,2405100,3]);
+    assert.deepEqual(await one('SELECT * FROM v2.orders WHERE id=$1',[o.id]),before);
+    assert.deepEqual(await one('SELECT * FROM v2.onec_documents WHERE order_id=$1',[o.id]),original);
+    await db.query("UPDATE v2.orders SET status='to_ship' WHERE id=$1",[o.id]);
+    const updated=await apply(rev);
+    assert.equal(updated.status,'to_ship');
+    assert.equal(updated.items[0].qty,3);
+    assert.equal(Number(updated.total_cents),2405100);
+    assert.notEqual(updated.request_hash,o.request_hash);
+    assert.deepEqual(updated.details,o.details);
+    const history=()=>db.query('SELECT * FROM v2.order_changes WHERE order_id=$1 ORDER BY version',[o.id]).then(r=>r.rows);
+    const [log]=await history();
+    assert.deepEqual([log.actor_id,log.actor_name,log.actor_role,log.version,log.before_hash,log.after_hash],
+      [0,'1С','onec',2,o.request_hash,updated.request_hash]);
+    await assert.rejects(apply(rev),/ONEC_/);
+    assert.equal((await x.api.verify(db,updated)).total,rev.total);
+    await poll();
+    order.DataVersion=id();
+    const same=await x.api.inspectRevision(db,updated);
+    assert.equal(same.changed,false);
+    const rebound=await ledger.transaction(db,()=>x.api.applyRevision(db,updated,same));
+    assert.equal(rebound.request_hash,updated.request_hash);
+    assert.equal((await history()).length,1);
+    assert.equal((await x.api.verify(db,rebound)).version,order.DataVersion);
+    change(1,24051);
+    const mgr={id:7,name:'Тест',role:'manager',acting:false};
+    const rearranged=await x.api.inspectRevision(db,rebound);
+    assert.equal(rearranged.changed,true);
+    const last=await ledger.transaction(db,()=>x.api.applyRevision(db,rebound,rearranged,mgr));
+    assert.equal(Number(last.total_cents),Number(rebound.total_cents));
+    assert.equal(last.items[0].qty,1);
+    assert.equal((await history())[1].actor_role,'manager');
+    assert.equal((await x.api.verify(db,last)).total,2405100);
+    assert.equal((await status(o)).state,'done');
+    assert.equal((await status(o)).attempts,1);
+    await poll();
+    assert.equal(await x.api.canEdit(db,o.id),false);
+    assert.equal((await status(o)).warehouse_clear,false);
+    x.unposted=true;
+    x.picking=1;
+    assert.equal(await x.api.canEdit(db,o.id),false);
+    await assert.rejects(x.api.inspectRevision(db,last),/ONEC_COVERAGE/);
+    x.picking=0;
+    await poll();
+    assert.equal((await status(o)).warehouse_clear,true);
+    assert.equal(await x.api.canEdit(db,o.id),true);
+    change(2,8100);
+    const priorBill={...x.bill};
+    x.bill={...x.bill,Number:'второй',Ref_Key:id(),DataVersion:id()};
+    await assert.rejects(x.api.inspectRevision(db,last),/ONEC_INVOICE/);
+    x.olderBills=[priorBill];
+    await assert.rejects(x.api.inspectRevision(db,last),/ONEC_INVOICE/);
+    priorBill.Аннулирован=true;
+    const unposted=await x.api.inspectRevision(db,last);
+    assert.equal(unposted.changed,true);
+    assert.equal(unposted.proof.covered,false);
+    assert.equal(unposted.proof.invoice.ref,x.bill.Ref_Key);
+    const waiting=await ledger.transaction(db,()=>x.api.applyRevision(db,last,unposted));
+    assert.equal(Number(waiting.total_cents),1620000);
+    await assert.rejects(x.api.verify(db,waiting),/ONEC_COVERAGE/);
+    x.unposted=false;
+    await poll();
+    assert.equal((await status(o)).warehouse_clear,false);
+    const ready=await x.api.inspectRevision(db,waiting);
+    assert.equal(ready.proof.covered,true);
+    assert.equal(ready.changed,false);
+    const readyOrder=await ledger.transaction(db,()=>x.api.applyRevision(db,waiting,ready));
+    assert.equal(readyOrder.request_hash,waiting.request_hash);
+    assert.equal((await x.api.verify(db,readyOrder)).total,1620000);
+    assert.equal((await history()).length,3);
+    x.warehouse=0;
+    assert.equal(await x.api.canEdit(db,o.id),true);
+    assert.equal((await x.api.inspectRevision(db,readyOrder)).proof.covered,false);
+    await assert.rejects(x.api.verify(db,readyOrder),/ONEC_COVERAGE/);
+    assert.equal(x.posts.length,4);
+    assert.equal(x.reads.some(name=>/ОбъектыРасчетов|РасчетыСКлиентами/.test(name)),false);
+  });
+  await t.test('Только согласованная правка меняет исходный заказ и счёт, очередь никогда её не отправляет',async()=>{
+    const o=await add(),x=fake();
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    x.order['odata.etag']='W/"original"';
+    x.bill['odata.etag']='W/"bill"';
+    x.free=20;
+    x.edits=[];
+    const next={...o,items:[{...o.items[0],qty:3,manual:true,manualPrice:true,base_price:8017,unit:800000,price:8000}],
+      goods_cents:2400000,total_cents:2400000};
+    let calls=0;
+    const guard=async()=>{calls++};
+    await assert.rejects(x.api.editRevision(db,o,next,async()=>{throw Error('lost approval')}),/ONEC_EDIT_GUARD/);
+    x.warehouse=4;
+    await assert.rejects(x.api.editRevision(db,o,next,guard),/ONEC_EDIT/);
+    x.unposted=true;
+    x.picking=1;
+    await assert.rejects(x.api.editRevision(db,o,next,guard),/ONEC_EDIT_PICKING/);
+    x.picking=0;
+    assert.deepEqual(x.edits,[]);
+    x.single=[];
+    assert.ok(await x.api.canEdit(db,o.id));
+    assert.equal(x.single.length,0);
+    x.noTag=true;
+    await assert.rejects(x.api.editRevision(db,o,next,guard),/ONEC_EDIT/);
+    x.noTag=false;
+    x.badVersion=true;
+    await assert.rejects(x.api.editRevision(db,o,next,guard),/ONEC_EDIT/);
+    assert.deepEqual(x.edits,[]);
+    x.badVersion=false;
+    x.single=[];
+    calls=0;
+    await x.api.editRevision(db,o,next,guard);
+    assert.ok(calls>=4);
+    assert.deepEqual(x.edits,['PATCH','POST','PATCH','POST']);
+    assert.equal(x.single.length,6);
+    assert.equal(new Set(x.single).size,6);
+    const rev=await x.api.inspectRevision(db,o);
+    assert.equal(rev.total,2400000);
+    assert.equal(rev.proof.covered,false);
+    assert.equal(x.bill.СуммаДокумента,24000);
+    assert.equal((await status(o)).state,'done');
+    assert.equal((await x.api.runOnce(db)).state,'idle');
+    await assert.rejects(x.api.editRevision(db,o,next,guard),/ONEC_EDIT/);
+    assert.equal(x.edits.length,4);
+    assert.equal(x.posts.length,4);
+  });
+  await t.test('QR при получении. Склад сам снимает ордер, сайт правит только заказ и счёт, без регистрации в банке',async()=>{
+    const o=await add(),x=fake();
+    o.details.payment='qr_cash';
+    await db.query('UPDATE v2.orders SET details=$2 WHERE id=$1',[o.id,o.details]);
+    assert.equal((await x.api.runOnce(db)).state,'done');
+    x.order['odata.etag']='W/"original"';
+    x.bill['odata.etag']='W/"bill"';
+    x.free=20;x.edits=[];x.warehouse=4;
+    assert.equal(await x.api.canEdit(db,o.id),false);
+    x.unposted=true;x.picking=1;
+    assert.equal(await x.api.canEdit(db,o.id),false);
+    x.picking=0;
+    assert.equal(await x.api.canEdit(db,o.id),true);
+    const intent={stage:'queued',before:o.request_hash,author:{id:2,name:'Менеджер',role:'manager',acting:false},
+      items:[{...o.items[0],qty:3}],goods:2405100,total:2405100};
+    const queue=()=>db.query("UPDATE v2.queue SET edit_request=$2,revision_due_at=now() WHERE order_id=$1 AND target='onec'",[o.id,intent]);
+    await queue();
+    x.unposted=false;
+    await x.api.runOnce(db);
+    assert.equal((await status(o)).edit_request.stage,'rejected');
+    assert.deepEqual(x.edits,[]);
+    x.unposted=true;
+    assert.ok(await x.api.canEdit(db,o.id));
+    await queue();
+    await x.api.runOnce(db);
+    assert.equal((await status(o)).edit_request.stage,'sent');
+    assert.deepEqual(x.edits,['PATCH','POST','PATCH','POST']);
+    const stored=()=>one('SELECT * FROM v2.orders WHERE id=$1',[o.id]);
+    assert.equal(Number((await stored()).total_cents),1603400);
+    // Simulate a process dying just before the final response was recorded.
+    // Even matching, posted documents cannot authorize replay or publication.
+    const sent=(await status(o)).edit_request;
+    await db.query("UPDATE v2.queue SET edit_request=$2,revision_due_at=now() WHERE order_id=$1 AND target='onec'",
+      [o.id,{...sent,stage:'sending'}]);
+    await x.api.runOnce(db);
+    assert.equal((await status(o)).edit_request.stage,'review');
+    assert.equal(Number((await stored()).total_cents),1603400);
+    assert.equal(x.edits.length,4);
+    await db.query("UPDATE v2.queue SET edit_request=$2,revision_due_at=now() WHERE order_id=$1 AND target='onec'",
+      [o.id,{...sent,total:sent.total+1}]);
+    await x.api.runOnce(db);
+    assert.equal((await status(o)).edit_request.stage,'review');
+    assert.equal(Number((await stored()).total_cents),1603400);
+    await db.query("UPDATE v2.queue SET edit_request=$2,revision_due_at=now() WHERE order_id=$1 AND target='onec'",[o.id,sent]);
+    await x.api.runOnce(db);
+    assert.equal(Number((await stored()).total_cents),2405100);
+    assert.equal((await stored()).details.payment,'qr_cash');
+    assert.equal((await status(o)).edit_request,null);
+    assert.equal((await status(o)).attempts,1);
+    assert.equal(await one("SELECT * FROM v2.queue WHERE target='bank' AND order_id=$1",[o.id]),undefined);
+    assert.equal(x.edits.length,4);
   });
   await t.test('Неоднозначные данные останавливают только выбранный заказ',async()=>{
     for(const options of [{fee:100},{manual:true,lotId:id()},{duplicate:true}]){

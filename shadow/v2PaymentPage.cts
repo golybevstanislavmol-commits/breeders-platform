@@ -29,7 +29,9 @@ function summary(path:string,result:Summary,changed:boolean){
   const messages={pending:'Оплата заказа',paid:'Заказ оплачен',expired:'Срок оплаты истёк',
     review:'Сумма уточняется',checking:'Проверяем оплату'};
   const pending=result.state==='pending'&&result.ticket?{ticket:result.ticket,changed,balance:balance(result)}:undefined;
-  return page(result.overpaid?'Переплата '+rub(result.overpaid):messages[result.state]||messages.checking,{
+  const detail=result.detail==='declined'?'Платёж отклонён банком':result.detail==='reversed'?'Платёж отменён банком':
+    result.detail==='updating'?'Обновляем заказ':undefined;
+  return page(detail||(result.overpaid?'Переплата '+rub(result.overpaid):messages[result.state]||messages.checking),{
     view:'summary',path,number:result.number,total:rub(result.total),state:result.state,pending});
 }
 
@@ -55,7 +57,10 @@ async function paymentPage({req,path,post,send,redirect,form,catalog,ip}:Payment
   if(post&&!/^[A-Za-z0-9_-]{43}$/.test(b!.ticket||''))return send(400);
   // The gateway validates the bank's exact form URL against the stored bank
   // ID again on confirmation. Never accept a redirect destination from HTTP.
-  const result=await connect(db=>bank.open(db,key!,b?.ticket));
+  const navigation=!post&&req.method==='GET'&&
+    !/prefetch|prerender/i.test(String(req.headers['sec-purpose']||req.headers.purpose||''))&&
+    (!req.headers['sec-fetch-dest']||req.headers['sec-fetch-dest']==='document');
+  const result=await connect(db=>bank.open(db,key!,b?.ticket,navigation));
   if(!result)return send(404,page('Заказ недоступен',{view:'missing'}));
   if(post&&result.state==='pending'&&result.formUrl)return redirect(result.formUrl);
   const changed=post&&result.state==='pending';

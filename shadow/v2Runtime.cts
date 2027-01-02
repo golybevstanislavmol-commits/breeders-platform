@@ -59,7 +59,7 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const denied=(target:Target)=>()=>{pause[target]=Date.now()+denialBackoff;last.enabled=false};
   const onec=dispatch&&onecApi.create(env.V2_ONEC_CREDENTIALS==='local'?onecSettings(env):env,
     {onDenied:denied('onec')});
-  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o)=>onec.verify(db,o)});
+  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o)=>onec.verify(db,o),changes:onec});
   const configured=!!(onec&&onec.ready&&bank&&bank.ready);
   let inspection:Inspection|undefined;
   async function report(db:Db){
@@ -177,9 +177,22 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const buyerHistory=(scope:Scope,index:Index)=>scope&&index?connect(db=>receipts.buyerHistory(db,scope,index,env)):Promise.resolve(index);
   const receipt=(scope:Scope,key:string,token:string,nonce:string,ctx:ReceiptContext)=>connect(db=>receipts.receipt(db,scope,key,env,token,last.enabled&&bank?bank:null,nonce,last.enabled,ctx));
   const changes:import('./v2Changes.cts').Module=require('./v2Changes.cts');
-  const loadChange=(scope:Scope,key:string)=>connect(db=>changes.load(db,scope,key,env,last.enabled));
+  const loadChange=(scope:Scope,key:string,editing=false)=>connect(async db=>{
+    const model=await changes.load(db,scope,key,env,last.enabled);
+    if(!editing||!model?.linked)return model;
+    const cleared=last.enabled&&onec&&await onec.canEdit(db,model.orderId);
+    if(!cleared)return {...model,canEdit:false,block:'warehouse'};
+    // The call above is outside a transaction. Re-check ownership and the
+    // latest document, including a simultaneous edit by a second manager.
+    return changes.load(db,scope,key,env,last.enabled);
+  });
   async function saveChange({snapshot,...ctx}:Change&{snapshot?:Snapshot}){
     if(!last.enabled)throw Object.assign(Error('Приём изменений временно остановлен.'),{public:true});
+    if(!ctx.payment){
+      const model=await loadChange(ctx.session,ctx.key,true);
+      if(model?.linked&&!model.canEdit)throw Object.assign(
+        Error('Изменение недоступно. Сначала склад должен распровести свои расходные ордера.'),{public:true});
+    }
     return connect(db=>changes.save(db,{...ctx,archiveService,
       ...(snapshot&&{packages:forCheckout(snapshot)})},env));
   }
@@ -193,14 +206,23 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
     (require('./legacyInstructions.cts') as import('./legacyInstructions.cts').Module).allowed({scope,row,entry,connect,env,paymentOnly});
   const actions:import('./staffPayments.cts').Module=require('./staffPayments.cts');
   const legacyPayment=(scope:Scope,row:import('./serverTypes.cts').Row,entry:import('./serverTypes.cts').Row)=>
+    last.enabled&&bank&&bank.ready&&production(env)&&require('./legacyBank.mts').closedAttempt(row,entry.total)?
+      legacyInstructions(scope,row,entry,true).then(async allowed=>{
+        if(allowed&&bank)await require('./legacyBank.mts').inspectClosed(row,entry.total,bank);
+        return undefined;
+      }).catch(()=>undefined):
     last.enabled&&bank&&env.LL_PAYMENT_BRIDGE?
-    connect(db=>require('./legacySettlement.cts').context(db,env,scope,row,entry)).catch(()=>undefined):undefined;
+      connect(db=>require('./legacySettlement.cts').context(db,env,scope,row,entry)).catch(()=>undefined):undefined;
+  const legacyBuyerPayment=(scope:Scope,entry:import('./serverTypes.cts').Row)=>
+    last.enabled&&bank&&bank.ready&&production(env)&&env.LL_PAYMENT_BRIDGE?
+      (require('./legacySettlement.cts') as import('./legacySettlement.cts').Module)
+        .customer(connect,env,scope,entry).catch(()=>undefined):undefined;
   const staffPayment=(input:Parameters<typeof actions.act>[3])=>last.enabled&&bank?
     connect(db=>actions.act(db,env,bank,input,smsRequest)):undefined;
   const watchPayments=(history:import('./serverTypes.cts').HistoryService)=>
     configured&&production(env)&&env.LL_PAYMENT_BRIDGE?
       require('./legacySettlement.cts').watch(history,env,connect):undefined;
-  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,watchPayments,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
+  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,legacyBuyerPayment,watchPayments,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
 }
 const api={create};
 export type Module=typeof api;

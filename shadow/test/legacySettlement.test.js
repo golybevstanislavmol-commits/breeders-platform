@@ -344,13 +344,10 @@ test('Сотрудник. SSR карточек № 112 и № 70 на телеф
       await page.setContent('<!doctype html><html lang="ru"><meta charset="utf-8">'+
         '<meta name="viewport" content="width=device-width"><style>'+css+'</style>'+
         '<body class="ll-page"><main class="wrap">'+body.content+'</main></body></html>');
-      const field=async name=>{
-        const pair=page.locator('dt').filter({hasText:new RegExp('^'+name+'$')});
-        assert.equal(await pair.count(),1);
-        return (await pair.locator('xpath=following-sibling::dd[1]').innerText()).replace(/\s+/g,' ');
-      };
       const closed=id===70;
-      assert.equal(await field('Статус оплаты'),closed?'Банк не подтвердил оплату по ссылке':'Не оплачен');
+      const status=await page.locator('.oc-pay-state').innerText();
+      assert.equal(status,closed?'Ссылка закрыта':'Ожидает оплаты');
+      assert.equal(await page.locator('details.oc-pay-history').count(),1);
       // Bank status is read-only and must remain checkable after delivery.
       assert.equal(await page.getByRole('button',{name:'Проверить оплату'}).isVisible(),true);
       assert.equal(await page.locator('[data-tbank-open]').count(),closed?0:1);
@@ -358,8 +355,8 @@ test('Сотрудник. SSR карточек № 112 и № 70 на телеф
       if(closed){
         assert.doesNotMatch(await page.innerText('body'),/Уже оплачено|Остаток|К оплате|Зачтено в 1С/);
       }else{
-        assert.equal(await field('Уже оплачено'),'0 ₽');
-        assert.equal(await field('Остаток'),'6 283,2 ₽');
+        assert.doesNotMatch(await page.innerText('body'),/Уже оплачено|Зачтено в 1С/);
+        assert.match(await page.locator('.oc-total').innerText(),/6\s283,2 ₽/);
         assert.equal(await page.locator('[data-tbank-open]').getAttribute('href'),x.data.url);
         const toggle=page.getByText('Отправить СМС',{exact:true});
         if(mobile)await toggle.tap();else await toggle.click();
@@ -370,4 +367,113 @@ test('Сотрудник. SSR карточек № 112 и № 70 на телеф
     }
     assert.deepEqual(posts,[]);
   });
+});
+
+test('№ 112 · действующая ссылка доступна только владельцу в самой карточке, даже при изменении доступа во время проверки',async t=>{
+  const localFetch=globalThis.fetch;
+  const {db,x,scopes,requests,reads,revoke}=await fixture(t);
+  const {data,row,total}=x;
+  const l=row.related.payments[0];
+  await db.query(`INSERT INTO order_payment_links(code,order_id,bank_id,bank_number,edit_revision,amount_kopecks,
+    total_kopecks,ut_ref,expires_at,managed,bank_state) VALUES('fixture',112,$1,$2,2,$3,$3,$4,$5,true,'pending')`,
+    [l.bank_id,l.bank_number,total,l.ut_ref,l.expires_at]);
+  await db.query("INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES(112,'fixture',$1)",[l.ut_ref]);
+  await db.query(`INSERT INTO order_payment_checks(order_id,bank_id,bank_number,edit_revision,amount_kopecks,state)
+    VALUES(112,$1,$2,2,$3,'pending')`,[l.bank_id,l.bank_number,total]);
+  const access=require('../liveAccess.cts'),identity=(await access.lookup(db,{id:4})).identity;
+  const buyer={id:4,role:'breeder',name:'Тест',phone:phone(4),verified:[],epoch:0};
+  const scope=access.orderScope({identity,role:'breeder'},buyer);
+  const get=(s,e)=>legacy.customer(fn=>fn(db),env,s,e);
+  const entry={...x.entry,uid:4};
+  for(const s of [scopes[1],scopes[2],{...scope,admin:scopes[1].identity},{...scope,customer:{}},
+    {...scope,identity:{...identity,customerId:5}},{...scope,identity:{...identity,version:'old'}}])
+    assert.equal(await get(s,entry),undefined);
+  for(const e of [{...entry,uid:5},{...entry,total:total+1},{...entry,row:{...row,localChange:true}},
+    {...entry,row:{...row,related:{...row.related,payments:[l,l]}}}])
+    assert.equal(await get(scope,e),undefined);
+  await db.query("INSERT INTO analytics_actions(subject,result,note) VALUES ('u4','stop','test')");
+  assert.equal(await get(scope,entry),undefined);
+  await db.query("DELETE FROM analytics_actions WHERE subject='u4'");
+  await db.query("UPDATE order_payment_links SET bank_state='paid' WHERE order_id=112");
+  assert.equal(await get(scope,entry),undefined);
+  await db.query("UPDATE order_payment_links SET bank_state='pending' WHERE order_id=112");
+  await db.query("UPDATE orders SET total=total+1 WHERE id=112");
+  assert.equal(await get(scope,entry),undefined);
+  await db.query("UPDATE orders SET total=total-1 WHERE id=112");
+  assert.equal(reads(),0);
+
+  const store=require('../store.cts').openStore(':memory:',randomBytes(32).toString('base64url'));
+  row.related.buyer.name=buyer.name;
+  row.order.created_at='2026-12-01T00:00:00Z';
+  store.page([{...row,events:[]}]);
+  store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
+  const other={...buyer,id:5,phone:phone(5)};
+  const password=randomUUID(),hash=require('bcryptjs').hashSync(password,4);
+  buyer.epoch=(await db.query('UPDATE users SET password_hash=$1 WHERE id=4 RETURNING access_epoch',[hash])).rows[0].access_epoch;
+  await db.query("INSERT INTO users(id,name,password_hash,phone,referral_code,role) VALUES(5,'Другой',$1,$2,'test5','breeder')",
+    [hash,other.phone]);
+  const index=require('../history.cts').compile({customers:[buyer,other],contacts:[],orders:[],managers:[]},store);
+  let current=index,refresh=false;
+  const history={current:()=>current};
+  const orders={legacyBuyerPayment:async(s,e)=>{
+    const offer=await get(s,e);
+    if(refresh)current={...index};
+    return offer;
+  }};
+  const liveAccess=access.create(env,{read:fn=>fn(db)});
+  const server=require('../http.cts').web({store,history,liveAccess,orders,access:liveAccess,status:store.status});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(()=>{server.close();server.closeAllConnections();store.close()});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const login=async person=>{
+    const res=await localFetch(origin+'/login',{redirect:'manual',headers:{origin},method:'POST',
+      body:new URLSearchParams({phone:person.phone,password})});
+    assert.equal(res.status,303);
+    return res.headers.get('set-cookie').split(';')[0];
+  };
+  const ownCookie=await login(buyer),otherCookie=await login(other);
+  const visit=async(path,status=200,cookie=ownCookie)=>{
+    const res=await localFetch(origin+path,{redirect:'manual',headers:{origin,cookie}});
+    assert.equal(res.status,status,path);
+    return res.text();
+  };
+  const path='/purchases?order=112';
+  assert.ok(!(await visit(path,404,otherCookie)).includes(data.url));
+  await visit('/purchases?order=113',404);
+  const changed=t.mock.method(store.changes,'get',id=>id==='112'?{version:2}:null);
+  assert.ok(!(await visit(path)).includes(data.url));
+  changed.mock.restore();
+  await visit('/purchases');
+  await visit('/account');
+  assert.equal(reads(),0);
+  const html=await visit(path);
+  assert.equal(reads(),1);
+  assert.equal(html.split(data.url).length,2);
+  assert.match(html,/Перейти к оплате/);
+  assert.doesNotMatch(html,/Копировать|Отправить СМС|data-tbank-copy|data-tbank-url|Проверить оплату/);
+  assert.ok(!(await visit(path,404,otherCookie)).includes(data.url));
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||
+    (existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined)});
+  t.after(()=>browser.close());
+  for(const width of [390,1440]){
+    const page=await browser.newPage({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390});
+    await page.route('**/*',route=>route.abort());
+    await page.setContent(html);
+    await page.addStyleTag({content:require('../styles.cts').css.toString()});
+    const button=page.getByRole('link',{name:'Перейти к оплате'});
+    assert.equal(await button.getAttribute('href'),data.url);
+    assert.ok(await button.isVisible());
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.close();
+  }
+  for(const text of [await visit('/account'),await visit('/purchases'),JSON.stringify(index.forUser(4))])
+    assert.ok(!text.includes(data.url));
+  assert.equal(reads(),1);
+  refresh=true;
+  await visit(path,409);
+  refresh=false;
+  revoke();
+  assert.ok(!(await visit(path)).includes(data.url));
+  assert.equal(reads(),3);
+  assert.deepEqual(requests,[]);
 });

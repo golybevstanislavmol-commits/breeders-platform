@@ -128,6 +128,27 @@ async function fits(page){
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),
     'Страница шире экрана '+new URL(page.url()).pathname+' '+page.viewportSize().width);
 }
+async function saveConsultation(page,card){
+  const result=card.locator('select[name=result]');
+  await result.selectOption('consulted');
+  await fits(page);
+  const {available,needed,label}=await result.evaluate(select=>{
+    // Measure the option with Chromium's native arrow, padding and the loaded font.
+    const probe=select.cloneNode(false);
+    probe.style.cssText='position:fixed;visibility:hidden;width:max-content;max-width:none';
+    const option=select.selectedOptions[0];
+    probe.append(option.cloneNode(true));
+    select.after(probe);
+    const needed=probe.offsetWidth;
+    probe.remove();
+    return {available:select.offsetWidth,needed,label:option.text};
+  });
+  assert.ok(needed<=available,`«${label}» требует ${needed} px, доступно ${available} px`);
+  await card.locator('[name=note]').fill('Обсудили условия заказа');
+  await navigate(page,card.locator('button[value=result]'));
+  assert.equal(await card.locator('.st-title .tag').textContent(),label);
+  assert.ok((await card.locator('.st-event').last().textContent()).includes(label));
+}
 async function navigate(page,selector,status=200){
   const control=typeof selector==='string'?page.locator(selector):selector;
   const [response]=await Promise.all([page.waitForNavigation(),control.click()]);
@@ -548,9 +569,7 @@ test('Покупатели V2 в браузере',async t=>{
     assert.ok((await worker.locator('#df-selected').innerText()).includes(name));
     assert.equal(await worker.locator('#df-pending').isVisible(),false);
     await worker.goto('/tasks');
-    await card.locator('select[name=result]').selectOption('consulted');
-    await card.locator('[name=note]').fill('Обсудили условия заказа');
-    await navigate(worker,card.locator('button[value=result]'));
+    await saveConsultation(worker,card);
     const contact=await one(`SELECT a.manager,t.result,e.actor FROM v2.first_contacts t
       JOIN v2.client_assignments a USING(subject)
       JOIN v2.contact_events e USING(application_id,revision)
@@ -652,6 +671,18 @@ test('Покупатели V2 в браузере',async t=>{
       const number=phone(pending);
       await smsLogin(browser,number,sms,'/application');
       await pendingOnly(browser,number);
+    });
+
+    await t.test('Главный менеджер видит результат звонка полностью и сохраняет его · '+width,async s=>{
+      const lead=await page(width);
+      s.after(()=>lead.close());
+      await login(lead,phone(3),password);
+      await navigate(lead,'.ll-home a[href="/applications"]');
+      const request=lead.locator('.cab-request').filter({hasText:phone(pending)});
+      await request.locator('select[name=manager]').selectOption('3');
+      await navigate(lead,request.locator('button[value=approve]'));
+      await saveConsultation(lead,lead.locator('article[data-task]').filter({hasText:phone(pending)}));
+      assert.deepEqual(errors,[]);
     });
 
     await scenario('Новый клиент подаёт анкету без пароля и повторного кода',async browser=>{

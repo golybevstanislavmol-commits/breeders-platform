@@ -120,9 +120,13 @@ function display(order: Row){
     warehouse:warehouseLabel(order.orderWarehouse),payMethod:method,payLabel:method,
     fee:order.feeCents,provisional:order.feeCents===null};
 }
-function card(session: Session,order: Row,kind: string,snapshot: Snapshot){
+function card(session: Session,order: Row,kind: string,snapshot: Snapshot,offer?:import('./v2Bank.cts').Offer){
+  const summary=order.paymentSummary;
+  const payable=offer&&order.mirrored&&order.origin==='site'&&!order.provisional&&
+    !session.readOnly&&order.total===offer.total&&summary?.paid===offer.paid&&
+    summary.due===offer.amount&&!summary.previous&&offer.expiresAt>Date.now()+60000;
   return require('./orderCard.cts').purchase({...display(order),items:items(order,snapshot)},
-    {kind,title:title(order),actions:actions(session,order,snapshot)});
+    {kind,title:title(order),actions:actions(session,order,snapshot),offer:payable?offer:undefined});
 }
 function view(session: Session,kind: string,snapshot: Snapshot,partial: boolean){
   const rows=purchases(session,{drafts:true});

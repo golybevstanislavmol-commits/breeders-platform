@@ -304,7 +304,9 @@ async function orderCards(base: HistoryIndex,{store,catalog,cache}: CardOptions)
   const diagnostics=(page: string)=>/id="(?:reconcile|invoice)"|Обмен с 1С|Сверить счёт|Сверить оплату|Сверить сумму|Проверить обмен с 1С|Проверить документ перед обработкой|Сверить отгрузку|Нет сверки|Связанные документы ·|Связан по телефону|Связать или разделить/.test(page);
   const verify=(page: string,p: Row)=>page.split('class="order-card"').length===2&&
     page.includes(html`<h1>Заказ № ${p.number}</h1>`.content)&&page.includes(html`${p.status}</span>`.content)&&
-    (p.total==null||page.includes(rub(p.total)))&&page.includes(html`<dd>${p.pay}</dd>`.content);
+    (p.total==null||page.includes(rub(p.total)))&&(p.paymentView?
+      page.includes(html`<strong>${p.paymentView.label}</strong>`.content):
+      page.includes(html`<dd>${p.pay==='Оплачен'?'Оплачено':p.pay}</dd>`.content));
   const yieldLoop=()=>new Promise<void>(resolve=>setImmediate(resolve));
   for(const e of index.visible){
     try{

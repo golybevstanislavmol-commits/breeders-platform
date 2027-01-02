@@ -5,7 +5,7 @@ import type { Buyer, OrderLine } from './deskTypes';
 
 type Manager = { id: number; revision: number; name: string };
 type Shadow = {
-  working: boolean; settings?: unknown; priceEdit: boolean; remember?: boolean;
+  working: boolean; itemsOnly?: boolean; settings?: unknown; priceEdit: boolean; remember?: boolean;
   pinned?: { name: string } | null; inventoryAt?: string;
   warehouses: { id: string; name: string }[];
   defaults?: { warehouse?: { id: string }; stale?: boolean; first?: boolean } | null;
@@ -22,7 +22,7 @@ export type DeskFormProps = PickerProps & {
   repeat: Repeat | null; managers: Manager[]; actorId?: number;
 };
 
-function BuyerFields({ repeat }: Pick<DeskFormProps, 'repeat'>) {
+function BuyerFields({ repeat, cfg }: Pick<DeskFormProps, 'repeat' | 'cfg'>) {
   return <section className="df-box">
     <h2><span>1</span>Покупатель</h2>
     <div className="df-row" id="df-selected" hidden>
@@ -52,11 +52,11 @@ function BuyerFields({ repeat }: Pick<DeskFormProps, 'repeat'>) {
       <Contacts />
       <div id="df-buyer-lookup" className="df-lookup" role="status" tabIndex={-1} hidden />
     </fieldset>
-    <fieldset id="df-kennels" hidden disabled>
+    <fieldset id="df-kennels" hidden disabled inert={cfg.shadow.itemsOnly}>
       <details className="desk-kennel">
         <summary>Название питомника</summary>
         <label>Название питомника
-          <input name="kennel_names" maxLength={150} aria-describedby="df-kennel-help" />
+          <input name="kennel_names" readOnly={cfg.shadow.itemsOnly} maxLength={150} aria-describedby="df-kennel-help" />
           <small id="df-kennel-help">Несколько названий через точку с запятой</small>
         </label>
       </details>
@@ -121,6 +121,7 @@ function Summary({ cfg, base, repeat, client, rules }: DeskFormProps) {
     <a id="df-verify" href={changing ? repeat.href : base} target="_blank" rel="noopener" hidden>
       Проверить {changing ? 'заказ' : 'список'} в новой вкладке ↗
     </a>
+    {cfg.shadow.itemsOnly && <p>Новый состав и сумма появятся в заказе после подтверждения 1С.</p>}
     <button type="submit" className="df-submit" disabled>
       {changing ? 'Сохранить изменения' : cfg.shadow.working ? 'Создать заказ' : 'Сохранить черновик'}
     </button>
@@ -146,7 +147,7 @@ export function DeskForm(props: DeskFormProps) {
     </>}
     <form className="df" method="post" action={base + '/new'} autoComplete="off" data-base={base}
       data-shadow="" data-draft-only={shadow.working ? undefined : ''} data-trial-edit={changing ? '' : undefined}
-      data-price-edit={shadow.priceEdit ? '' : undefined} data-kennel={changing ? repeat.details?.kennel ?? '' : undefined}
+      data-items-only={shadow.itemsOnly ? '' : undefined} data-price-edit={shadow.priceEdit ? '' : undefined} data-kennel={changing ? repeat.details?.kennel ?? '' : undefined}
       data-delivery={shipping} data-free={dynamic ? '' : cfg.free_from ?? ''} data-client={JSON.stringify(client)}
       data-stores={JSON.stringify(rules.stores.map(id => [id, rules.warehouseLabel(id)]))}>
       <input type="hidden" name="token" value={token} />
@@ -161,7 +162,8 @@ export function DeskForm(props: DeskFormProps) {
       <div className="df-main">
         {changing ? <div className="df-repeat">
           <b>{shadow.working ? 'Заказ' : 'Черновик заказа'} · Версия {repeat.editVersion}</b>
-          <span>Проверьте цены, остатки и способ получения.</span>
+          <span>{shadow.itemsOnly ? 'Можно изменить товары, количество и цены. Покупатель, получение и комментарии закреплены за заказом.' :
+            'Проверьте цены, остатки и способ получения.'}</span>
         </div> : repeat && <div className="df-repeat">
           <b>Повтор заказа <a href={repeat.href || base + '/' + repeat.id} target="_blank" rel="noopener">
             {repeat.label || '№ ' + repeat.id}
@@ -169,7 +171,7 @@ export function DeskForm(props: DeskFormProps) {
           <span>{client?.pending ? 'Проверьте состав заявки. Исходный заказ останется без изменений.' :
             'Цены обновлены. Исходный заказ останется без изменений.'}</span>
         </div>}
-        <BuyerFields repeat={repeat} />
+        <BuyerFields repeat={repeat} cfg={cfg} />
         <small id="df-pending" hidden>Сохраним заявку без цен. Оформление доступно после одобрения.</small>
         <OrderSettings {...props} />
         <section className="df-box">
@@ -178,18 +180,18 @@ export function DeskForm(props: DeskFormProps) {
           <ProductPicker purpose="order" paths={paths} sorts={sorts} />
           <div id="df-cart" />
         </section>
-        <CheckoutTerms cfg={cfg} repeat={repeat} rules={rules} />
+        <CheckoutTerms cfg={cfg} repeat={repeat} rules={rules} itemsOnly={!!shadow.itemsOnly} />
       </div>
       <Summary {...props} />
     </form>
     <ProductFilters />
     <LotDialog />
-    {autosave && <script src="/deskDraft.js?v=9" defer />}
+    {autosave && <script src="/deskDraft.js?v=10" defer />}
     <script src="/deskAddress.js?v=3" defer />
-    <script src="/deskNotes.js?v=4" defer />
+    {!shadow.itemsOnly && <script src="/deskNotes.js?v=4" defer />}
     <script src="/deskFilters.js?v=2" defer />
     <script src="/deskLots.js?v=4" defer />
     <script src="/deskPhone.js" defer />
-    <script src="/deskForm.js?v=45" defer />
+    <script src="/deskForm.js?v=46" defer />
   </>;
 }

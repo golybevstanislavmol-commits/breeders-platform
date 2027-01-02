@@ -779,3 +779,48 @@ test('Заявка без цен после одобрения использу�
   assert.deepEqual(store.trial(request.key),application);
   assert.deepEqual(store.get('42'),before);
 });
+
+test('В проведённом V2 проверяем склад при открытии, при сохранении передаём только заявку текущей версии',async t=>{
+  const key=randomUUID(),calls=[],saved=[];
+  const state={canEdit:true,canPay:false,version:3,linked:true,paid:null,record:{
+    id:key,buyerSubject:client,total:priced.price,items:[{...priced,pack:'17 кг',unit:priced.price*100}],
+    details:{version:2,kind:'breeder',payment:'online',feeCents:0,method:'pickup',point:warehouse,
+      orderWarehouse:warehouse,onec_manager_id:manager.id,managerRevision:1,onecNotes:{order:'Сохранить текст'},
+      pickup_location:(await mockDesk().options()).pickup[0]}}};
+  const orders={
+    health:()=>({enabled:true,confirmed:true}),
+    loadChange:async(_,id,editing)=>{assert.equal(id,key);calls.push(editing);return state},
+    saveChange:async input=>saved.push(input),
+    submit:async()=>assert.fail('Не создавать второй заказ')
+  };
+  const {visit,login,hidden,desk}=await fixture(t,undefined,true,orders);
+  desk.terms={settings:async()=>({courier:true,pickup:true,payments:['online'],slots:[]}),
+    validate:async()=>({workerPayment:'online',payment:'online',fee:0,slot:'',paymentLabel:'Оплата по ссылке'})};
+  const {token}=await login();
+  const open=async()=>{
+    const response=await visit(newPath+'?edit=v2-'+key);
+    assert.equal(response.status,200);
+    const html=await response.text();
+    const data={...order({token,key:hidden(html,'key')},[{...priced,qty:2}]),repeat_id:key,onec_comment:'Сохранить текст'};
+    delete data.orderWarehouse;
+    delete data.payment;
+    return {html,data};
+  };
+  const {data,html}=await open();
+  assert.deepEqual(calls,[true]);
+  assert.match(html,/Сохранить изменения/);
+  await rejected(await visit(newPath,{...data,payment:'qr_cash'}));
+  const response=await visit(newPath,data);
+  assert.deepEqual(await response.json(),{url:'/v2/orders/'+key});
+  assert.deepEqual(calls,[true,false]);
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].key,key);
+  assert.equal(saved[0].version,state.version);
+  assert.ok(saved[0].linked);
+  assert.equal(saved[0].record.items[0].qty,2);
+  assert.equal(saved[0].record.details.onecNotes.order,'Сохранить текст');
+  const stale=await open();
+  state.linked=false;
+  await rejected(await visit(newPath,stale.data));
+  assert.equal(saved.length,1);
+});

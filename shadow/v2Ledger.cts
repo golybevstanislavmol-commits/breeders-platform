@@ -92,6 +92,10 @@ async function install(db:Db){
 // Version 1 is the original checkout. Do not alter the shape of existing
 // order rows: it is part of the fingerprint of already issued bank links.
 async function installChanges(db:Db){
+  await db.query(`ALTER TABLE v2.queue
+    ADD COLUMN IF NOT EXISTS revision_due_at timestamptz,
+    ADD COLUMN IF NOT EXISTS warehouse_clear boolean,
+    ADD COLUMN IF NOT EXISTS edit_request jsonb`);
   await require('./clientIntake.cts').install(db);
   await require('./staffTasks.cts').install(db);
   await require('./registrationSms.cts').install(db);

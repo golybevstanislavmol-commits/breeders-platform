@@ -25,8 +25,8 @@ type Form = Destination & {
 };
 type Entry = {
   settings?: Pick<ShippingSettings, 'revision'>; customer?: boolean; pending?: boolean; priceEdit?: boolean;
-  pickup?: readonly Pick<Point, 'point'>[]; change?: { source: string };
-  fixed?: Previous & { onecPaymentForm?: string };
+  pickup?: readonly Pick<Point, 'point'>[]; change?: { source: string; linked?: boolean };
+  fixed?: Previous & { onecPaymentForm?: string; delivery?: { feeCents: number; date: string; slot: string } };
 };
 type Quote = {
   price: number | null; dates: string[]; matched: boolean;
@@ -103,6 +103,11 @@ export function allowedDate(settings: Settings, date?: string, customer?: boolea
   if (!customer || settings.delivery?.enabled || settings.days === undefined) return true;
   return dayOptions(settings).some(day => day.value === date);
 }
+function postedDelivery(entry: Entry) {
+  return !entry.customer && entry.change?.source === 'ledger' && entry.change.linked === true &&
+    entry.fixed?.method === 'courier' ? entry.fixed.delivery : undefined;
+}
+
 export function terms(data: Data, b: Form, goods: number, entry: Entry, address?: Address | null): Terms {
   const { settings } = data;
   if (entry.settings?.revision !== settings.revision) return { error: 'Условия доставки или оплаты изменились. Откройте форму заново.' };
@@ -121,13 +126,19 @@ export function terms(data: Data, b: Form, goods: number, entry: Entry, address?
     if (!addressValid(b)) return { error: 'Проверьте адрес доставки.' };
   } else if (b.method !== 'pickup' || !entry.pickup?.length) return { error: 'Проверьте способ получения.' };
   const date = b.method === 'courier' ? b.date || '' : '', slot = b.method === 'courier' ? b.slot || '' : '';
-  const q = compute(data, b, goods, address);
+  // Repricing items cannot choose a different date, time or delivery fee.
+  // The ledger verifies all original terms again under the order lock.
+  const fixed = postedDelivery(entry);
+  if (fixed && (b.method !== 'courier' || date !== fixed.date || slot !== fixed.slot ||
+      date && !validDay(date) || !Number.isSafeInteger(fixed.feeCents) || fixed.feeCents < 0))
+    return { error: 'Проверьте условия доставки в исходном заказе.' };
+  const q: Quote = fixed ? { price: fixed.feeCents / 100, dates: [], matched: true } : compute(data, b, goods, address);
   if (q.warehouse && b.orderWarehouse && warehouseLabel(b.orderWarehouse) !== q.warehouse)
     return { error: (entry.customer ? 'Для этого адреса выберите город ' : 'Для этого адреса выберите склад ') + q.warehouse + '.' };
   if (!pending && q.belowMinimum) return { error: 'Сумма ниже минимальной для маршрута доставки.' };
   // A preferred date outside the runs needs review when the order is saved.
-  if ((q.dates.length && !date) || !allowedDate(settings, date, entry.customer) ||
-      (slot && (settings.delivery?.enabled || !settings.slots.includes(slot)))) return { error: 'Проверьте дату и время доставки.' };
+  if (!fixed && ((q.dates.length && !date) || !allowedDate(settings, date, entry.customer) ||
+      (slot && (settings.delivery?.enabled || !settings.slots.includes(slot))))) return { error: 'Проверьте дату и время доставки.' };
   const fee = pending && b.method === 'courier' ? null : q.price;
   if (!pending && String(fee ?? '') !== b.expected_delivery) return { error: 'Стоимость доставки изменилась. Проверьте сумму.' };
   return {
@@ -155,7 +166,8 @@ export function create(source: Source, env: NodeJS.ProcessEnv) {
     return pending;
   });
   async function validate(data: Data, b: Form, goods: number, entry: Entry) {
-    const address = b.method === 'courier' && addressValid(b) && data.settings.delivery?.enabled ? await geo.locate(b, data.zones) : null;
+    const address = !postedDelivery(entry) && b.method === 'courier' && addressValid(b) && data.settings.delivery?.enabled
+      ? await geo.locate(b, data.zones) : null;
     const t = terms(data, b, goods, entry, address);
     if ('error' in t || entry.customer || entry.priceEdit || !directory) return t;
     const details: Routing = { method: b.method };

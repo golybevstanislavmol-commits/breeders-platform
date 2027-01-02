@@ -14,7 +14,7 @@ type FirstItem = {
 type SharedOrder = {
   title: string; path: string; date: string; tone?: string; status: string;
   receive: string; address?: string; warehouse?: string;
-  payMethod?: string; payLabel?: string; pay?: string; amount: string; amountNote: string;
+  payMethod?: string; payLabel?: string; pay?: string; paid?: boolean; amount: string; amountNote: string;
 };
 type CustomerOrder = SharedOrder & { shopper: true; repeat: RepeatLink | null };
 export type OrderRow = CustomerOrder | (SharedOrder & {
@@ -67,7 +67,7 @@ export function StaffOrderRow({ row, paths }: { row: OrderRow; paths: Icons }) {
       : <span className="sl-no-manager">Не указан</span>}</div>}
     <div className="sl-pay">
       {row.payMethod && <span title={row.payLabel}>{row.payMethod}</span>}
-      {row.pay && <small className={row.pay === 'Оплачен' ? 'sl-paid' : ''}>{row.pay}</small>}
+      {row.pay && <small className={row.paid ? 'sl-paid' : ''}>{row.pay}</small>}
     </div>
     <div className="sl-price">{row.amount}{row.amountNote && <small>{row.amountNote}</small>}</div>
     {row.shopper

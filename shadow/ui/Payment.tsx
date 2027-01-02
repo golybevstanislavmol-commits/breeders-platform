@@ -6,7 +6,7 @@ function Balance({ paid, due, expires }: BalanceProps) {
   return <>
     {paid && <dl><dt>Уже оплачено</dt><dd>{paid}</dd></dl>}
     <div className="heading entry"><strong>К оплате</strong><strong>{due}</strong></div>
-    <small>Ссылка действует до {expires} МСК</small>
+    <small>Банковская сессия до {expires} МСК</small>
   </>;
 }
 
@@ -42,11 +42,13 @@ function Sms({ controls }: { controls: StaffControls }) {
   </details>;
 }
 
-export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls, preview }: {
-  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; controls?: StaffControls; preview?: boolean;
-}) {
-  if (preview) return renderToStaticMarkup(<p role="status">В режиме «Войти как» в кабинете покупателя оплата недоступна. Откройте заказ в кабинете менеджера или администратора.</p>);
-  return renderToStaticMarkup(<>
+type PanelProps = {
+  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; resume?: boolean; controls?: StaffControls; preview?: boolean;
+};
+
+export function PaymentPanel({ balance, staff, url, expiresAt, nonce, controls, preview, resume }: PanelProps) {
+  if (preview) return <p role="status">В режиме «Войти как» в кабинете покупателя оплата недоступна. Откройте заказ в кабинете менеджера или администратора.</p>;
+  return <>
     {staff && controls && <div id="order-payment">
       {controls.checked && <small>{controls.checked}</small>}
       {controls.message && <p role="status">{controls.message}</p>}
@@ -55,15 +57,16 @@ export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls, 
         <button type="submit" className="quiet" name="action" value="sync">Проверить оплату</button>
       </form>}
     </div>}
-    {(balance || staff && controls) && url && expiresAt != null && <>
+    {url && (resume || (balance || staff && controls) && expiresAt != null) && <>
       {balance && <Balance {...balance} />}
-      <div className="entry" data-tbank-link="" data-expires-at={expiresAt}>
+      {resume && <small>При открытии этой же ссылки проверим оплату и при необходимости обновим банковскую сессию.</small>}
+      <div className="entry" data-tbank-link="" data-resume={resume || undefined} data-expires-at={expiresAt}>
         {staff && <>
           <label>Ссылка для покупателя<input data-tbank-url="" readOnly value={url} /></label>
           <div className="oc">
             <div className="oc-actions">
               <button type="button" className="oc-button" data-tbank-copy="">Копировать</button>
-              {controls && <Sms controls={controls} />}
+              {!resume && controls && <Sms controls={controls} />}
             </div>
           </div>
         </>}
@@ -75,7 +78,11 @@ export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls, 
         {nonce && <script nonce={nonce} src="/paymentClient.js?v=2" defer />}
       </>}
     </>}
-  </>);
+  </>;
+}
+
+export function paymentPanel(props: PanelProps) {
+  return renderToStaticMarkup(<PaymentPanel {...props} />);
 }
 
 function Details({ path, error }: { path: string; error?: string }) {

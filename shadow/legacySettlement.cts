@@ -1,13 +1,15 @@
 'use strict';
 import type {Row,HistoryService} from './serverTypes.cts';
 import type {Db,Env,Scope,Connect} from './v2Types.cts';
+import type {Offer} from './v2Bank.cts';
 const {createHash,createHmac,timingSafeEqual}:typeof import('node:crypto')=require('node:crypto');
 const {existingAttempt,remember,recent}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
 const {production,productionHost}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 const {normalize}:typeof import('./phoneRules.mts')=require('./phoneRules.mts');
 const sms:import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
-const {orderStatus}=require('../src/orderStatus');
+const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
+const {amounts}:typeof import('./amount.mts')=require('./amount.mts');
 type Data={id:number;revision:number;digest:string;timestamp:number;bank:string;total:number;paid:number;due:number;
  state:string;closed:boolean;expires:number;url?:string};
 type Context={data:Data;details:Row;canSend:boolean;canSendRecipient?:boolean;actor:number;smsStatus?:string};
@@ -57,6 +59,60 @@ async function read(row:Row,total:number,env:Env,force=false,request:typeof fetc
   remember(row,result);
   return result;
  }catch{return}
+}
+// Only the authenticated owner of this exact imported order can follow an
+// already active offer. Do not keep a DB transaction open during the read.
+async function customer(connect:Connect,env:Env,scope:Scope,entry:Row):Promise<Offer|undefined>{
+ const {row,total,uid}=entry,o=row?.order,buyer=row?.related?.buyer;
+ if(!scope?.identity?.live||scope.admin||scope.customer||!require('./roles.mts').shopper(scope.role)||
+    entry.origin!=='site'||entry.duplicate||!o||!Number.isSafeInteger(o.id)||entry.ref!==String(o.id)||
+    String(row.id)!==entry.ref||row.training||row.removed||row.localChange||o.cancel_request_id||
+    !Number.isSafeInteger(uid)||uid!==scope.identity.customerId||uid!==o.user_id||
+    buyer?.id!==uid||buyer.stopped||buyer.unavailable||row.related.ut?.closed||
+    [row.related.page,row.related.payment].some(ref=>ref?.order_id!=null&&String(ref.order_id)!==entry.ref)||
+    !Object.hasOwn(ORDER_STATUS,orderStatus(o))||['cancelled','delivered'].includes(orderStatus(o)))return;
+ const sum=amounts(o),bound=existingAttempt(row,total);
+ if(!sum||sum.provisional||sum.total!==total||!bound||bound.paid||
+    !(+new Date(row.related.payments[0].expires_at)>Date.now()+60000))return;
+ const receipts:import('./v2Receipts.cts').Module=require('./v2Receipts.cts');
+ const permitted=()=>connect(db=>transaction(db,async()=>{
+  const who=await receipts.viewer(db,scope,env);
+  if(!who||who.staff||who.id!==uid||who.role!==scope.role)return false;
+  // The history index and bridge both have caches. Check the current
+  // order and bank binding without ever reading a public code or form URL.
+  const {rows}=await db.query<Row>(`SELECT o.total,o.points_used,
+    jsonb_build_object('version',o.details->'version','method',o.details->'method',
+      'feeCents',o.details->'feeCents','delivery_price',o.details->'delivery_price') AS details
+    FROM public.orders o JOIN public.users b ON b.id=o.user_id
+    JOIN public.order_payment_links l ON l.order_id=o.id
+    JOIN public.order_payment_checks c ON c.order_id=o.id
+    JOIN public.order_payment_pages p ON p.order_id=o.id
+    WHERE o.id=$1 AND o.user_id=$2 AND o.edit_revision=$3 AND o.status=$4
+      AND o.warehouse_status IS NOT DISTINCT FROM $5 AND o.cancel_request_id IS NULL
+      AND o.payment_choice IS NULL AND o.details->>'payment'='online'
+      AND coalesce(o.details->>'payment_review','false')='false'
+      AND l.bank_id=$6 AND l.bank_number=$7 AND l.amount_kopecks=$8 AND l.total_kopecks=$8
+      AND l.edit_revision=o.edit_revision AND l.ut_ref=$9 AND date_trunc('milliseconds',l.expires_at)=$10
+      AND l.bank_state='pending' AND l.managed AND NOT l.refused AND NOT l.method_changed
+      AND l.credit_kopecks=0 AND l.refunded_kopecks=0 AND l.failed_at IS NULL
+      AND l.closed_at IS NULL AND l.paid_at IS NULL AND l.invalidated_at IS NULL
+      AND p.ut_ref=l.ut_ref AND NOT p.ut_ambiguous AND c.edit_revision=o.edit_revision
+      AND c.bank_id=l.bank_id AND c.bank_number=l.bank_number AND c.amount_kopecks=l.amount_kopecks
+      AND c.state IN ('pending','review')
+      AND (SELECT count(*) FROM public.order_payment_links WHERE order_id=o.id)=1
+      AND NOT EXISTS(SELECT FROM (
+        SELECT DISTINCT ON(subject) result FROM public.analytics_actions
+        WHERE subject IN ('u'||b.id,'c'||b.desk_contact_id) ORDER BY subject,id DESC
+      ) action WHERE action.result='stop')
+    FOR SHARE OF o,b,l,c,p`,[o.id,uid,o.edit_revision,o.status,o.warehouse_status??null,
+      bound.orderId,bound.orderNumber,total,row.related.ut.ref,row.related.payments[0].expires_at]);
+  const current=rows.length===1&&amounts(rows[0]!);
+  return !!current&&!current.provisional&&current.total===total;
+ }));
+ if(!await permitted())return;
+ const data=await read(row,total,env);
+ if(!data?.url||!await permitted()||!verify(row,total,data)?.url||recent(row,total)?.timestamp!==data.timestamp)return;
+ return {paid:data.paid,total,amount:data.due,url:data.url,expiresAt:data.expires};
 }
 function buyer(row:Row){
  const d=row.order.details,phone=normalize(d.for_other?d.buyer?.phone:d.phone);
@@ -182,7 +238,7 @@ function watch(history:HistoryService,env:Env,connect:Connect){
  run();
  return ()=>{stopped=true;clearTimeout(timer);return task};
 }
-const api={read,context,project,verify,digest,validUrl,buyer,watch};
+const api={read,context,customer,project,verify,digest,validUrl,buyer,watch};
 export type Module=typeof api;
 export type {Context};
 module.exports=api;

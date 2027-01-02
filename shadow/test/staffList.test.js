@@ -44,6 +44,82 @@ test('Повторные страницы отдела сохраняют пор
  assert.deepEqual(orders({page:2}).rows.map(r=>r.path),paths.slice(-2));
  assert.equal(select({kind:'orders',index:{...index,visible:index.visible.slice(1)},session,state:read({},'orders')}).total,31);
 });
+function online(index,id){
+ const {randomUUID}=require('node:crypto');
+ const e=index.byId.get(String(id)),{row,total}=e,ref=randomUUID();
+ const attempt={edit_revision:1,bank_number:'KM-'+id,bank_id:randomUUID(),amount_kopecks:total};
+ row.order.edit_revision=1;
+ row.order.details.payment='online';
+ row.related.ut.ref=ref;
+ row.related.page={ut_ref:ref,ut_ambiguous:false};
+ row.related.payment={...attempt,state:'pending'};
+ row.related.payments=[{...attempt,order_id:id,bank_state:'pending',ut_ref:ref,total_kopecks:total,
+   credit_kopecks:0,refunded_kopecks:0,managed:true,refused:false,method_changed:false}];
+ return e;
+}
+test('Сверка банка обновляет список, фильтры и сводку отдела без перезагрузки индекса',()=>{
+ const {index,orders}=fixture(),e=online(index,100),{row,total}=e;
+ const {remember}=require('../legacyBank.mts');
+ const {summary}=require('../cabinets.cts');
+ const department=()=>summary({orderRevision:1},index,[],'lead').recent[0].label;
+ const filter=pay=>orders({filters:JSON.stringify({pay:[pay]})}).total;
+ const first=orders({}).rows[0],before=department();
+ assert.equal(first.entry,e);
+ assert.notEqual(first.pay,'Оплачен');
+ assert.equal(filter('Оплачен'),0);
+ remember(row,{total,paid:total,due:0,bank:'paid',state:'paid',timestamp:Date.now(),closed:true});
+ const changed=orders({}),current=changed.rows[0];
+ assert.equal(current.pay,'Оплачен');
+ assert.equal(orders({q:'№ 100'}).rows[0].pay,current.pay);
+ assert.equal(orders({scope:'mine'}).total,31);
+ assert.equal(filter('Оплачен'),1);
+ assert.equal(changed.choices.pay.has('Оплачен'),true);
+ assert.equal(changed.choices.pay.has(first.pay),false);
+ assert.notEqual(before,department());
+ assert.ok(department().includes(current.payDisplay||current.pay));
+ assert.equal(orders({}).counts.all,32);
+ assert.equal(orders({page:2}).rows.length,2);
+});
+test('Отказ банка по № 111 виден в уже открытой истории и кабинетах без кода банка',async()=>{
+ const {index}=fixture(),e=online(index,111),{row,total}=e;
+ const link=row.related.payments[0];
+ Object.assign(link,{bank_state:'expired',closed_at:'2026-12-30T12:00:00Z',invalidated_at:'2026-12-30T12:00:00Z'});
+ row.related.payment.state='paid';
+ index.visible=[e];
+ const list=role=>select({kind:'orders',index,session:{...session,role},state:read({},'orders')}).rows[0];
+ const roles=['manager','lead','admin'];
+ const rejected='Платёж по ссылке отклонён';
+ for(const role of roles)assert.notEqual(list(role).payDisplay,rejected);
+ await require('../legacyBank.mts').inspectClosed(row,total,{inspectImported:async()=>({
+  state:'declined',orderStatus:6,actionCode:4005,checkedAt:new Date().toISOString(),refunded:0
+ })});
+ for(const role of roles){
+  const r=list(role);
+  assert.equal(r.payDisplay,rejected);
+  const cabinet=require('../dashboard.cts').show({index,path:'/account',profile:{role,token:'demo'},store:{},
+   orderViewer:{key:r.owner},send:(code,body)=>body});
+  assert.ok(cabinet.includes(rejected),role);
+  assert.doesNotMatch(cabinet,/4005|actionCode|orderStatus|KM-111/);
+ }
+ const buyer=require('../history.cts').customerOrder(e,null);
+ assert.equal(buyer.payDisplay,rejected);
+ assert.doesNotMatch(JSON.stringify(buyer),/4005|actionCode|orderStatus|KM-111/);
+ assert.ok(!JSON.stringify(buyer).includes(link.bank_id));
+});
+test('Статус с суммой в строке не дублирует остаток под итогом',()=>{
+ const {orderProps}=require('../staffView.cts');
+ const r={...fixture().orders({}).rows[0],pay:'Частично оплачен',payDisplay:undefined,paymentView:undefined,
+  paymentSummary:{paid:15000,due:85000}};
+ for(const shopper of [true,false]){
+  assert.match(orderProps(r,{shopper}).amountNote,/Остаток 850 ₽/);
+  const view=orderProps({...r,payDisplay:'К доплате 850 ₽'},{shopper});
+  assert.equal(view.pay,'К доплате 850 ₽');
+  assert.equal(view.amountNote,'');
+  assert.equal(view.paid,false);
+  assert.equal(orderProps({...r,pay:'Оплачен',payDisplay:'Оплачено',paymentView:{tone:'ok'}},{shopper}).paid,true);
+  assert.equal(orderProps({...r,pay:'Оплачен',payDisplay:'Возвращено 850 ₽',paymentView:{tone:'warning'}},{shopper}).paid,false);
+ }
+});
 test('Отбор и сортировка предшествуют страницам, ответственный клиента и заказа независимы',()=>{
  const {orders,clients}=fixture();
  assert.equal(orders({}).rows.length,30);
@@ -149,6 +225,7 @@ test('Список, кабинет и сводка используют одни
  const key=randomUUID(),doc=randomUUID();
  const record={id:101,user_id:u.id,kind:u.role,status:'new',number:'KM-000101',checkout_key:key,
    total_cents:12345,fee_cents:0,created_at:'2026-12-31T08:00:00Z',doc_ref:doc,doc_number:'00УТ-000333',
+   payment_reason:'bank_paid',payment_snapshot:{source:'bank',total:12345,paid:12345,due:0,checkedAt:new Date().toISOString()},
    details:{version:2,kind:u.role,buyer_phone:u.phone,onec_manager_id:11,managerName:'Мария',payment:'online',feeCents:0},
    lines:[{name:'Товар',unit:12345,qty:1}]};
  const {merge}=require('../staffHistory.cts');
@@ -167,6 +244,8 @@ test('Список, кабинет и сводка используют одни
  assert.equal(page.total,34);
  const paths=['/manager/v2-orders/'+draft,'/v2/orders/'+key,'/orders/100'];
  assert.deepEqual(page.rows.slice(0,3).map(r=>r.path),paths);
+ const paid=page.rows[1];
+ assert.equal(paid.pay,'Оплачен');
  const cabinet=require('../dashboard.cts').show({...opts,path:'/account',profile:{role,token:'token'}});
  const team=require('../cabinets.cts').team({...opts,status:{source:'ready'}});
  for(const body of [cabinet,team]){
@@ -174,6 +253,7 @@ test('Список, кабинет и сводка используют одни
   assert.ok(body.indexOf(paths[0])<body.indexOf(paths[1])&&body.indexOf(paths[1])<body.indexOf(paths[2]));
   assert.match(body,/№ 101 — 333/);
   assert.match(body,/123,45 ₽/);
+  assert.ok(body.includes(paid.payDisplay||paid.pay));
   assert.match(body,/Часть заказов временно недоступна/);
   assert.ok(!body.includes(hidden));
   assert.doesNotMatch(body,/Скрытый клиент|00УТ-000333|KM-000101|undefined/);

@@ -88,7 +88,11 @@ function page(options: Row,session: Session,client: Row | null=null,repeat: Row 
   const priceEdit=change?.source==='trial'&&repeat!.priceEdit===true;
   const defaults=changing||pinned?.unlinked?null:options.defaults;
   const actorId=pinned?.id??(changing?repeat!.details.onec_manager_id:defaults?.manager?.id??own?.id);
-  const fixed=change&&{profileSubject:repeat!.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
+  const itemsOnly=change?.source==='ledger'&&change.linked===true;
+  // Only a posted V2 courier order carries its original delivery terms.
+  // Bind them to this authorized revision, never to draft or form values.
+  const delivery=itemsOnly&&d.method==='courier'?{feeCents:d.feeCents,date:d.date||'',slot:d.slot||''}:undefined;
+  const fixed=change&&{delivery,profileSubject:repeat!.profileSubject,kind:d.kind,payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
     manager:assigned,kennel:d.kennel,method:change.linked&&d.method,
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry: Row={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,agreed:changing?repeat!.agreed:undefined,subject:repeat&&client?.subject,
@@ -102,7 +106,9 @@ function page(options: Row,session: Session,client: Row | null=null,repeat: Row 
   if(session.forms.size>=30)session.forms.delete(session.forms.keys().next().value!);
   session.forms.set(key,entry);
   const cfg={courier:true,slots:[],payments:['qr_cash','online'],...settings,
-    shadow:{...options,working,pinned,changing,priceEdit,autosave,defaults,remember:defaults?.first&&!repeat},
+    ...(delivery&&{delivery:undefined,courier_price:delivery.feeCents/100,free_from:null,
+      courier_note:'Дата и стоимость доставки закреплены за заказом.',slots:delivery.slot?[delivery.slot]:[]}),
+    shadow:{...options,working,pinned,changing,priceEdit,autosave,defaults,remember:defaults?.first&&!repeat,itemsOnly},
     pickup:!!pickup.length,pickup_points:pickup.map((p: Row)=>p.point),pickup_locations:pickup.map((p: Row)=>({...p,enabled:true}))};
   if(!cfg.pickup)cfg.courier=true;
   return frame({token:session.token,formKey:key,cfg,managers,actorId,client:clientForForm(client),repeat,
@@ -222,7 +228,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
   const point=pickup&&/^(0|[1-9]\d{0,3})$/.test(b.point!)&&entry.pickup[+b.point!];
   if(pickup?!point:b.method!=='courier'||!b.city?.trim()||!b.street?.trim())
     return {error:'Укажите пункт самовывоза или адрес доставки.'};
-  if(date&&(!validDay(date)||date<moscowDay()))return {error:'Проверьте дату доставки.'};
+  const delivery=entry.fixed?.delivery;
+  if(delivery&&(date!==delivery.date||(b.slot||'')!==delivery.slot))
+    return {error:'Дата и время доставки закреплены за заказом.'};
+  if(date&&(!validDay(date)||!delivery&&date<moscowDay()))return {error:'Проверьте дату доставки.'};
   if(entry.fixed?.point&&point.point!==entry.fixed.point)return {error:'Пункт самовывоза закреплён за заказом.'};
   if(!entry.settings&&!['qr_cash','online'].includes(b.payment!))return {error:'Выберите способ оплаты.'};
   const actor=entry.actor;

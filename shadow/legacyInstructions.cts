@@ -4,7 +4,7 @@ import type {Connect,Db,Env,Scope} from './v2Types.cts';
 const {staff}:typeof import('./roles.mts')=require('./roles.mts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
-const {existingAttempt}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
+const {existingAttempt,closedAttempt}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
 const {projectNotes}:import('./source.cts').Module=require('./source.cts');
 const {isDeepStrictEqual}:typeof import('node:util')=require('node:util');
 
@@ -20,7 +20,7 @@ async function canAct(db:Db,scope:Scope|null,row:Row,env:Env,entry?:Row,paymentO
   // Only the status of the original bank attempt can be checked after
   // delivery. This never grants access to delivery instructions.
   if((orderStatus(o)==='delivered'||row.related?.ut?.closed===true)&&
-    !(paymentOnly&&existingAttempt(row,entry?.total)))return false;
+    !(paymentOnly&&(existingAttempt(row,entry?.total)||closedAttempt(row,entry?.total))))return false;
   const receipts:import('./v2Receipts.cts').Module=require('./v2Receipts.cts');
   const who=await receipts.viewer(db,scope,env);
   if(!who?.staff)return false;

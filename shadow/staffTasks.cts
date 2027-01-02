@@ -21,7 +21,7 @@ const moscowDate=(at: Date)=>new Date(+at+180*cal.minute).toISOString().slice(0,
 const activeCoverage=(a='a',at='now()')=>`${a}.ended_at IS NULL AND ${a}.starts_at<=${at} AND ${a}.until_at>${at}`;
 const eligible=`u.staff_epoch IS NOT NULL AND NOT u.is_admin AND NOT u.desk_guest AND u.role IN ('manager','lead_manager')`;
 const results: Row={
-  consulted:'Связались, консультация проведена',
+  consulted:'Проконсультировали',
   ordered:'Оформлен первый заказ',
   later:'Связаться позже',
   missed:'Не дозвонился',

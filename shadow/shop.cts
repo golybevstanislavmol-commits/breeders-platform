@@ -119,7 +119,7 @@ function repeatPurchase(state: Row,order: Row,snapshot: Snapshot,products: Produ
     replacement:order.mirrored&&skipped.length?history.replacement(kind,new Set(snapshot.products.map((p: Product)=>p.brand)),skipped):null});
   return true;
 }
-async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification,purchaseRef,partial}: Handler & { orderAccess: Row; orders: Row; role: string; kind: string; path: string; snapshot: Snapshot; availability: Row; checkout: Row; desk: Row; sid: string; current: () => boolean; cityNonce: string; storage: Row; cartUpdate: boolean; catalogAction: boolean; rememberAddress?: RememberAddress; notification: Row; purchaseRef: string | null; partial: boolean }){
+async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot,availability,checkout,desk,sid,send,redirect,current,cityNonce,storage,cartUpdate,catalogAction,rememberAddress,notification,purchaseRef,purchaseOffer,partial}: Handler & { orderAccess: Row; orders: Row; role: string; kind: string; path: string; snapshot: Snapshot; availability: Row; checkout: Row; desk: Row; sid: string; current: () => boolean; cityNonce: string; storage: Row; cartUpdate: boolean; catalogAction: boolean; rememberAddress?: RememberAddress; notification: Row; purchaseRef: string | null; purchaseOffer?: import('./v2Bank.cts').Offer; partial: boolean }){
   const working=!!(orderAccess&&orders);
   const active=()=>current()&&Object.hasOwn(kinds,kind)&&role===kind&&session.role===kind&&
     (!session.shop||session.shop.kind===kind);
@@ -136,7 +136,7 @@ async function handle({session,orderAccess,orders,role,kind,path,post,b,snapshot
       const order=history.find(session,purchaseRef);
       if(!order)return send(404,'Заказ не найден.','text/plain');
       if(order.origin==='v2')return redirect(order.path);
-      body=history.card(session,order,kind,snapshot);
+      body=history.card(session,order,kind,snapshot,purchaseOffer);
     }else body=history.view(session,kind,snapshot,partial);
     return send(200,frame('Мои заказы',body,session.token,false,role,
       navigation(session,snapshot,purchaseRef?'/purchases?order='+purchaseRef:'/purchases',cityNonce)));

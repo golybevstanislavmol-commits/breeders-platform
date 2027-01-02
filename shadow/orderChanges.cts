@@ -75,7 +75,7 @@ async function load(ctx: Row,key: string | undefined){
   const [,number,ledger,uuid]=match;
   if(ledger){
     if(!orderAccess||!orders?.loadChange)return null;
-    const item=await orders.loadChange(orderAccess,uuid);
+    const item=await orders.loadChange(orderAccess,uuid,ctx.editing===true);
     return item&&{...item,source:'ledger',id:uuid};
   }
   const state=number?access(ctx)&&site(store,store.get(number)):trial(store,uuid,session.role);
@@ -122,7 +122,7 @@ function persist(ctx: Row,s: Row,record: Row){
 
 async function revise(ctx: Row,{change,record,buyer}: { change: OrderRevision; record: Row; buyer: Row }){
   const s=await load(ctx,identifier(change));
-  if(!s?.canEdit||s.version!==change.version||s.origin!==change.origin||!ctx.valid()||
+  if(!s?.canEdit||s.version!==change.version||s.origin!==change.origin||!!s.linked!==!!change.linked||!ctx.valid()||
      !record||record.draft||String(record.id)!==s.id||!sameBuyer(s.record,record))return {error:conflict};
   const before=s.record.details,d=record.details;
   const total=Math.round(record.total*100);
@@ -159,7 +159,7 @@ async function revise(ctx: Row,{change,record,buyer}: { change: OrderRevision; r
     }
   }
   if(s.source==='ledger'){
-    await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,record,buyer,snapshot:ctx.snapshot});
+    await ctx.orders.saveChange({session:ctx.orderAccess,key:s.id,version:s.version,linked:!!s.linked,record,buyer,snapshot:ctx.snapshot});
   }else{
     if(s.source==='site'&&(buyer.id!==Number(s.record.buyerSubject.slice(1))||buyer.phone!==s.record.phone))
       return {error:conflict};

@@ -9,10 +9,10 @@ export type { CheckoutConfig, CheckoutRepeat, CheckoutRules } from '../checkoutT
 export type CustomerTermsProps = {
   settings: Settings & Destinations; points: Point[]; values: Address; rules: CheckoutRules;
 };
-type DeskTermsProps = { cfg: CheckoutConfig; rules: CheckoutRules; repeat?: CheckoutRepeat | null };
+type DeskTermsProps = { itemsOnly?: boolean; cfg: CheckoutConfig; rules: CheckoutRules; repeat?: CheckoutRepeat | null };
 type TermsProps = {
   settings: Settings; previous: Previous; rules: CheckoutRules; points: Point[];
-  book?: Destinations; repeat?: boolean; changing?: boolean; fixed?: boolean; linked?: boolean; working?: boolean;
+  itemsOnly?: boolean; book?: Destinations; repeat?: boolean; changing?: boolean; fixed?: boolean; linked?: boolean; working?: boolean;
 };
 
 export function Contacts({ recipient, name = '', phone = '' }: {
@@ -147,13 +147,13 @@ function DestinationsForm({ book, fields, values }: { book: Destinations; fields
   </>;
 }
 
-function Courier({ settings, previous, changing, rules, book, method }: TermsProps & { method: string | undefined }) {
+function Courier({ settings, previous, changing, rules, book, method, itemsOnly }: TermsProps & { method: string | undefined }) {
   const { delivery, days, slots, courier_note, courier_price, free_from } = settings;
   const dynamic = !!delivery?.enabled;
   const dates = book && !dynamic && Number.isInteger(days) ? rules.dayOptions(settings) : null;
   const today = rules.moscowDay();
   const { date } = previous;
-  const initial = (book || changing) && method === 'courier' && date && rules.validDay(date) && date >= today &&
+  const initial = (book || changing) && method === 'courier' && date && rules.validDay(date) && (itemsOnly || date >= today) &&
     (!dates || dates.some(day => day.value === date)) ? date : '';
   const address = (book || previous.method === 'courier') && previous.addr || {};
   return <fieldset id="df-courier">
@@ -185,9 +185,9 @@ function Courier({ settings, previous, changing, rules, book, method }: TermsPro
     </fieldset>
     {dates?.length === 0 ? <small>Дату доставки согласует менеджер.</small> : <label>
       {book ? 'Желаемая дата доставки' : 'Дата доставки'}
-      <input type="date" name="date" data-desk-date="" min={dates?.[0]?.value || today}
+      <input type="date" name="date" data-desk-date="" readOnly={itemsOnly} min={itemsOnly ? undefined : dates?.[0]?.value || today}
         max={dates?.at(-1)?.value} defaultValue={initial} required={!!initial && !dates} />
-      {dates ? <small>Оставьте поле пустым, чтобы получить заказ как можно скорее.</small>
+      {itemsOnly ? null : dates ? <small>Оставьте поле пустым, чтобы получить заказ как можно скорее.</small>
         : book ? dynamic && <small>Если выберете дату вне расписания, её согласует менеджер.</small>
         : <small>Можно выбрать сегодня или любой будущий день, даже вне графика рейсов.</small>}
     </label>}
@@ -213,8 +213,9 @@ function Payment(props: TermsProps) {
   const preferred = repeat && !fixed && ['cash', 'qr'].includes(previous.payment || '') ? 'qr_cash' : previous.payment;
   const selected = preferred || config.payments[0] || '';
   const available = config.payments.includes(selected);
-  return <section className="df-box" data-approved-only={book ? undefined : ''}>
+  return <section className="df-box" inert={props.itemsOnly} data-approved-only={book ? undefined : ''}>
     <h2><span>{book ? 2 : 5}</span>{book ? 'Оплата' : 'Оплата и комментарий'}</h2>
+    {props.itemsOnly && <small>Только для просмотра</small>}
     <label>Способ оплаты<select name="payment" disabled={fixed} required={!fixed} defaultValue={available ? selected : ''}>
       {!available && <option value="" disabled>Выберите новый способ оплаты</option>}
       {config.payments.map(key => {
@@ -225,7 +226,7 @@ function Payment(props: TermsProps) {
         </option>;
       })}
     </select></label>
-    {fixed && <small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>}
+    {fixed && !props.itemsOnly && <small>Чтобы изменить способ оплаты, откройте карточку заказа.</small>}
     {!book && <Notes {...props} />}
   </section>;
 }
@@ -236,8 +237,9 @@ function Terms(props: TermsProps) {
   const method = methods.find(([m]) => m === previous.method)?.[0] || methods[0]?.[0];
   const other = !!((book || changing) && previous.for_other);
   return <>
-    <section className="df-box" data-approved-only={book ? undefined : ''}>
+    <section className="df-box" inert={props.itemsOnly} data-approved-only={book ? undefined : ''}>
       <h2><span>{book ? 1 : 4}</span>Получение</h2>
+      {props.itemsOnly && <small>Только для просмотра</small>}
       {!book && previous.method && previous.method !== method &&
         <small className="df-warning">Прежний способ получения недоступен. Согласуйте новый с клиентом.</small>}
       <div className="df-switch" role="radiogroup" aria-label="Способ получения">
@@ -266,10 +268,10 @@ export function CustomerTerms({ settings, points, values, rules }: CustomerTerms
   return <Terms settings={settings} points={points} book={settings} rules={rules} previous={previous} />;
 }
 
-export function CheckoutTerms({ cfg, rules, repeat }: DeskTermsProps) {
+export function CheckoutTerms({ cfg, rules, repeat, itemsOnly = false }: DeskTermsProps) {
   const changing = !!repeat?.editVersion;
   const fixed = changing && repeat.change;
   return <Terms settings={cfg} rules={rules} points={cfg.pickup ? rules.locations(cfg) : []}
     previous={repeat?.details || {}} working={cfg.shadow.working} repeat={!!repeat} changing={changing}
-    fixed={!!fixed} linked={!!(fixed && fixed.linked)} />;
+    itemsOnly={itemsOnly} fixed={!!fixed} linked={!!(fixed && fixed.linked)} />;
 }

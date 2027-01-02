@@ -6,18 +6,18 @@ import type { Balance, Bank, Offer } from './v2Bank.cts';
 import type { Access, Db, Env, Order, OrderLine, QueueState, Scope, Snapshot, Viewer } from './v2Types.cts';
 import type { Markup } from './uiAssets.mts';
 
-export type ReceiptContext={paymentMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
+export type ReceiptContext={paymentOnly?:boolean;paymentMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
 type SummaryRow=Pick<Order,'id'|'number'|'channel'|'checkout_key'|'created_at'|'status'|'total_cents'|'fee_cents'>&{
   exchange_state:QueueState;exchange_reason:string|null;payment_reason:string|null;
-  count?:number;doc_ref?:string;doc_number?:string;payment_snapshot?:PaymentSnapshot|null;
+  count?:number;doc_ref?:string;doc_number?:string;bank_observation?:import('./paymentDisplay.mts').Reading|null;payment_snapshot?:PaymentSnapshot|null;
 };
-type ReceiptRow=SummaryRow&Pick<Order,'user_id'|'kind'|'goods_cents'|'items'|'details'>&{can_act:boolean;onec_snapshot?:PaymentSnapshot|null};
+type ReceiptRow=SummaryRow&Pick<Order,'request_hash'|'user_id'|'kind'|'goods_cents'|'items'|'details'>&{can_act:boolean;edit_request?:import('./v2PaymentEdits.mts').Intent;onec_snapshot?:PaymentSnapshot|null};
 type HistoryRow=SummaryRow&Pick<Order,'user_id'|'kind'>&{
   details:Partial<Order['details']>;lines:Pick<OrderLine,'id'|'name'|'sku'|'qty'|'pack'|'unit'>[];
 };
 type PublicItem=Pick<OrderLine,'name'|'sku'|'qty'|'pack'|'unit'>;
 type ChangeModel=Awaited<ReturnType<import('./v2Changes.cts').Module['inspect']>>;
-type PaymentBank=(Pick<Bank,'offer'>&Partial<Pick<Bank,'staffState'>>)|null|undefined;
+type PaymentBank=(Pick<Bank,'offer'>&Partial<Pick<Bank,'staffState'|'resumePage'>>)|null|undefined;
 
 
 const {frame,reactScreen,rub,time,statusNames,accountingFields}=require('./view.cts').helpers;
@@ -97,7 +97,9 @@ const readable=(who:Viewer)=>who.staff?'true':ownerSQL(who);
 const ordersWithExchange=`FROM v2.orders o LEFT JOIN v2.queue q ON q.order_id=o.id AND q.target='onec'
   LEFT JOIN v2.queue bq ON bq.order_id=o.id AND bq.target='bank'`;
 const orderFields=`o.id,o.number,o.channel,o.checkout_key,o.created_at,o.status,o.total_cents,o.fee_cents,
-  q.state AS exchange_state,bq.reason AS payment_reason,to_jsonb(bq)->'payment_snapshot' AS payment_snapshot`;
+  q.state AS exchange_state,CASE WHEN to_jsonb(bq)->>'revision_due_at' IS NOT NULL THEN 'bank_repricing'
+    ELSE bq.reason END AS payment_reason,to_jsonb(bq)->'payment_snapshot' AS payment_snapshot,
+  to_jsonb(bq)->'bank_observation' AS bank_observation`;
 const projection=`${orderFields},
   (SELECT sum((l->>'qty')::integer)::integer FROM jsonb_array_elements(o.items) l) AS count`;
 const docJoin=`LEFT JOIN v2.onec_documents doc ON doc.order_id=o.id AND doc.external=o.number
@@ -202,6 +204,7 @@ async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
   // A request may straddle a balance change. Never pair a previously read
   // receipt with a later link for a different amount or a settled order.
   const snapshot=row.payment_snapshot;
+  if(row.bank_observation&&row.bank_observation.state!=='pending')return null;
   if(snapshot?.source!=='bank'||!['bank_pending','bank_check'].includes(row.payment_reason??''))return null;
   const current=(require('./staffOrder.mts') as typeof import('./staffOrder.mts')).v2Balance(Number(row.total_cents),snapshot);
   if(!current||current.paymentSummary.due<=0)return null;
@@ -214,14 +217,14 @@ async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
   return offer;
 }
 function balance({paid,amount,expiresAt}:Balance){
-  return {paid:rub(paid),due:rub(amount),expires:time(new Date(expiresAt))};
+  return {...(paid>0&&{paid:rub(paid)}),due:rub(amount),expires:time(new Date(expiresAt))};
 }
-function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,controls?:object):Markup{
-  return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),staff,nonce,controls});
+function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,controls?:object,resume?:string):Markup{
+  return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),...(resume&&{url:resume,resume:true}),staff,nonce,controls});
 }
 function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:boolean,
   token:string|undefined,offer:Offer|false|null,nonce:string|undefined,
-  changes:ChangeModel|false,{index,session,snapshot}:ReceiptContext={},controls?:object):string{
+  changes:ChangeModel|false,{index,session,snapshot,paymentOnly}:ReceiptContext={},controls?:object,resume?:string):string{
   const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;
   const p=require('./staffOrder.mts').project(entry,index);
   const title='Заказ № '+p.number;
@@ -234,7 +237,7 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
   if(!hidden&&who.staff){
     const repeat=row.can_act&&((changes===false?undefined:changes?.canRepeat)??require('./orderActions.mts').canRepeat(row.items));
     actions=reactScreen('staffReceiptActions',{subject:p.subject,href:repeat?card.repeatUrl('v2-'+row.checkout_key):null});
-  }else if(!hidden&&session&&entry.uid===who.id){
+  }else if(!paymentOnly&&!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory.cts');
     const order=require('./history.cts').customerOrder(entry,require('./catalog.cts').ready(snapshot)&&
       require('./deskRepeat.cts').matcher(snapshot),p);
@@ -245,12 +248,22 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
     (row.payment_snapshot?.source!=='bank'?row.payment_snapshot:undefined)):[];
   const instructions=who.staff&&!hidden&&d.onecNotes&&(row.can_act?d.onecNotes:
     require('./legacyInstructions.cts').instructions(d.onecNotes,d.recipientOther&&d.recipientName));
+  // A polling response can only replace the exact same buyer's order revision.
+  // A changed total, order or session must never be paired with the old receipt.
+  const buyerPayment=!who.staff&&!hidden&&!delegated&&d.payment==='online'&&token?{
+    revision:require('node:crypto').createHash('sha256').update(JSON.stringify(
+      [token,who.id,row.checkout_key,row.request_hash,row.total_cents])).digest('base64url'),
+    waiting:!offer&&!resume&&['new','confirmed','warehouse','to_ship','prepared'].includes(row.status)&&
+      ['awaiting_reconciliation','bank_pending','bank_check','bank_checking','bank_repricing'].includes(row.payment_reason??''),
+    nonce:paymentOnly?undefined:nonce
+  }:undefined;
   // The active panel already shows these amounts beside its expiry.
   const body=card.render({...p,address:address||p.address,paymentSummary:offer?undefined:p.paymentSummary},{
-    staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
+    buyerPayment,paymentOnly,staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
     delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
       ['Получатель',d.recipientName],['Телефон получателя',d.recipientPhone],
       ['Покупатель',!who.staff&&d.recipientOther&&d.buyerName],['Телефон покупателя',!who.staff&&d.recipientOther&&d.buyer_phone]],
+    notices:who.staff&&require('./v2PaymentEdits.mts').editStatus(row.edit_request,row.details.payment==='online'),
     deliveryNote:pickup&&point?.note,
     processing:[['Причина проверки',who.role==='admin'&&deliveryReview(row,o.fee_cents)],
       ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
@@ -259,11 +272,11 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
       ['Маршрут',!pickup&&d.route],...accounting],instructions,
     goods:Number(row.goods_cents),fee:o.fee_cents,
     settlement:({settled_in_onec:d.payment!=='online'&&who.role==='admin'&&'Зачтена в 1С',
-      bank_repricing:'Старая ссылка недоступна. Ждём подтверждения банка для расчёта доплаты.',
-      awaiting_reconciliation:'Ссылка появится после согласования'} as Record<string,string|false>)[row.payment_reason??''],
+      bank_repricing:'До подтверждения нового состава и суммы переход в банк приостановлен.'} as Record<string,string|false>)[row.payment_reason??''],
     payment:!hidden&&(delegated&&!who.staff&&d.payment==='online'?reactScreen('paymentPanel',{preview:true,staff:false}):
-      (offer||controls)&&paymentPanel(offer,who.staff,nonce,controls))
+      (offer||controls||resume)&&paymentPanel(offer,who.staff,nonce,controls,resume))
   });
+  if(paymentOnly)return buyerPayment?body.content:'';
   return frame(title,body,token,false,who.role,session?require('./shop.cts').navigation(session,snapshot,o.path,nonce):0,who.staff?'orders':'purchases');
 }
 
@@ -272,14 +285,15 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env,ctx?.index);
-    if(!who)return null;
+    if(!who||ctx?.paymentOnly&&(who.staff||scope.admin))return null;
     const state=editable&&who.staff&&await (require('./v2Changes.cts') as import('./v2Changes.cts').Module).inspect(db,who,key);
     const changes=state&&{...state,source:'ledger',id:key};
     const bind=[...params(who),key];
     // The ledger may predate installation of the independent 1C worker.
     const documents=await documentsAvailable(db);
-    const {rows:[row]}=await db.query<ReceiptRow>(`SELECT ${projection},o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason,
+    const {rows:[row]}=await db.query<ReceiptRow>(`SELECT ${projection},o.request_hash,o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason,
       ${who.staff?ownerSQL(who):'true'} AS can_act
+      ${who.staff?",CASE WHEN o.details->>'payment'='online' THEN to_jsonb(bq)->'edit_request' ELSE to_jsonb(q)->'edit_request' END AS edit_request":''}
       ${who.role==='admin'?",to_jsonb(bq)->'onec_snapshot' AS onec_snapshot":''}
       ${documents?',doc.ref AS doc_ref,doc.number AS doc_number':''}
       ${ordersWithExchange} ${documents?docJoin:''}
@@ -288,6 +302,11 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
     const entry=receiptEntry(row,ctx?.index);
     const hidden=unavailable(entry,ctx?.index);
     const offer=!hidden&&(who.staff||!scope.admin)&&await payment(db,row,bank,env);
+    const expired=!hidden&&(who.staff||!scope.admin)&&row.details.payment==='online'&&row.payment_reason==='bank_expired'&&
+      (!row.bank_observation||row.bank_observation.state==='expired')&&row.payment_snapshot?.source==='bank'&&
+      row.payment_snapshot.total===Number(row.total_cents)&&row.payment_snapshot.due>0;
+    const page=expired&&await bank?.resumePage?.(db,row.id);
+    const resume=page&&paymentLink(page,env)?page:undefined;
     const canCheck=who.staff&&!hidden&&row.details.payment==='online'&&token&&bank?.staffState;
     const paymentStatus=canCheck?await canCheck(db,row.id):undefined;
     const sms:import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
@@ -296,9 +315,9 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
     const controls=canCheck&&require('./staffPayments.cts').controls(env,key,token,row.details,offer,paymentStatus,ctx?.paymentMessage,canSend,canSendRecipient);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,entry,hidden,!!scope.admin,token,offer,nonce,changes,ctx,controls)};
+    return {order:summary(row),rendered:render(row,who,entry,hidden,!!scope.admin,token,offer,nonce,changes,ctx,controls,resume)};
   });
 }
-const api={receipt,paymentOrder,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};
+const api={receipt,paymentPanel,paymentOrder,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};
 export type Module=typeof api;
 module.exports=api;

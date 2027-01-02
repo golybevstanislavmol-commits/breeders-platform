@@ -46,7 +46,7 @@ test('Редактор фиксирует привязку, склад, полу
     return {url:repeat.href};
   }};
   for(const fields of [{payment:'online'},{subject:'u99'},{repeat_id:'1'},{method:'pickup'},
-    {order_manager:'8:1'},{orderWarehouse:'Краснодар'},{expected_delivery:'0'}])
+    {order_manager:'8:1'},{orderWarehouse:'Краснодар'},{expected_delivery:'0'},{date:'2099-12-30'},{date:''},{slot:'9:00–14:00'}])
     assert.ok((await submit({...ctx,b:{...b,...fields}})).error);
   assert.equal(saved,0);
   const results=await Promise.all([submit(ctx),submit(ctx)]);

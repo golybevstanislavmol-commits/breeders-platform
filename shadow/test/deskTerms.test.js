@@ -40,6 +40,19 @@ test('Фиксированная стоимость, порог бесплатн
   assert.equal((await service.quote({...courier,goods:'2999.99'})).quote.price,250);
 });
 
+test('Для правки товаров проведённого заказа сохраняются исходные дата, интервал и цена доставки',async()=>{
+  const {service}=fixture({courier_price:350,free_from:1000,slots:['12–15']});
+  const delivery={date:moscowDay(-2),slot:'10–12',feeCents:12345};
+  const entry={settings:await service.settings(),change:{source:'ledger',linked:true},fixed:{method:'courier',delivery}};
+  const body={...courier,date:delivery.date,slot:delivery.slot,expected_delivery:'123.45'};
+  const saved=await service.validate(body,1200,entry);
+  assert.deepEqual([saved.date,saved.slot,saved.fee],[delivery.date,delivery.slot,123.45]);
+  for(const edit of [{date:''},{date:moscowDay()},{slot:''},{slot:'12–15'},{expected_delivery:'0'}])
+    assert.ok((await service.validate({...body,...edit},1200,entry)).error);
+  for(const edit of [{customer:true},{change:{source:'ledger',linked:false}},{change:{source:'site',linked:true}},{change:null}])
+    assert.ok((await service.validate({...body,expected_delivery:'0',slot:''},1200,{...entry,...edit})).error);
+});
+
 test('Выбор даты менеджером вне рейсов, минимум и повторная проверка суммы по данным заказа',async()=>{
   const {service}=fixture({slots:['10–15']},route);
   const entry={settings:await service.settings(),pickup};

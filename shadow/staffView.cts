@@ -6,6 +6,8 @@ const {productUrl,thumbProps}=require('./catalogView.mts');
 const {parse}=require('./phoneRules.mts');
 const {createHash}: typeof import('node:crypto')=require('node:crypto');
 const join=(a: (string | false | undefined)[])=>a.filter(Boolean).join(' · ');
+// Keep the stable pay code for filters. Only the rendered label carries a balance.
+const paymentText=(r: Row): string=>r.payDisplay||r.pay||'';
 const phone=(p: string)=>parse(String(p||''))?.display||p;
 const day=(v: unknown)=>v?String(v).slice(0,10).split('-').reverse().join('.'):'';
 function identityProps(r: Row,href: string,main=false){
@@ -23,12 +25,13 @@ function orderProps(r: Row,{shopper=false,personal=false,repeat=null,snapshot}: 
  const title=r.title||(r.number?'№ '+r.number:'Без номера');
  const amount=r.pendingPrice&&!r.total?'Цена уточняется':rub(r.total);
  const summary=r.paymentSummary;
- const difference=summary&&!summary.previous&&summary.paid>0&&summary.due?
+ const difference=!r.payDisplay&&summary&&!summary.previous&&summary.paid>0&&summary.due?
    (summary.due<0?'Переплата ':'Остаток ')+rub(Math.abs(summary.due)):'';
  const amountNote=r.pendingPrice?(r.total>0?'Товары с ценой':''):r.provisional?'Без доставки':difference;
  // Only project fields that are visible to the current audience.
  const row={title,path:r.path,date:time(r.date),tone:r.tone,status:r.status,
-   receive,address:r.address,warehouse:r.warehouse,payLabel:noMethod?'':r.payLabel,payMethod:noMethod?'':r.payMethod,pay:r.pay,amount,amountNote};
+   receive,address:r.address,warehouse:r.warehouse,payLabel:noMethod?'':r.payLabel,payMethod:noMethod?'':r.payMethod,
+   pay:paymentText(r),paid:r.paymentView?r.paymentView.tone==='ok':r.pay==='Оплачен',amount,amountNote};
  if(shopper)return {...row,shopper:true,repeat};
  const staff={...row,shopper:false,action:r.action,ownerOnly:r.ownerOnly,manager:r.manager};
  if(!personal)return {...staff,identity:identityProps(r,r.subject&&'/history/'+r.subject)};
@@ -79,4 +82,4 @@ function list(m: Row & {state: Row; choices: Row},{buyers,session,phoneNonce,sta
  });
  return frame(title,html`${screen}${listScript(phoneNonce)}`,token,false,role);
 }
-module.exports={list,headers,order,orderProps,listKey};
+module.exports={list,headers,order,orderProps,listKey,paymentText};

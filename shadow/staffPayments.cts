@@ -4,7 +4,7 @@ import type {Row} from './serverTypes.cts';
 import type {Bank, Offer} from './v2Bank.cts';
 
 const sms: import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
-const {existingAttempt}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
+const {existingAttempt,closedAttempt,inspectClosed}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {paymentLink,production}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 const {createHmac}:typeof import('node:crypto')=require('node:crypto');
@@ -62,11 +62,11 @@ function imported(row:Row,total:number,token:string,enabled:boolean,message?:str
       context?.smsStatus==='off'?'Отправка СМС недоступна. Ссылку можно скопировать.':
       'Не удалось подтвердить получателя СМС. Проверьте основной номер в карточке клиента.'):
     binding&&!binding.paid?'Ссылка недоступна. Проверьте статус в банке перед повторной оплатой.':'';
-  const sync=!!binding&&enabled;
+  const sync=enabled&&!!(binding||closedAttempt(row,total));
   if(!sync&&!message&&!note)return;
   return reactScreen('paymentPanel',{staff:true,url,expiresAt:data?.expires,nonce,
     controls:{action:'/orders/'+row.id+'/payment',token,...contact,
-    checked:data?'Статус банка на '+time(data.timestamp):undefined,
+    checked:url&&data?'Ссылка действует до '+time(data.expires)+' МСК':data?'Статус банка на '+time(data.timestamp)+' МСК':undefined,
     sync,message:[...new Set([note,message].filter(Boolean))].join(' ')}});
 }
 function allowed(body:Input['body']){
@@ -83,7 +83,14 @@ async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
   if(legacy){
     const {row,entry,total}=legacy;
     const matching=existingAttempt(row,total);
-    if(!matching||String(row.id)!==key||!await transaction(db,()=>require('./legacyInstructions.cts').canAct(db,scope,row,env,entry,true))||!valid())return;
+    if(String(row.id)!==key||
+      !matching&&(body.action!=='sync'||entry.total!==total||!closedAttempt(row,total))||
+      !await transaction(db,()=>require('./legacyInstructions.cts').canAct(db,scope,row,env,entry,true))||!valid())return;
+    if(!matching){
+      const result=await inspectClosed(row,total,bank,true);
+      if(!valid())return;
+      return result?'Статус платежа обновлён.':failed;
+    }
     if(!matching.paid&&env.LL_PAYMENT_BRIDGE&&production(env)){
       const result=await legacyRead.context(db,env,scope,row,entry,true);
       if(!valid()||!result)return failed;

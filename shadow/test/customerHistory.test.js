@@ -36,6 +36,27 @@ function fixture(role='owner'){
   return {session,doc,site,direct,row,stocks,snapshot,p,account,cards,go,repeat};
 }
 
+test('В обеих клиентских ролях кабинет и список показывают один остаток, технических полей нет',async()=>{
+ const {customerOrder}=require('../history.cts');
+ const payDisplay='К доплате 850 ₽';
+ const projection={pay:'Частично оплачен',payDisplay,total:181800,number:'100',payMethod:'По ссылке',
+  paymentView:{label:payDisplay,tone:'amber',advice:'Оплатите остаток',history:[['12:00','Списание подтверждено','private-code']],
+   internal:'private-bank-number',url:'private-link'},
+  paymentSummary:{paid:96800,due:85000,bank_id:'private-bank-id'},admin:'private-detail'};
+ const order=customerOrder({origin:'site',ref:'100',row:{order:{id:100,details:{payment:'online'}}}},null,projection);
+ assert.deepEqual(order.paymentView.history,[['12:00','Списание подтверждено']]);
+ assert.equal(order.paymentView.advice,'Оплатите остаток');
+ assert.equal(order.payDisplay,payDisplay);
+ assert.doesNotMatch(JSON.stringify(order),/private-/);
+ for(const kind of ['owner','breeder']){
+  const {site,go,account}=fixture(kind);
+  Object.assign(site,{pay:order.pay,payDisplay:order.payDisplay,paymentSummary:order.paymentSummary,paymentView:order.paymentView});
+  for(const html of [(await go('/purchases')).body,account()]){
+   assert.equal(html.split(payDisplay).length,2,kind);
+   assert.doesNotMatch(html,/Остаток 850|Частично оплачен|Списание подтверждено|private-/);
+  }
+ }
+});
 for(const kind of ['owner','breeder'])test(kind+' · Все заказы и черновики в одной хронологии с единой карточкой',async()=>{
   const {session,doc,go,account,cards,row,direct}=fixture(kind);
   const trial={number:1,repeatKey:'trial-key',date:'2025-01-01',items:doc.items,total:doc.total,payment:'online'};

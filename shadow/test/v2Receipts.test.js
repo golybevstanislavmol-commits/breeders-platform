@@ -331,7 +331,8 @@ test('V2. Просмотр заказов отдела и персональны
     }
     await update('bank_paid',1500);
     const {rendered}=await load(buyer);
-    assert.match(rendered,/На проверке/);
+    assert.match(rendered,/Банк не подтвердил оплату/);
+    assert.doesNotMatch(rendered,/На проверке/);
     assert.doesNotMatch(rendered,/К оплате|Уже оплачено/);
     assert.ok(!rendered.includes(link));
     await update('bank_paid',null);

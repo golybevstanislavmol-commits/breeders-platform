@@ -872,6 +872,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       const current=()=>session===sessions.get(sid)&&session.expires>clock()&&(!selected||selected.current());
       // Keep ownership and display state request-local. Concurrent catalogue
       // requests cannot replace the list used to authorise a repeat.
+      let purchaseOffer: import('./v2Bank.cts').Offer | undefined;
       if(customerOrders){
         const {index,uid}=customerOrders;
         let visible=changes.prepared(orders)?changes.project(index,store):index;
@@ -880,6 +881,25 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           catch{partial=true}
           if(!current())return send(403);
           if(history.current()!==index)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
+        }
+        // A link belongs only to this card response. Never put it in the
+        // projected purchases, session, account summary or repeat payload.
+        if(!training&&!partial&&purchaseRef&&/^[1-9]\d{0,9}$/.test(purchaseRef)&&
+           orderAccess&&orders?.legacyBuyerPayment&&session.identity.live&&!session.admin&&!session.customer){
+          const entry=index.byId.get(purchaseRef);
+          if(entry?.origin==='site'&&entry.uid===uid&&entry.row?.order?.details?.payment==='online'&&
+             visible.byId.get(purchaseRef)===entry&&visible.forUser(uid).includes(entry)){
+            const valid=()=>{
+              const source=store.get(purchaseRef);
+              return source&&!source.removed&&source.revision===entry.row.revision&&!store.changes?.get(purchaseRef);
+            };
+            if(valid()){
+              purchaseOffer=await orders.legacyBuyerPayment(orderAccess,entry);
+              if(!current()||session.admin||session.customer||session.role!==role||
+                 session.identity.customerId!==uid||!session.identity.live)return send(403);
+              if(history.current()!==index||!valid())return send(409,'Обновляем историю. Обновите страницу.','text/plain');
+            }
+          }
         }
         requestCatalog=pricedCatalog();
         customerData={purchases:require('./history.cts').purchases(visible,uid,requestCatalog,!!session.customer)};
@@ -957,10 +977,22 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(siteOrder&&(!legacy||!legacy.row)||!index)return send(404);
         const back=path.slice(0,-8);
         const valid=()=>current()&&index===history.current();
-        const previous=profile.paymentAttempt;
-        if(previous&&typeof previous==='number'&&clock()-previous<4000)
-          return send(429,'Повторите проверку через несколько секунд.','text/plain');
-        profile.paymentAttempt=clock();
+        if(b.action!=='sync'&&b.action!=='sms')return send(403);
+        const show=(message:string)=>{
+          profile.paymentFlash={path:back,message};
+          return redirect(back+'#order-payment');
+        };
+        // A status check must not delay an explicit SMS confirmation. The
+        // cross-session limits by order, phone and actor remain in sms.send.
+        const sms=b.action==='sms',attempt=sms?'paymentSmsAttempt':'paymentAttempt';
+        const previous=profile[attempt],now=clock();
+        const html=req.headers.accept?.includes('text/html');
+        if(typeof previous==='number'&&now-previous<4000){
+          const pause=sms?'Повторная отправка СМС приостановлена. Проверьте результат предыдущей попытки.':
+            'Повторите проверку через несколько секунд.';
+          return html?show(pause):send(429,pause,'text/plain');
+        }
+        profile[attempt]=now;
         let message;
         try{
           message=await orders.staffPayment({scope:orderAccess,key,body:b,index,valid,...(legacy?{legacy}:{})});
@@ -969,21 +1001,25 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           message=err.public===true&&err.message?err.message:'Не удалось подтвердить результат. Проверьте заказ перед повтором.';
         }
         if(!current())return send(403);
-        if(!message)return send(403,'Действие недоступно. Обновите заказ.','text/plain');
-        profile.paymentFlash={path:back,message};
-        return redirect(back+'#order-payment');
+        if(!message){
+          const unavailable='Действие недоступно. Обновите заказ.';
+          return html?show(unavailable):send(403,unavailable,'text/plain');
+        }
+        return show(message);
       }
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
         res.setHeader('Referrer-Policy','no-referrer');
         const index=history?.current(),sessionView=roles.shopper(role)?profile:null;
+        const paymentOnly=req.headers['x-ligalap-section']==='payment';
+        if(paymentOnly&&(!sessionView||orderAccess.admin))return send(404);
         productPhotos=true;
         if(sessionView)res.setHeader('Content-Security-Policy',String(res.getHeader('Content-Security-Policy')||'')+"; connect-src 'self'");
         const flash=profile.paymentFlash as {path:string;message:string}|undefined;
         if(flash?.path===path)delete profile.paymentFlash;
         const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
           paymentMessage:flash?.path===path?flash.message:undefined,
-          index,session:sessionView,snapshot:pricedCatalog()});
+          paymentOnly,index,session:sessionView,snapshot:paymentOnly?undefined:pricedCatalog()});
         if(!current())return send(403);
         if(index!==history?.current())return send(409);
         return saved?send(200,saved.rendered):send(404);
@@ -1094,7 +1130,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           const snapshot=pricedCatalog(),availability=snapshot&&desk?.availability?.(snapshot);
           if(customerData)profile.shop??={kind,lines:new Map(),history:[],sequence:0};
           return require('./shop.cts').handle({session:customerProfile(),orderAccess,orders,role,kind,path,post,b,snapshot,cityNonce,purchaseRef,partial,
-            availability,checkout,desk,sid,send,
+            availability,checkout,desk,sid,send,purchaseOffer,
             redirect:(to: string)=>changed(to,snapshot,availability),current,storage,cartUpdate,catalogAction,rememberAddress,notification})
             .catch(()=>send(503,'Не удалось проверить заказ. Обновите корзину и повторите попытку.','text/plain'));
         }else return send(403);
@@ -1152,7 +1188,9 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         if(u.searchParams.has('edit')){
           if(route!=='/new'||id!==null||key!==null||u.searchParams.getAll('edit').length!==1)return send(400);
           const ref=u.searchParams.get('edit');
-          const state=!training&&await changes.load({store,desk,orders,session,orderAccess},ref);
+          const state=!training&&await changes.load({store,desk,orders,session,orderAccess,editing:true},ref);
+          if(state?.linked&&!state.canEdit&&state.block==='warehouse')
+            return redirect('/v2/orders/'+state.id);
           const data=training?await repeats.edit({store,desk,snapshot,session,id:ref}):state?.canEdit&&
             await repeats.editRecord({store,desk,snapshot,session,record:state.record,change:changes.descriptor(state)});
           if(!data)return send(404,'Заказ недоступен для изменения. Проверьте состояние заказа, данные клиента и наличие товаров в каталоге.','text/plain');
@@ -1256,7 +1294,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
     const canReadInstructions=!training&&!!orderAccess&&!!await orders?.legacyInstructions?.(orderAccess,original,entry);
     const canCheckPayment=canReadInstructions||(!training&&!!orderAccess&&!!entry&&
-      !!require('./legacyBank.mts').existingAttempt(original,entry.total)&&
+      !!(require('./legacyBank.mts').existingAttempt(original,entry.total)||require('./legacyBank.mts').closedAttempt(original,entry.total))&&
       !!await orders?.legacyInstructions?.(orderAccess,original,entry,true));
     const paymentContext=canCheckPayment&&!edit?.local&&entry?
       await orders?.legacyPayment?.(orderAccess,original,entry):undefined;

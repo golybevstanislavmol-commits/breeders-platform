@@ -252,7 +252,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}: { recor
   const d=r.details,method=d.method==='delivery'?'courier':d.method;
   const details={kind:d.kind,method,point:d.point,pickup_location:d.pickup_location,orderWarehouse:d.orderWarehouse,
     payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
-    onec_manager_id:d.onec_manager_id,managerName:d.managerName,addr:d.addr||d,date:d.deskDate??d.date,slot:d.interval??d.slot,
+    onec_manager_id:d.onec_manager_id,managerName:d.managerName,addr:d.addr||d,feeCents:d.feeCents,date:d.deskDate??d.date,slot:d.interval??d.slot,
     for_other:d.recipientOther??d.for_other,name:d.recipientName??d.name,phone:d.recipientPhone??d.phone,
     notes:d.onecNotes??{order:d.orderNote,delivery:d.addr_note??d.comment},kennel:d.kennel};
   // Restore only the decisions made in the editor. Always use the current

@@ -6,6 +6,7 @@ const {summary,feed,amountOf}=require('./cabinets.cts');
 const roles=require('./roles.mts');
 const {profilePages,profileTitle}=require('./profilePages.mts');
 const history=require('./customerHistory.cts');
+const {paymentText,listKey}=require('./staffView.cts');
 const desk=require('./v2Checkout.cts');
 const {productUrl,thumbProps}=require('./catalogView.mts');
 
@@ -18,13 +19,13 @@ const dateLabel=(value: string)=>{
   return (offset?'Вчера':'Сегодня')+', '+time(value).slice(-5);
 };
 function staffOrders(profile: Row,recent: Row[],nonce: string){
-  const {listKey}=require('./staffView.cts');
   const orders=recent.map((r: Row)=>{
     const e=r.entry,kind=e.row?.order?.details?.kind;
     // An unlinked document still needs an explicit choice on the card.
     const linked=e.origin==='site'?desk.buyerOf(e.row):r.subject&&(e.origin==='archive'||e.uid||e.contact);
     const key=linked&&repeatRef(e);
-    const sub=[r.number?'№ '+r.number:'Без номера',roles.shopper(kind)&&roles.title(kind),r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');
+    const sub=[r.number?'№ '+r.number:'Без номера',paymentText(r),roles.shopper(kind)&&roles.title(kind),
+      r.manager&&'Менеджер · '+r.manager].filter(Boolean).join(' · ');
     return {title:r.name||r.kennel||'Покупатель не указан',sub,
       url:r.path,amount:amountOf(r),at:time(r.date),date:dateLabel(r.date),status:r.status,
       repeat:key?{href:require('./orderCard.cts').repeatUrl(key,e.origin==='archive'?r.subject:null),number:r.number||e.ref}:null};
@@ -45,7 +46,7 @@ function ownOrders(profile: Row,snapshot: Snapshot,partial: boolean){
   }
   return reactScreen('homeOrders',{staff:false,readOnly:!!profile.readOnly,partial:!!partial,
     orders:recent.map((o: Row)=>({title:history.title(o),url:history.path(o),photos:photos(o),
-      sub:o.method||o.receiving,at:time(o.date),date:dateLabel(o.date),status:history.status(o),
+      sub:[o.method||o.receiving,paymentText(o)].filter(Boolean).join(' · '),at:time(o.date),date:dateLabel(o.date),status:history.status(o),
       amount:amountOf(o),repeat:history.repeatLink(profile,o,snapshot)}))});
 }
 function home({profile,store,index,snapshot,applicationBox,phoneNonce,partial,trials,orderViewer}: { profile: Row; store: Store; index: HistoryIndex; snapshot: Snapshot; applicationBox: Row; phoneNonce: string; partial: boolean; trials: Row[]; orderViewer: Row }){

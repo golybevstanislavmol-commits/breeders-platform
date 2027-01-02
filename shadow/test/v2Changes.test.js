@@ -281,6 +281,139 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.ok(view.rendered.includes('Заказ № '+accepted.id));
     assert.doesNotMatch(view.rendered,/Исключить|deskEditor|Изменить заказ|Изменить оплату/);
   });
+  await t.test('QR после передачи в 1С. Задание правки хранится на исходной очереди 1С',async()=>{
+    const order=structuredClone(initial);
+    order.key=randomUUID();
+    order.packages[0].cents=801700;
+    for(const k of ['seriesChoice','manual','manualPrice','base_price','shortage'])delete order.record.items[0][k];
+    const {id}=await submit(db,order,env);
+    await db.query("UPDATE v2.orders SET status='warehouse' WHERE id=$1",[id]);
+    await db.query("UPDATE v2.queue SET state='done',attempts=1,warehouse_clear=false WHERE order_id=$1",[id]);
+    await db.query(`INSERT INTO v2.onec_documents(order_id,external,request_hash,ref,invoice_ref,number,stage)
+      SELECT id,number,request_hash,$2,$3,'00УТ-000188','done' FROM v2.orders WHERE id=$1`,[id,randomUUID(),randomUUID()]);
+    const state=()=>changes.load(db,session,order.key,env);
+    const model=await state();
+    assert.ok(model.linked&&!model.canEdit);
+    const record=structuredClone(model.record);
+    record.items[0].qty=3;record.items[0].shortage=2;record.total=24051;
+    const params={key:order.key,linked:true,version:1,buyer,record,packages:order.packages};
+    await denied(params);
+    await db.query("UPDATE v2.queue SET warehouse_clear=true WHERE order_id=$1",[id]);
+    assert.ok((await state()).canEdit);
+    await save(params);
+    await denied(params);
+    const jobs=await db.query('SELECT target,edit_request FROM v2.queue WHERE order_id=$1',[id]);
+    assert.equal(jobs.rows.length,1);
+    assert.equal(jobs.rows[0].target,'onec');
+    assert.equal(jobs.rows[0].edit_request.stage,'queued');
+  });
+  await t.test('После проведения меняется только состав по заявке. Отбор и параллельная правка блокируют отправку',async()=>{
+    const order=structuredClone(initial);
+    order.key=randomUUID();
+    order.record.details.payment='online';
+    order.packages[0].cents=801700;
+    const line=order.record.items[0];
+    for(const k of ['seriesChoice','manual','manualPrice','base_price','shortage'])delete line[k];
+    const accepted=await submit(db,order,env);
+    const oid=accepted.id;
+    const state=()=>changes.load(db,session,order.key,env);
+    const stored=()=>one('SELECT * FROM v2.orders WHERE id=$1',oid);
+    const job=()=>one("SELECT * FROM v2.queue WHERE target='bank' AND order_id=$1",oid);
+    const patch=(table,expr)=>db.query('UPDATE v2.queue SET '+expr+' WHERE target=$1 AND order_id=$2',[table,oid]);
+    const status=value=>db.query('UPDATE v2.orders SET status=$2 WHERE id=$1',[oid,value]);
+    await status('confirmed');
+    await patch('onec',"state='done',attempts=1");
+    assert.equal((await state()).canEdit,false);
+    await db.query(`INSERT INTO v2.onec_documents(order_id,external,request_hash,ref,invoice_ref,number,stage)
+      SELECT id,number,request_hash,$2,$3,'00УТ-000125','done' FROM v2.orders WHERE id=$1`,[oid,randomUUID(),randomUUID()]);
+    const model=await state();
+    assert.ok(model.linked&&model.canEdit&&!model.canPay&&model.orderId===oid);
+    const record=structuredClone(model.record);
+    record.items[0].qty=1;
+    record.total=8017;
+    const params={key:order.key,linked:true,version:1,buyer,record,packages:order.packages};
+    await denied({...params,session:another});
+    await denied({...params,session:client});
+    // The held, never registered attempt is actionable without a bank row.
+    await save(params);
+    assert.equal((await job()).edit_request.stage,'queued');
+    await patch('bank',`state='done',reason='bank_paid',attempts=1,revision_due_at=NULL,
+      edit_request=NULL,payment_snapshot='{"source":"bank"}'::jsonb`);
+    const unavailable=async()=>{
+      const model=await state();
+      assert.ok(!model.canEdit&&!model.linked&&!model.canPay);
+      assert.equal(model.block,'payment_reconciliation');
+      assert.match(model.reason,/сверка оплаты/);
+      await denied(params);
+      assert.equal((await job()).edit_request,null);
+    };
+    await unavailable();
+    await db.query(`INSERT INTO v2.bank_payments(order_id,bank_number,bank_id,state,order_hash,terminal_hash,
+      document_ref,document_number,document_version,invoice_ref,total_cents,credit_cents,amount_cents,
+      page_hash,callback_hash,expires_at,verified_at,request_hash)
+      SELECT id,'LL2-'||number||'-1234567890abcdef',$2,'review','order','terminal',
+        $3,'UT-125','1',$4,total_cents,0,total_cents,'page','callback',now(),now(),request_hash
+        FROM v2.orders WHERE id=$1`,[oid,randomUUID(),randomUUID(),randomUUID()]);
+    await unavailable();
+    const setBank=async(state,observed)=>{
+      await db.query('UPDATE v2.bank_payments SET state=$2 WHERE order_id=$1',[oid,state]);
+      await db.query("UPDATE v2.queue SET bank_observation=$2::jsonb WHERE order_id=$1 AND target='bank'",[oid,JSON.stringify({state:observed})]);
+    };
+    await setBank('expired','declined');
+    await unavailable();
+    await setBank('expired','expired');
+    assert.equal((await state()).canEdit,true);
+    await setBank('pending','held');
+    await unavailable();
+    await setBank('paid','paid');
+    assert.equal((await state()).canEdit,true);
+    await denied({...params,version:2});
+    await denied({...params,linked:false});
+    await denied({...params,record:model.record});
+    await denied({...params,payment:'qr_cash'});
+    for(const change of [{onecNotes:{order:'Не менять'}},{point:'Новое место'},{orderWarehouse:'СПБ'},
+      {payment:'qr_cash'},{kennel:'Изменён'},{recipientOther:true,recipientName:'Другой',recipientPhone:phone(2)}])
+      await denied({...params,record:{...record,details:{...record.details,...change}}});
+    for(const statusName of ['warehouse','to_ship','prepared']){
+      await status(statusName);
+      const blocked=await state();
+      assert.ok(blocked.linked&&!blocked.canEdit);
+      await denied(params);
+    }
+    await patch('onec','warehouse_clear=true');
+    await status('shipped');
+    await denied(params);
+    await status('prepared');
+    assert.equal((await state()).canEdit,true);
+    await patch('onec','warehouse_clear=false');
+    await denied(params);
+    await patch('onec','warehouse_clear=true');
+    await patch('bank','revision_due_at=now()');
+    await denied(params);
+    await patch('bank',"reason='bank_repricing'");
+    const before=await stored();
+    const attempts=await Promise.allSettled([save(params),save(params)]);
+    assert.deepEqual(attempts.map(p=>p.status),['fulfilled','rejected']);
+    const posted=await job();
+    assert.equal(posted.state,'done');
+    assert.equal(posted.reason,'bank_repricing');
+    assert.ok(posted.revision_due_at);
+    assert.equal(posted.edit_request.stage,'queued');
+    assert.equal(posted.edit_request.before,before.request_hash);
+    assert.equal(posted.edit_request.total,801700);
+    assert.equal(posted.edit_request.goods,801700);
+    assert.equal(posted.edit_request.items[0].qty,1);
+    assert.deepEqual(posted.edit_request.author,{id:2,name:'Тест 2',role:'manager',acting:false});
+    assert.equal(posted.edit_request.details,undefined);
+    assert.equal((await state()).canEdit,false);
+    await patch('bank',`edit_request='{"stage":"review"}'::jsonb,revision_due_at=NULL`);
+    await denied(params);
+    await patch('bank',`edit_request='{"stage":"rejected"}'::jsonb`);
+    assert.equal((await state()).canEdit,true);
+    await save(params);
+    assert.deepEqual(await stored(),before);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.order_changes WHERE order_id=$1',oid)).n,0);
+  });
   await t.test('Сборка, запуск очереди, внешний документ и отзыв доступа блокируют старую форму',async()=>{
     const command={version:4,payment:'online'};
     await db.query("UPDATE v2.orders SET status='warehouse' WHERE id=$1",[id]);

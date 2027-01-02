@@ -90,7 +90,7 @@ export { teamScreen } from './Team';
 export * from './Applications';
 export * from './AccountAccess';
 export { staffAdmin, transferLinks } from './StaffAdmin';
-export { orderProducts, orderCard, staffReceiptActions, orderPairs, orderControls, orderTimeline } from './OrderCard';
+export { orderProducts, orderPayment, orderCard, staffReceiptActions, orderPairs, orderControls, orderTimeline } from './OrderCard';
 export { clubPage, profileSettings } from './Profile';
 export { homeOrders, applicantHome } from './Home';
 export * from './KennelPage';

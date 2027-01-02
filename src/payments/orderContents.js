@@ -2,7 +2,7 @@ const {createHmac}=require('node:crypto');
 const {normPhone}=require('../input');
 const {cents,lineCents}=require('../money');
 const {amount}=require('./orderBill');
-const images=require('../catalogImages');
+const {paymentPhoto}=require('./paymentPhoto.cts');
 
 // Лимиты общие для всех экземпляров сайта и не затрагивают вход или оплату.
 async function verify(c,id,network,phone,digits) {
@@ -30,10 +30,10 @@ async function readContents({db,tx,env},o,digits,ip) {
   const ids=o.items.map(i=>i.product_id).filter(Number.isSafeInteger);
   const pictures=new Map();
   if (ids.length) {
-    const {rows}=await db.query('SELECT id,sku,image FROM products WHERE id=ANY($1::int[])', [ids]);
+    const {rows}=await db.query('SELECT id,sku,image,images FROM products WHERE id=ANY($1::int[])', [ids]);
     for (const p of rows) {
-      const src=images.url(p.image,160);
-      if (/^\/catalog-img\/[a-f0-9]{64}\/160\.webp(?:\?v=\d+)?$/.test(src)) pictures.set(p.id,{sku:p.sku,src});
+      const src=paymentPhoto(p);
+      if (src && p.sku) pictures.set(p.id,{sku:p.sku,src});
     }
   }
   const items=o.items.map(i=>{

@@ -17,10 +17,10 @@ function lockedItems(number) {
       <p id="pay-notice" role="alert"></p>
     </form>
     <div data-pay-list hidden></div>
-  </section><script src="/paymentItems.js?v=1" defer></script>`;
+  </section><script src="/paymentItems.js?v=2" defer></script>`;
 }
 
-function item(i) {
+function item(i, firstPhoto) {
   const name=String(i.name || 'Товар');
   const pack=name.match(/\s*\((\d+(?:[.,]\d+)?\s*(?:кг|г|мл|л|шт\.?))\)$/i);
   const label=pack ? name.slice(0,pack.index) : name;
@@ -33,7 +33,7 @@ function item(i) {
           stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
           <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v4"/>
         </svg>
-        ${i.image && html`<img alt="" src="${i.image}" width="80" height="80" loading="lazy" referrerpolicy="no-referrer">`}
+        ${i.image && html`<img alt="" src="${i.image}" width="80" height="80" loading="${firstPhoto ? 'eager' : 'lazy'}" decoding="async" referrerpolicy="no-referrer">`}
       </div>
       ${pack && html`<span>${pack[1]}</span>`}
     </div>
@@ -50,13 +50,14 @@ function item(i) {
 }
 
 function itemList({items,delivery,points,total}) {
+  const firstPhoto=items.findIndex(i=>i.image);
   return html`<div data-pay-result>
     <div class="pay-list-head"><h2 tabindex="-1">Состав заказа</h2>
       <button type="button" data-pay-hide hidden>Скрыть <svg aria-hidden="true" width="16" height="16"
         viewBox="0 0 16 16" fill="none"><path d="m3 10 5-5 5 5" stroke="currentColor" stroke-width="2"
         stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
-    <ul>${items.map(item)}</ul>
+    <ul>${items.map((i,index)=>item(i,index===firstPhoto))}</ul>
     <dl class="pay-amounts">
       ${delivery>0 && html`<div><dt>Доставка</dt><dd>${money(delivery)}</dd></div>`}
       ${points>0 && html`<div><dt>Списано баллами</dt><dd>−${money(points)}</dd></div>`}

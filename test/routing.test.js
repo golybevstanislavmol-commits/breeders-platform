@@ -88,6 +88,9 @@ test('live · допустимы только проверенные домен�
   assert.equal(h['x-ll-cart'],'update'); assert.equal(h['x-forwarded-proto'],'https');
   assert.equal(h.authorization,undefined); assert.equal(h['x-catalog-check'],undefined);
   assert.equal(h.cookie,'__Host-ll_v2=good');
+  const thumb='/payment-photo/8306504722cc23ba0dffdc29da29a1db.webp';
+  assert.equal((await call(thumb)).body,'V2');
+  assert.equal(received.at(-1).url,thumb);
   for (const host of ['ligalap.ru','rose.ligalap.ru']) {
     const res=await call('/pay',{host,cookie:'__Host-ll_v2=bad'});
     assert.equal(res.body,'V2');assert.equal(res.headers['set-cookie'],undefined);

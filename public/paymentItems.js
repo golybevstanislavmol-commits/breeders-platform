@@ -5,9 +5,36 @@
   const input=form.elements.digits;
   const button=form.querySelector('button');
   const notice=document.getElementById('pay-notice');
-  let request;
+  let request, thumbnails;
+  function preparePhotos(result) {
+    // Native lazy loading can fetch several screens ahead on fast networks.
+    // Keep the first cover and the no-IntersectionObserver fallback native.
+    const waiting=new Map();
+    if (window.IntersectionObserver) {
+      thumbnails=new IntersectionObserver((entries,observer)=>{
+        for (const {isIntersecting,target} of entries) {
+          if (!isIntersecting || !list.contains(target)) continue;
+          const entry=waiting.get(target);
+          if (!entry) continue;
+          observer.unobserve(target);
+          waiting.delete(target);
+          target.append(entry);
+        }
+      },{rootMargin:navigator.connection?.saveData?'0px':'240px 0px'});
+    }
+    for (const img of result.querySelectorAll('.pay-thumb img')) {
+      img.addEventListener('error',()=>img.remove(),{once:true});
+      if (!thumbnails || img.getAttribute('loading')!=='lazy') continue;
+      const box=img.parentElement;
+      img.remove();
+      waiting.set(box,img);
+      thumbnails.observe(box);
+    }
+  }
   function reset() {
     request?.abort();
+    thumbnails?.disconnect();
+    thumbnails=null;
     request=null;
     form.reset();
     form.hidden=false;
@@ -29,8 +56,12 @@
     try {
       const response=await fetch(form.action,{method:'POST',body,cache:'no-store',
         mode:'same-origin',redirect:'error',signal:controller.signal});
-      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      const markup=await response.text();
       if (controller.signal.aborted) return;
+      // Keep images inert until the verified list is inserted into this page.
+      const template=document.createElement('template');
+      template.innerHTML=markup;
+      const doc=template.content;
       const result=doc.querySelector('[data-pay-result]');
       if (!response.ok || !result) {
         notice.textContent=doc.querySelector('[data-pay-error]')?.textContent ||
@@ -44,7 +75,7 @@
         reset();
         button.focus();
       });
-      for (const img of result.querySelectorAll('img')) img.addEventListener('error',()=>img.remove());
+      preparePhotos(result);
       form.hidden=true;
       list.replaceChildren(result);
       list.hidden=false;

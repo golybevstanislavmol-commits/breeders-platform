@@ -56,23 +56,22 @@ function bridge(data,valid=true){
 }
 
 const panel=x=>staff.imported(x.row,x.total,'csrf',true,undefined,x,'nonce',env);
-test('Действия в карточке № 112 доступны в своём кабинете, при просмотре роли есть пояснение',t=>{
+test('Действия в карточке № 112 видны только после серверной проверки доступа',t=>{
   const x=sample(),row=legacy.project(x.row,x.data);
   const previous=process.env.SHADOW_KEY;
   process.env.SHADOW_KEY=env.SHADOW_KEY;
   t.after(()=>{if(previous==null)delete process.env.SHADOW_KEY;else process.env.SHADOW_KEY=previous});
-  const card=paymentPreview=>require('../view.cts').detail({
+  const card=canCheckPayment=>require('../view.cts').detail({
     row,original:x.row,staffEntry:project({...x.entry,row}),token:'csrf',role:'manager',
-    canCheckPayment:!paymentPreview,bankEnabled:true,paymentNonce:'nonce',
-    paymentPreview,paymentContext:paymentPreview?undefined:x
+    canCheckPayment,bankEnabled:true,paymentNonce:'nonce',
+    paymentContext:canCheckPayment?x:undefined
   });
-  const body=card(false);
+  const body=card(true);
   assert.match(body,/Ссылка для покупателя[\s\S]*Копировать[\s\S]*Отправить СМС/);
   assert.ok(body.includes(x.data.url));
-  const preview=card(true);
-  assert.match(preview,/В режиме «Войти как»/);
-  assert.ok(!preview.includes(x.data.url));
-  assert.doesNotMatch(preview,/data-tbank-|Проверить оплату|Отправить СМС/);
+  const denied=card(false);
+  assert.ok(!denied.includes(x.data.url));
+  assert.doesNotMatch(denied,/data-tbank-|Проверить оплату|Отправить СМС/);
 });
 test('История использует проверенную сумму только для той же привязки без ссылки и телефона',async()=>{
   const {recent}=require('../legacyBank.mts');
@@ -156,12 +155,17 @@ async function fixture(t,guest=false){
   for(const name of ['v2Ledger','clientIntake','smsAccess','staffPaymentSms'])await require('../'+name+'.cts').install(db);
   const api=require('../liveAccess.cts'),login=api.create(env,{read:fn=>fn(db)});
   const password=randomUUID(),hash=require('bcryptjs').hashSync(password,4),scopes={};
-  for(const [id,role] of [[1,'breeder'],[2,'manager'],[3,'manager'],[4,'breeder']]){
+  for(const [id,role] of [[1,'breeder'],[2,'manager'],[3,'manager'],[4,'breeder'],[6,'lead_manager']]){
     await db.query(`INSERT INTO users(id,name,password_hash,phone,referral_code,is_admin,role)
       VALUES($1,'Тест',$2,$3,$4,$5,$6)`,[id,hash,phone(id),'test'+id,id===1,role]);
     if(id===4)continue;
     const identity=id===1?{role:'admin',epoch:'0',id:'1'}:await login.login(phone(id),password);
     scopes[id]=api.orderScope({identity,role:identity.role});
+  }
+  const admin=scopes[1].identity;
+  for(const role of ['manager','lead']){
+    const identity={role,id:'shadow.'+role,owner:{id:admin.id,epoch:admin.epoch}};
+    scopes[role]=api.orderScope({identity,admin,role});
   }
   const x=sample(),{row,entry,data}=x;
   if(guest){
@@ -190,7 +194,7 @@ async function fixture(t,guest=false){
 test('Платёж по импортированному заказу проверяется до и после запроса, по умолчанию СМС покупателю',async t=>{
   const {db,x,scopes,get,act,requests,reads,revoke}=await fixture(t);
   const {row,data}=x;
-  for(const s of [scopes[3],{...scopes[2],admin:{}},{...scopes[2],customer:{}},{role:'owner'}])
+  for(const s of [{...scopes[2],admin:{}},{...scopes[2],customer:{}},{role:'owner'}])
     assert.equal(await get(s),undefined);
   assert.equal(reads(),0);
   const context=await get(scopes[2]);
@@ -208,7 +212,7 @@ test('Платёж по импортированному заказу прове
   assert.equal((await get(scopes[1])).actor,1);
   const proof=/name="proof" value="([a-f0-9]{64})"/.exec(panel({...x,...context}).content)[1];
   const sms={action:'sms',recipient:'buyer',proof};
-  assert.equal(await act(scopes[3],sms),undefined);
+  assert.equal(await act({...scopes[3],admin:scopes[1].identity},sms),undefined);
   assert.equal(await act(scopes[2],{...sms,recipient:'other'}),undefined);
   assert.match(await act(scopes[2],{...sms,proof:'0'.repeat(64)}),/изменились/);
   assert.equal(requests.length,0);
@@ -221,9 +225,47 @@ test('Платёж по импортированному заказу прове
   assert.equal(requests.length,1);
 });
 
+test('Чужой заказ доступен менеджерам и администратору через «Войти как» с записью реального отправителя',async t=>{
+  const {db,x,scopes,get,act,requests,reads}=await fixture(t);
+  for(const [scope,actor] of [[scopes[3],3],[scopes[6],6],[scopes.manager,1],[scopes.lead,1]]){
+    const ctx=await get(scope);
+    assert.equal(ctx.actor,actor);
+    assert.equal(ctx.data.url,x.data.url);
+    const html=panel({...x,...ctx}).content;
+    assert.match(html,/Копировать[\s\S]*Отправить СМС/);
+    assert.match(await act(scope,{action:'sync'}),/Ссылка доступна/);
+  }
+  const scope=scopes.manager;
+  const html=panel({...x,...await get(scope)}).content;
+  const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
+  const sms={action:'sms',recipient:'buyer',proof};
+  const blocked=async candidate=>{
+    const before=reads();
+    assert.equal(await get(candidate),undefined);
+    assert.equal(await act(candidate,sms),undefined);
+    assert.equal(reads(),before);
+    assert.equal(requests.length,0);
+  };
+  for(const fake of [{...scope,admin:null},{...scope,admin:scopes[2].identity},
+      {...scope,identity:{...scope.identity,owner:{id:'8',epoch:'0'}}},{...scope,customer:{}},
+      {...scope,identity:{...scope.identity,role:'lead'}},{...scope,role:'breeder'}])await blocked(fake);
+  await db.exec('UPDATE orders SET created_by=3 WHERE id=112');
+  await blocked(scope);
+  await db.exec("UPDATE orders SET created_by=2 WHERE id=112; UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=3");
+  await blocked(scopes[3]);
+  assert.match(await act(scope,sms),/СМСЦ принял/);
+  assert.equal(requests.length,1);
+  assert.deepEqual((await db.query('SELECT actor,recipient FROM v2.staff_payment_sms')).rows,
+    [{actor:1,recipient:'buyer'}]);
+  await db.exec('UPDATE users SET access_epoch=access_epoch+1 WHERE id=1');
+  assert.equal(await get(scope),undefined);
+  assert.equal(await act(scope,sms),undefined);
+  assert.equal(requests.length,1);
+});
+
 test('СМС получателю доставки доступна только с актуальным номером из заказа',async t=>{
   const {db,x,scopes,get,act,requests}=await fixture(t);
-  const actor=scopes[2],opened=await get(actor);
+  const actor=scopes[3],opened=await get(actor);
   assert.equal(opened.canSendRecipient,true);
   const html=panel({...x,...opened}).content;
   assert.match(html,/Получатель · …0009/);
@@ -242,7 +284,7 @@ test('СМС получателю доставки доступна только
 
 test('Гость № 112. Проверка единственной карточки клиента перед отправкой',async t=>{
   const {db,x,scopes,get,act,requests}=await fixture(t,true);
-  const manager=scopes[2],other=scopes[3];
+  const manager=scopes[3];
   const opened=await get(manager);
   assert.equal(opened.canSend,true,opened.smsStatus);
   const html=panel({...x,...opened}).content;
@@ -252,8 +294,7 @@ test('Гость № 112. Проверка единственной карточ
   assert.doesNotMatch(html,/79000000009/);
   const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
   const sms={action:'sms',recipient:'buyer',proof};
-  assert.equal(await get(other),undefined);
-  assert.equal(await act(other,sms),undefined);
+  assert.match(await act(scopes[6],{action:'sync'}),/Ссылка доступна/);
   for(const patch of [{recipient:'other'},{phone:phone(9)},{recipient:phone(9)},{proof:'0'.repeat(64)}])
     assert.doesNotMatch(String(await act(manager,{...sms,...patch})),/СМСЦ принял/);
   // Keep the original order, proof and open form. The current database

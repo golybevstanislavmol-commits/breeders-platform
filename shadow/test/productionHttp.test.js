@@ -125,3 +125,34 @@ test('Проверка платежа требует сеанса сотрудн
   assert.equal(second.to,'/v2/orders/'+key+'#order-payment');
   assert.deepEqual(calls,[['manager','15','sync','15'],['lead',key,'sync',undefined]]);
 });
+
+test('Войти как · запросы по оплате в ролях менеджера и главного сохраняют личность администратора',async t=>{
+  const calls=[];
+  const {call,login}=await setup(t,{
+    staffPayment:async({scope,key,body,valid})=>{
+      assert.equal(valid(),true);
+      assert.equal(scope.admin.id,'1');
+      assert.equal(scope.identity.owner.id,scope.admin.id);
+      assert.equal(scope.identity.owner.epoch,scope.admin.epoch);
+      calls.push([scope.role,key,body.action]);
+      return 'Принято';
+    }
+  });
+  const key=require('node:crypto').randomUUID();
+  const admin=await login('administrator');
+  let session=admin;
+  for(const [role,path,fields] of [
+    ['manager','/orders/15/payment',{action:'sync'}],
+    ['lead','/v2/orders/'+key+'/payment',{action:'sms',recipient:'buyer',proof:'a'.repeat(64)}]
+  ]){
+    await call('/preview',303,{session,fields:{action:'start',role}});
+    session=await call('/account',200,{session});
+    await call(path,403,{session:admin,fields});
+    const response=await call(path,303,{session,fields});
+    assert.equal(response.to,path.slice(0,-8)+'#order-payment');
+  }
+  await call('/preview',303,{session,fields:{action:'start',role:'breeder',subject:'u15'}});
+  const buyer=await call('/account',200,{session});
+  await call('/orders/15/payment',403,{session:buyer,fields:{action:'sync'}});
+  assert.deepEqual(calls,[['manager','15','sync'],['lead',key,'sms']]);
+});

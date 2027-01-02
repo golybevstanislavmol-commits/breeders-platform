@@ -1,8 +1,6 @@
 'use strict';
 import type {Row} from './serverTypes.cts';
 import type {Connect,Db,Env,Scope} from './v2Types.cts';
-const {ref}=require('../src/onec/identity');
-const {activeCoverage,eligible}=require('./staffTasks.cts');
 const {staff}:typeof import('./roles.mts')=require('./roles.mts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {orderStatus,ORDER_STATUS}=require('../src/orderStatus');
@@ -14,7 +12,7 @@ const {isDeepStrictEqual}:typeof import('node:util')=require('node:util');
 // binding in the caller's transaction, including when following a direct URL.
 async function canAct(db:Db,scope:Scope|null,row:Row,env:Env,entry?:Row,paymentOnly=false){
   const o=row?.order,buyer=row?.related?.buyer;
-  if(!scope||!staff(scope.role)||scope.admin||scope.customer||!o||row.training||row.removed||
+  if(!scope||!staff(scope.role)||scope.customer||!o||row.training||row.removed||
     !buyer||buyer.stopped||buyer.unavailable||!Number.isSafeInteger(o.id)||String(o.id)!==String(row.id)||
     !Number.isSafeInteger(o.user_id)||buyer.id!==o.user_id||
     !Object.hasOwn(ORDER_STATUS,orderStatus(o))||orderStatus(o)==='cancelled')return false;
@@ -26,37 +24,21 @@ async function canAct(db:Db,scope:Scope|null,row:Row,env:Env,entry?:Row,paymentO
   const receipts:import('./v2Receipts.cts').Module=require('./v2Receipts.cts');
   const who=await receipts.viewer(db,scope,env);
   if(!who?.staff)return false;
-  // A linked document can be reassigned in 1C. Its explicit manager takes
-  // precedence over the previous local employee or the buyer's assignment.
-  const key=ref(entry?.managerRef)||ref(o.onec_manager_ref);
-  const {rows}=await db.query<{author:number|null;manager:number|null;substitute:number|null;notes:unknown}>(`
-    SELECT o.created_by AS author,a.manager,x.substitute,o.details->'onecNotes' AS notes
+  // Any authenticated staff viewer can assist with payment and read the
+  // filtered notes. Assignment is a snapshot check, not an access grant.
+  const {rows}=await db.query<{notes:unknown}>(`
+    SELECT o.details->'onecNotes' AS notes
     FROM public.orders o JOIN public.users b ON b.id=o.user_id
-    LEFT JOIN LATERAL (
-      SELECT CASE
-        WHEN $3::text IS NOT NULL THEN (
-          SELECT CASE WHEN count(*)=1 THEN min(m.uid) END
-          FROM public.ut_managers m JOIN public.users u ON u.id=m.uid
-          WHERE lower(m.manager_ref::text)=$3 AND ${eligible})
-        WHEN o.onec_manager_id IS NULL AND o.onec_manager_ref IS NULL AND o.created_by IS NULL AND NOT $4::boolean THEN coalesce(
-          (SELECT manager FROM v2.client_assignments WHERE subject='u'||b.id),
-          (SELECT manager FROM public.analytics_actions WHERE subject='u'||b.id ORDER BY id DESC LIMIT 1))
-      END AS manager
-    ) a ON true
-    LEFT JOIN v2.staff_absences x ON x.manager=a.manager AND ${activeCoverage('x')}
     WHERE o.id=$1 AND b.id=$2 AND b.role='breeder' AND NOT b.is_admin AND to_jsonb(b)->>'home_closed_at' IS NULL
-      AND o.status=$5 AND o.created_by IS NOT DISTINCT FROM $6 AND o.onec_manager_id IS NOT DISTINCT FROM $7
-      AND lower(o.onec_manager_ref::text) IS NOT DISTINCT FROM $8
+      AND o.status=$3 AND o.created_by IS NOT DISTINCT FROM $4 AND o.onec_manager_id IS NOT DISTINCT FROM $5
+      AND lower(o.onec_manager_ref::text) IS NOT DISTINCT FROM $6
       AND NOT EXISTS(SELECT FROM (
         SELECT DISTINCT ON(subject) result FROM public.analytics_actions
         WHERE subject IN ('u'||b.id,'c'||b.desk_contact_id) ORDER BY subject,id DESC
       ) action WHERE action.result='stop')
-    FOR SHARE OF o,b`,[o.id,o.user_id,key,!!entry?.managerPending||!!row.related?.ut?.ref&&!entry,o.status,o.created_by??null,o.onec_manager_id??null,
+    FOR SHARE OF o,b`,[o.id,o.user_id,o.status,o.created_by??null,o.onec_manager_id??null,
       o.onec_manager_ref?.toLowerCase()??null]);
-  const assignment=rows[0];
-  return !!assignment&&rows.length===1&&isDeepStrictEqual(projectNotes(assignment.notes),projectNotes(o.details?.onecNotes))&&
-    (who.role==='admin'||who.id===assignment.author||
-    who.id===assignment.manager||who.id===assignment.substitute);
+  return rows.length===1&&isDeepStrictEqual(projectNotes(rows[0]!.notes),projectNotes(o.details?.onecNotes));
 }
 
 async function allowed({connect,env,scope,row,entry,paymentOnly=false}:{

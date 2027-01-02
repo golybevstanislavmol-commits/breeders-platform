@@ -45,7 +45,7 @@ function Sms({ controls }: { controls: StaffControls }) {
 export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls, preview }: {
   balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; controls?: StaffControls; preview?: boolean;
 }) {
-  if (preview) return renderToStaticMarkup(<p role="status">В режиме «Войти как» действия с оплатой недоступны. Вернитесь в свой кабинет и откройте заказ.</p>);
+  if (preview) return renderToStaticMarkup(<p role="status">В режиме «Войти как» в кабинете покупателя оплата недоступна. Откройте заказ в кабинете менеджера или администратора.</p>);
   return renderToStaticMarkup(<>
     {staff && controls && <div id="order-payment">
       {controls.checked && <small>{controls.checked}</small>}

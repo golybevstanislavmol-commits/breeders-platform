@@ -48,7 +48,7 @@ test('Фильтр инструкций не переносит адресные
   }
 });
 
-test('Нельзя получить доступ через роль просмотра, чужой профиль, закрытый или недоступный заказ',async()=>{
+test('Нельзя получить доступ через неподтверждённую роль, чужой профиль, закрытый или недоступный заказ',async()=>{
   const scope={role:'manager',identity:{role:'manager',live:true,id:'3'}};
   const db={query(){assert.fail('Запрос к базе не ожидается')}};
   for(const invalid of [null,{role:'owner'},{role:'applicant'},{...scope,customer:{}},{...scope,admin:{id:'3'}}])
@@ -63,7 +63,7 @@ test('Нельзя получить доступ через роль просм�
   assert.equal(await allowed({scope,row:sample(),env:{},connect:()=>{throw Error('offline')}}),false);
 });
 
-test('БД. Доступ к инструкциям и действиям старого заказа проверяется заново по автору, привязке и замещению',async t=>{
+test('БД. Все сотрудники видят безопасные инструкции даже без назначения, при каждой проверке сверяются доступ и заказ',async t=>{
   const db=await require('../v2Memory.cts').openMemory();
   t.after(()=>db.close());
   const connect=fn=>fn(db);
@@ -87,8 +87,21 @@ test('БД. Доступ к инструкциям и действиям ста�
   await db.query(`INSERT INTO orders(id,user_id,items,address,total,status,created_by,onec_manager_id,onec_manager_ref,details)
     VALUES(119,4,'[]','',200,'confirmed',2,3,$1,$2)`,[link,JSON.stringify(row.order.details)]);
   const check=(id,entry)=>require('../v2Ledger.cts').transaction(db,()=>canAct(db,scopes[id],row,env,entry));
-  for(const id of [1,2,3])assert.equal(await check(id),true);
-  for(const id of [5,6])assert.equal(await check(id),false);
+  for(const id of [1,2,3,5,6])assert.equal(await check(id),true);
+  const admin=scopes[1].identity;
+  for(const role of ['manager','lead']){
+    const identity={id:'shadow.'+role,role,owner:{id:admin.id,epoch:admin.epoch}};
+    const scope=api.orderScope({identity,role,admin});
+    const read=scope=>allowed({connect,env,scope,row});
+    assert.equal(await read(scope),true);
+    const html=detail({row,role,canReadInstructions:await read(scope),token:'test'});
+    assert.match(html,/Привезти до &lt;обеда&gt;/);
+    assert.doesNotMatch(html,/Личное примечание|Другой получатель|79999999991|9876|секрет/);
+    for(const forged of [{...scope,admin:null},{...scope,admin:scopes[5].identity},
+      {...scope,identity:{...identity,owner:{id:'7',epoch:'0'}}},
+      {...scope,identity:{...identity,id:'shadow.owner'}},{...scope,role:'owner'}])
+      assert.equal(await read(forged),false);
+  }
   await db.exec(`UPDATE orders SET details=jsonb_set(details,'{onecNotes,internal}','"Другое поле"') WHERE id=119`);
   row.order.details.onecNotes.delivery=row.order.details.onecNotes.delivery.replace(/https:.+$/, '[ссылка удалена]');
   assert.equal(await check(3),true);
@@ -97,19 +110,19 @@ test('БД. Доступ к инструкциям и действиям ста�
   assert.equal(await check(3),false);
   row.order.details.onecNotes.order=saved;
   const entry={origin:'site',ref:'119',row,managerRef:other};
-  assert.equal(await check(3,entry),false);
-  assert.equal(await check(5,entry),true);
-  await db.exec(`INSERT INTO v2.staff_absences(manager,substitute,actor,starts_at,until_at)
-    VALUES(3,5,1,now()-interval '1 hour',now()+interval '1 hour')`);
-  assert.equal(await check(5),true);
-  await db.exec('UPDATE v2.staff_absences SET ended_at=now()');
+  for(const id of [3,5,6])assert.equal(await check(id,entry),true);
+  const wrong=structuredClone(entry);
+  wrong.row.order.user_id++;
+  assert.equal(await check(5,wrong),false);
+  await db.exec('UPDATE orders SET created_by=3 WHERE id=119');
   assert.equal(await check(5),false);
-  await db.exec('UPDATE ut_managers SET manager_ref=NULL,label=NULL WHERE uid=3');
-  assert.equal(await check(3),false);
+  await db.exec("UPDATE orders SET created_by=2,total=205 WHERE id=119; UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=6");
+  assert.equal(await check(6),false);
+  assert.equal(await check(5),true);
   await db.exec("UPDATE orders SET status='delivered' WHERE id=119");
   assert.equal(await check(2),false);
 
-  await t.test('После доставки автор и администратор могут проверить только подтверждённый платёж',async()=>{
+  await t.test('После доставки любой сотрудник может проверить только привязанную операцию без выдачи ссылки',async()=>{
     const ref=randomUUID(),total=704200;
     const payment={edit_revision:2,bank_id:randomUUID(),bank_number:'KM-113',amount_kopecks:total};
     const link={...payment,order_id:113,bank_state:'paid',ut_ref:ref,total_kopecks:total,credit_kopecks:0,
@@ -121,16 +134,15 @@ test('БД. Доступ к инструкциям и действиям ста�
     await db.query(`INSERT INTO orders(id,user_id,items,address,total,status,created_by,edit_revision,details)
       VALUES(113,4,'[]','',7042,'delivered',2,2,$1)`,[JSON.stringify(order.details)]);
     const check=(id,paymentOnly=false)=>allowed({connect,env,scope:scopes[id],row,entry,paymentOnly});
-    for(const id of [1,2]){
+    for(const id of [1,2,3,5]){
       assert.equal(await check(id),false);
       assert.equal(await check(id,true),true);
     }
-    assert.equal(await check(5,true),false);
+    assert.equal(await check(6,true),false);
     const api=require('../staffPayments.cts');
     const render=(role='manager')=>detail({row,role,canCheckPayment:true,bankEnabled:true,token:'test'});
-    const preview=detail({row,role:'manager',paymentPreview:true,token:'test'});
-    assert.match(preview,/В режиме «Войти как»/);
-    assert.doesNotMatch(preview,/data-tbank-|Проверить оплату|Отправить СМС/);
+    const denied=detail({row,role:'manager',canCheckPayment:await check(6,true),token:'test'});
+    assert.doesNotMatch(denied,/data-tbank-|Проверить оплату|Отправить СМС/);
     for(const [state,paid] of [['paid',total],['unpaid',0],['partial',10],['extra',total+1]]){
       row.related.ut_payment={ref,total,paid,due:total-paid,stale:true,state};
       const body=render();
@@ -149,10 +161,11 @@ test('БД. Доступ к инструкциям и действиям ста�
     }};
     const run=(id,action)=>api.act(db,env,service,{scope:scopes[id],legacy:{row,entry,total},key:'113',
       body:{action},valid:()=>true});
-    assert.equal(await run(5,'sync'),undefined);
+    assert.equal(await run(6,'sync'),undefined);
+    assert.match(await run(5,'sync'),/подтвердил оплату/);
     assert.equal(await run(2,'sms'),undefined);
     assert.match(await run(2,'sync'),/подтвердил оплату/);
-    assert.equal(calls,1);
+    assert.equal(calls,2);
     entry.total++;
     assert.equal(await check(2,true),false);
     entry.total=total;

@@ -79,7 +79,7 @@ function allowed(body:Input['body']){
 // order, invoice and amount before returning an active payment reference.
 async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
   const {scope,key,body,valid,legacy}=input;
-  if(scope.admin||scope.customer||!valid()||!allowed(body)||!bank.ready)return;
+  if(scope.customer||!valid()||!allowed(body)||!bank.ready)return;
   if(legacy){
     const {row,entry,total}=legacy;
     const matching=existingAttempt(row,total);
@@ -104,14 +104,8 @@ async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
   if(!guid(key))return;
   const receipts:import('./v2Receipts.cts').Module=require('./v2Receipts.cts');
   const read=()=>transaction(db,async()=>{
-    const who=await receipts.viewer(db,scope,env);
-    if(!who?.staff)return;
-    const {rows:[order]}=await db.query<Order>(`SELECT o.*
-      FROM v2.orders o WHERE o.checkout_key=$2 AND o.details->>'payment'='online' AND ${receipts.ownerSQL(who)}`,[who.id,key]);
-    if(!order||!valid())return;
-    const visible=require('./staffHistory.cts').entry(input.index,{...order,lines:[]},order);
-    if(!visible.uid&&!visible.contact)return;
-    return {actor:who.id,order};
+    const result=await receipts.paymentOrder(db,scope,key,input.index,env);
+    return valid()?result:undefined;
   });
   const start=await read();
   if(!start)return;

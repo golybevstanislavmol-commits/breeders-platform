@@ -20,7 +20,7 @@ test('V2. Просмотр заказов отдела и персональны
   // The URL is validated locally. Every read runs on the injected PGlite client.
   const url='postgresql://test:dummy@postgres-gegq.railway.internal:5432/ligalap_v2';
   const env={SHADOW_SOURCE_URL:url,SHADOW_LIVE_URL:url,SHADOW_MODE:'mirror',SHADOW_PHONE:phone(1)};
-  for(const [id,role] of [[1,'breeder'],[2,'lead_manager'],[3,'manager'],[4,'breeder'],[5,'breeder'],[6,'manager']]){
+  for(const [id,role] of [[1,'breeder'],[2,'lead_manager'],[3,'manager'],[4,'breeder'],[5,'breeder'],[6,'manager'],[7,'lead_manager']]){
     await db.query(`INSERT INTO users(id,name,password_hash,phone,referral_code,is_admin,role)
       VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,'Имя '+id,hash,phone(id),'user'+id,id===1,role]);
   }
@@ -32,7 +32,7 @@ test('V2. Просмотр заказов отдела и персональны
     const role=identity.role;
     return access.orderScope({role,identity},{id,phone:phone(id),role,epoch:0});
   };
-  const [author,manager,buyer,owner,stranger]=await Promise.all([2,3,4,5,6].map(scope));
+  const [author,manager,buyer,owner,stranger,lead]=await Promise.all([2,3,4,5,6,7].map(scope));
   const admin={role:'admin',id:'1',epoch:'0'};
   const act=(role,id)=>{
     const identity={id:'shadow.'+role,role,owner:{id:admin.id,epoch:admin.epoch}};
@@ -48,7 +48,8 @@ test('V2. Просмотр заказов отдела и персональны
   const details={kind:"breeder",buyer_phone:phone(4),recipientName:'Покупатель',recipientPhone:phone(4),
     managerName:'Менеджер отдела',managerRef:randomUUID(),onec_manager_id:3,orderWarehouse:'Варшавка',
     method:'pickup',pickup_location:{city:'Москва',address:'Тестовая, 1',hours:'10–18'},
-    payment:'online',paymentLabel:'Оплата по ссылке',onecNotes:{order:privateNote}};
+    payment:'online',paymentLabel:'Оплата по ссылке',onecNotes:{order:privateNote+'\nКод 3879\nhttps://private.example',
+      delivery:'Позвонить заранее\nТелефон: +79000000999'},manager_note:'Закрытая заметка'};
   const insert=async(id,uuid,actor,uid,d,fee=0)=>{
     await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
         acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents)
@@ -72,7 +73,7 @@ test('V2. Просмотр заказов отдела и персональны
     WHERE order_id=101 AND target='bank'`,[reason,paid==null?null:{source,total:4008500,paid,due:4008500-paid,checkedAt:new Date()}]);
   await update('bank_pending',1500);
   const bank={offer:async(client,id)=>{assert.equal(client,db);calls.push(id);return offer}};
-  const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce');
+  const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce',false,{index});
 
   const index=require('../history.cts').compile({customers:[4,5].map(id=>({
     id,phone:phone(id),role:id===4?'breeder':'owner',name:'Имя '+id
@@ -86,11 +87,6 @@ test('V2. Просмотр заказов отдела и персональны
     assert.equal(await load(buyer,other),null);
     assert.equal(await load(buyer,key+'?'),null);
     assert.equal(await load(buyer,101),null);
-    for(const [staff,id] of [[manager,other],[author,other],[stranger,key]]){
-      const result=await receipt(db,staff,id,env,'token',bank,null,true);
-      assert.ok(result.rendered.includes('Заказ №'));
-      assert.doesNotMatch(result.rendered,/Изменить заказ|Изменить оплату|Повторить заказ|только для отдела|data-tbank|v2\/pay/);
-    }
     assert.equal(await buyerHistory(db,null,index,env),index);
     assert.deepEqual(calls,[]);
   });
@@ -133,20 +129,55 @@ test('V2. Просмотр заказов отдела и персональны
     }
   });
 
-  await t.test('Проверить платёж может автор или назначенный сотрудник, только из своего кабинета',async()=>{
+  await t.test('Отдел и администратор в роли сотрудника видят ссылку и комментарий без права менять чужой заказ',async()=>{
+    const service={...bank,staffState:async()=>({state:'pending'})};
+    for(const who of [stranger,lead,{identity:admin,role:'admin'},act('manager'),act('lead')]){
+      const {rendered}=await receipt(db,who,key,env,'token',service,null,true,{index});
+      assert.ok(rendered.includes(link));
+      assert.match(rendered,/только для отдела &lt;script&gt;/);
+      assert.match(rendered,/Позвонить заранее/);
+      assert.match(rendered,/Проверить оплату/);
+      assert.doesNotMatch(rendered,/Изменить заказ|Изменить оплату|Повторить заказ|В режиме «Войти как»/);
+      assert.doesNotMatch(rendered,/Код 3879|private\.example|79000000999|Закрытая заметка/);
+    }
+    for(const who of [manager,author]){
+      const {rendered}=await receipt(db,who,other,env,'token',service,null,true,{index});
+      assert.match(rendered,/только для отдела/);
+      assert.doesNotMatch(rendered,/Изменить заказ|Изменить оплату|Повторить заказ|data-tbank|v2\/pay/);
+    }
+  });
+
+  await t.test('Проверка платежа доступна сотрудникам отдела, включая административный просмотр сотрудника',async()=>{
     let checks=0;
     const service={ready:true,staffCheck:async(client,id)=>{
       assert.equal(client,db);assert.equal(id,101);checks++;return 'pending';
     }};
     const api=require('../staffPayments.cts');
     const sync=(scope,extra={})=>api.act(db,env,service,{scope,key,index,body:{action:'sync'},valid:()=>true,...extra});
-    for(const who of [buyer,stranger,act('manager')])assert.equal(await sync(who),undefined);
+    for(const who of [buyer,act('breeder',4),{...act('manager'),admin:null}])assert.equal(await sync(who),undefined);
+    assert.equal(await sync(stranger,{key:delegated}),undefined);
     assert.equal(await sync(manager,{valid:()=>false}),undefined);
     assert.equal(await sync(manager,{body:{action:'sync',amount:'10'}}),undefined);
     assert.equal(await sync(manager,{body:{action:'sms',recipient:'recipient',proof:'a'.repeat(64)}}),undefined);
     assert.equal(checks,0);
-    for(const who of [author,manager])assert.match(await sync(who),/не подтвердил/);
-    assert.equal(checks,2);
+    const staff=[author,manager,stranger,lead,act('manager'),act('lead'),{identity:admin,role:'admin'}];
+    for(const who of staff)assert.match(await sync(who),/не подтвердил/);
+    assert.equal(checks,staff.length);
+  });
+
+  await t.test('Нет карточки, связь запрещена или сменился номер. Эти случаи не раскрывают ни комментарии, ни оплату',async()=>{
+    const api=require('../staffPayments.cts');
+    const service={ready:true,offer:assert.fail,staffCheck:assert.fail,staffState:assert.fail};
+    const denied=async view=>{
+      for(const who of [manager,stranger,act('lead')]){
+        const {rendered}=await receipt(db,who,key,env,'csrf',service,null,false,{index:view});
+        assert.doesNotMatch(rendered,/только для отдела|Позвонить заранее|Проверить оплату|Отправить СМС|v2\/pay/);
+        assert.equal(await api.act(db,env,service,{scope:who,key,index:view,body:{action:'sync'},valid:()=>true}),undefined);
+      }
+    };
+    await denied({...index,cards:new Map()});
+    await denied({...index,cards:new Map([[4,{...index.cards.get(4),blocked:true}]])});
+    await denied({...index,cards:new Map([[4,{...index.cards.get(4),phone:phone(9)}]])});
   });
 
   await t.test('СМС по действующему предложению проходит только после проверки покупателя, статуса и суммы',async()=>{
@@ -162,13 +193,13 @@ test('V2. Просмотр заказов отдела и персональны
       open:async()=>({...current,number:'KM-000101',ticket:'test',state})};
     await require('../staffPaymentSms.cts').install(db);
     await require('../smsAccess.cts').install(db);
-    const show=async()=> (await receipt(db,manager,key,config,'csrf',service,'nonce',false,{index})).rendered;
+    const show=async(who=manager)=> (await receipt(db,who,key,config,'csrf',service,'nonce',false,{index})).rendered;
     assert.doesNotMatch(await show(),/Отправить СМС/);
     await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)',[phone(4)]);
-    const html=await show();
+    const html=await show(stranger);
     assert.match(html,/Отправить СМС/);
     const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
-    const send=(extra={})=>api.act(db,config,service,{scope:manager,key,index,
+    const send=(extra={},scope=stranger)=>api.act(db,config,service,{scope,key,index,
       valid:()=>true,body:{action:'sms',proof,recipient:'buyer',...extra}},async()=>{
         sent++;return {ok:true,json:async()=>({cnt:1,id:34})};
       });
@@ -180,15 +211,25 @@ test('V2. Просмотр заказов отдела и персональны
     state='pending';
     assert.match(await send(),/СМСЦ принял/);
     assert.equal(sent,1);
+    for(const who of [lead,act('manager'),act('lead')]){
+      const page=await show(who);
+      assert.doesNotMatch(page,/В режиме «Войти как»/);
+      assert.match(page,/Отправить СМС/);
+      await db.query("UPDATE v2.staff_payment_sms SET requested_at=now()-interval '2 minutes'");
+      const currentProof=/name="proof" value="([a-f0-9]{64})"/.exec(page)[1];
+      assert.match(await send({proof:currentProof},who),/СМСЦ принял/);
+    }
+    assert.equal(await send({},act('breeder',4)),undefined);
+    assert.equal(sent,4);
+    const audit=await db.query('SELECT actor FROM v2.staff_payment_sms ORDER BY id');
+    assert.deepEqual(audit.rows.map(x=>x.actor),[6,7,1,1]);
   });
 
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
-    for(const scope of [act('manager'),act('breeder',4)]){
-      const {rendered}=await load(scope);
-      assert.match(rendered,/В режиме «Войти как»/);
-      assert.doesNotMatch(rendered,/data-tbank-|name="proof"|Отправить СМС|Проверить оплату/);
-      assert.ok(!rendered.includes(link));
-    }
+    const {rendered}=await load(act('breeder',4));
+    assert.match(rendered,/В режиме «Войти как»/);
+    assert.doesNotMatch(rendered,/data-tbank-|name="proof"|Отправить СМС|Проверить оплату|только для отдела/);
+    assert.ok(!rendered.includes(link));
     assert.equal((await load(act('manager'))).order.id,101);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
     assert.doesNotMatch((await load(act('manager'),delegated)).rendered,/Обмен с 1С|Причина проверки/);

@@ -88,7 +88,7 @@ async function recipient(db:Db,row:Row,env:Env,data:Data){
  return {details,smsStatus,canSendRecipient};
 }
 async function context(db:Db,env:Env,scope:Scope,row:Row,entry:Row,force=false):Promise<Context|undefined>{
- if(!existingAttempt(row,entry.total)||!production(env)||scope.admin||scope.customer)return;
+ if(!existingAttempt(row,entry.total)||!production(env)||scope.customer)return;
  const permitted=()=>transaction(db,async()=>{
   if(!await require('./legacyInstructions.cts').canAct(db,scope,row,env,entry,true))return;
   const who=await require('./v2Receipts.cts').viewer(db,scope,env);

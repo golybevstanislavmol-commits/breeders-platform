@@ -950,7 +950,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       }).content):redirect(to);
       const payAction=post&&/^\/(orders|v2\/orders)\/([a-f0-9-]+)\/payment$/.exec(path);
       if(payAction){
-        if(!orderAccess||!roles.staff(role)||!orders?.staffPayment||session.admin||session.customer)return send(403);
+        if(!orderAccess||!roles.staff(role)||!orders?.staffPayment||session.customer)return send(403);
         const key=payAction[2]!,siteOrder=payAction[1]==='orders';
         const index=history?.current(),entry=siteOrder&&index?.byId.get(key);
         const legacy=entry&&entry.origin==='site'&&{entry,row:store.get(key),total:entry.total};
@@ -1267,7 +1267,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const flash=profile.paymentFlash as {path:string;message:string}|undefined;
     const paymentMessage=flash?.path===path?flash.message:undefined;
     if(paymentMessage)delete profile.paymentFlash;
-    const card=(error?: string)=>views.detail({row:shown,original,paymentPreview:!!session.admin,paymentContext,paymentNonce:paymentContext?.data.url?scriptNonce():undefined,paymentMessage,bankEnabled:!!orders?.health?.().enabled,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,canReadInstructions,canCheckPayment,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const card=(error?: string)=>views.detail({row:shown,original,paymentContext,paymentNonce:paymentContext?.data.url?scriptNonce():undefined,paymentMessage,bankEnabled:!!orders?.health?.().enabled,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,canReadInstructions,canCheckPayment,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

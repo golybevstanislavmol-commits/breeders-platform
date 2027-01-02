@@ -253,7 +253,7 @@ function invoicePanel(row: Row,history: Row[],diagnostic: boolean){
       ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):undefined
   };
 }
-function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,paymentPreview=false,bankEnabled=false,paymentMessage,paymentContext,paymentNonce}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; paymentPreview?:boolean; bankEnabled?:boolean; paymentContext?:import("./legacySettlement.cts").Context|undefined; paymentNonce?:string|undefined; paymentMessage?:string|undefined }) {
+function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,bankEnabled=false,paymentMessage,paymentContext,paymentNonce}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; bankEnabled?:boolean; paymentContext?:import("./legacySettlement.cts").Context|undefined; paymentNonce?:string|undefined; paymentMessage?:string|undefined }) {
   const info=staffEntry||require('./staffOrder.mts').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const admin=role==='admin'||!role,restricted=!admin;
   const o = row.order;
@@ -280,8 +280,7 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
       ['Маршрут',!hidden&&(d.route||d.delivery?.route)],['Заметка менеджера',!hidden&&!restricted&&o.manager_note]],
     goods:a?.goods,fee:a?.fee,price:[['Списано баллов',Number(o.points_used)?o.points_used:null],
       ['В том числе повторный выезд',number(d.redeliveryCents)?rub(d.redeliveryCents):null]],
-    payment:paymentPreview&&!hidden&&d.payment==='online'?reactScreen('paymentPanel',{staff:true,preview:true}):
-      canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage,paymentContext,paymentNonce),
+    payment:canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage,paymentContext,paymentNonce),
     settlement:!restricted&&settlement(d.payment==='online'?original:row,info.paymentSummary),below:!restricted&&reactScreen('orderReview',{
       bill:invoicePanel(original,history,diagnostic),open:!!(original.different||original.failed||original.pending),
       review:comparison(original,edit?.local),draft:row.training===true&&!edit&&experiment(row,token,error)

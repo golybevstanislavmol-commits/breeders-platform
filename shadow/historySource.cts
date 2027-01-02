@@ -7,7 +7,7 @@ type People = {
   owners: Map<string,{id:number;admin:boolean}> | null; unassigned: Set<string>; stopped: Set<string>;
 };
 type Mode = {ro:string;isolation:string;excluded:number} &
-  Record<'owners'|'closed'|'breeds'|'iam'|'legacy'|'desk'|'retired'|'cases'|'applications'|'assignments'|'mapped_breeds',boolean>;
+  Record<'archiveFacts'|'owners'|'closed'|'breeds'|'iam'|'legacy'|'desk'|'retired'|'cases'|'applications'|'assignments'|'mapped_breeds',boolean>;
 
 import type { Row, Db, Connect, Client } from './serverTypes.cts';
 
@@ -123,10 +123,10 @@ const recipientFlag=`CASE WHEN cardinality(a.phones)=1 AND a.group_id IS NULL TH
     WHERE '+7'||right(regexp_replace(m[3],'[^0-9]','','g'),10)=a.phones[1]
   ) END`;
 
-// Expose only the address book's extracted city and house for that same
-// single-phone order. A changed note invalidates its derived address. Free
-// text, unit, access codes, payment links and exchange jobs never leave PG.
-const archive=`SELECT a.id,a.ref,a.num,to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS')||'+03:00' AS date,
+// The contact book is deduplicated. Prefer the individual order projection,
+// with the original source hash and one verified owner. Free text, units,
+// door codes and bank links never leave Postgres in the history scan.
+const archive=(enabled:boolean)=>`SELECT a.id,a.ref,a.num,to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS')||'+03:00' AS date,
     a.posted,a.status,a.total::text,a.currency,a.phones,a.group_id,${recipientFlag} AS recipient_only,
     g.phones=a.phones AND g.reviewed_at IS NOT NULL AS reviewed,
     (SELECT jsonb_object_agg(n,g.roles->>n) FROM unnest(a.phones) n
@@ -136,6 +136,7 @@ const archive=`SELECT a.id,a.ref,a.num,to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:S
     CASE WHEN jsonb_typeof(a.data->'kennel')='string' THEN a.data->>'kennel' END AS kennel,
     CASE WHEN jsonb_typeof(a.data->'warehouse')='string' THEN a.data->>'warehouse' END AS warehouse,
     ac.city,ac.street,
+    ${enabled?"f.city AS destination_city,f.street AS destination_street,f.payment,f.receive,to_char(f.due,'YYYY-MM-DD') AS receipt_day,to_char(f.shipped,'YYYY-MM-DD') AS ship_day,":''}
     (SELECT jsonb_agg(jsonb_build_object(
        'ref',l->'ref','variantRef',l->'variantRef','packRef',l->'packRef',
        'name',l->'name','sku',l->'sku','qty',l->>'qty','pack',l->>'pack',
@@ -148,6 +149,7 @@ const archive=`SELECT a.id,a.ref,a.num,to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:S
       OR p.checked_at<a.imported_at OR p.source_version<>concat_ws(':','a',
         extract(epoch FROM a.imported_at),a.status,a.total)) AS stale
   FROM public.archive_orders a
+  ${enabled?'LEFT JOIN v2.archive_order_facts f ON f.ref=a.ref AND f.signature='+require('./archiveSnapshot.cts').stamp:''}
   LEFT JOIN public.archive_groups g ON g.id=a.group_id
   LEFT JOIN public.ut_payment_snapshots p ON p.ref=a.ref
   LEFT JOIN public.archive_contacts c ON c.phone=a.phones[1] AND cardinality(a.phones)=1
@@ -243,6 +245,8 @@ async function readHistory(read: Connect){
       CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
         THEN has_table_privilege(to_regclass('v2.desk_clients'),'SELECT') END AS desk,
       CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
+        THEN has_table_privilege(to_regclass('v2.archive_order_facts'),'SELECT') END AS "archiveFacts",
+      CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
         THEN has_table_privilege(to_regclass('v2.client_applications'),'SELECT') END AS applications,
       CASE WHEN has_schema_privilege(to_regnamespace('v2'),'USAGE')
         THEN has_table_privilege(to_regclass('v2.client_assignments'),'SELECT') END AS assignments,
@@ -334,18 +338,26 @@ async function readHistory(read: Connect){
         price:numeric(l.price),amount:numeric(l.amount),vatTotal:numeric(l.vatTotal),
         manual:numeric(l.manual),auto:numeric(l.auto),cancelled:l.cancelled==='true'};
     }
-    await scan(db,archive,(r: Row)=>{
+    await scan(db,archive(mode.archiveFacts),(r: Row)=>{
       if(blockedRefs.has(r.ref))return;
       const owner=buyerPhones(r,contacts);
       if(r.phones.length&&!owner.phones.length){blockedRefs.add(r.ref);return}
       const contact=contacts.get(owner.primary);
-      const city=clean(r.city),street=clean(r.street);
-      if(contact&&city&&street&&!contact.street&&(!contact.city||contact.city===city)){
-        contact.city=city;contact.street=street;
+      const savedCity=clean(r.city),savedStreet=clean(r.street);
+      if(contact&&savedCity&&savedStreet&&!contact.street&&(!contact.city||contact.city===savedCity)){
+        contact.city=savedCity;contact.street=savedStreet;
       }
+      const details={...(r.receive&&{method:r.receive}),...(r.receipt_day&&{date:r.receipt_day}),
+        ...(r.payment&&{paymentLabel:clean(r.payment)})};
+      const eligible=contact&&!owner.shared&&!r.recipient_only&&r.receive!=='pickup';
+      // Empty projected fields are a deliberate rejection. A legacy book
+      // entry can only substitute when there is no projection for this order.
+      const projected=r.destination_city!=null;
+      const city=eligible?(projected?clean(r.destination_city):savedCity):'';
+      const street=eligible?(projected?clean(r.destination_street):savedStreet):'';
       orders.push({id:r.id,ref:r.ref,num:text(r.num),date:r.date,posted:r.posted,status:intern(r.status),
         total:numeric(r.total),currency:intern(r.currency),...owner,name:clean(r.name),kennel:clean(r.kennel),
-        city,street,warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
+        city,street,details,...(r.ship_day&&{shipDate:r.ship_day}),warehouse:uuid.test(r.warehouse)?'':intern(warehouseLabel(r.warehouse)),
         managerRef:null,managerId:null,manager:'',lines:(r.lines||[]).map(line),payment:payment(r)});
     });
     return {orders,...people,contacts:[...contacts.values()],managers,siteRefs,blockedRefs,excludedCount:mode.excluded};

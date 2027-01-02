@@ -29,21 +29,43 @@ function prefix(address: string) {
 
 const recipient = /получател|получит(?:\s|:)|для связи|контакт(?:ное лицо)? (?:при доставке|для доставки|доставки)|другому лицу|не себе|забер[еёу]|само[\s-]*вывоз|пункт выдачи|пвз|сд[эе]к/iu;
 const addressLabel = /^адрес(?: доставки)?\s*[:=-]/iu;
+// A parenthesised landmark is not part of the destination. Only discard
+// a short place name, never numbers, address labels or a second street.
+function withoutLandmark(value: string) {
+  return value.replace(/[ \t]*\((?:рядом(?: с)?|около|возле) [а-яё-]{2,40}(?: [а-яё-]{2,40}){0,2}\)(?=\s*,)/giu, '');
+}
+
+// The address book limits the city field to 80 characters. Abbreviate only
+// explicit administrative terms in a structured address. For compound town
+// names, let its single-token validation inspect the two parts together.
+function compact(address: string) {
+  return address.replace(/^Московская область,\s*/iu, 'МО, ')
+    .replace(/ городской округ,/giu, ' г.о.,')
+    .replace(/(^|, )((?:(?:город|г)\.?\s+)?[а-яё-]+) (посад|слобода|бор|поляна|городок)(?=,)/giu, '$1$2-$3');
+}
+
 function destination(address: string, notes: string[], lines: string[]) {
   if (!address && !lines.some(s => addressLabel.test(s))) return;
   const fields = [address, ...notes];
   if (address.length > 500 || /[\r\n]/u.test(address) ||
     fields.some(s => recipient.test(s)) || new Set(fields.flatMap(s => [...numbers(s)])).size > 1) return;
-  const [note = '', delivery = '', extra = ''] = notes;
+  address = withoutLandmark(address).replace(/^\d{6},\s*Россия,\s*/iu, '');
+  const [note = '', delivery = '', extra = ''] = notes.map(withoutLandmark);
   let found = archiveAddress({ address, note, delivery, extra });
   // Never turn disagreement between the direct and commented addresses into
   // a match by dropping the apartment or the second address.
   if (!found && address && !archiveAddress({ address })) {
-    const trimmed = prefix(address);
-    if (trimmed) found = archiveAddress({ address: trimmed, note, delivery, extra });
+    const short = compact(address);
+    if (short !== address) found = archiveAddress({ address: short, note, delivery, extra });
+    if (!found && (short === address || !archiveAddress({ address: short }))) {
+      const trimmed = prefix(short);
+      if (trimmed) found = archiveAddress({ address: trimmed, note, delivery, extra });
+    }
   }
   if (!found) return;
-  const city = cleanArchiveText(found.city), street = cleanArchiveText(found.street);
+  const original = address && parse(address)?.city;
+  const city = cleanArchiveText(original && compact(original + ',') === found.city + ',' ? original : found.city);
+  const street = cleanArchiveText(found.street);
   if (city && street) return { city, street };
 }
 
@@ -54,29 +76,58 @@ function day(raw: unknown) {
 }
 
 function payment(value: string) {
-  switch (value.toLowerCase().replaceAll('ё', 'е').replace(/\s*\/\s*/g, '/').replace(/ при получении$/u, '')) {
-    case 'qr/наличные': case 'qr или наличные': case 'наличные/qr': return 'QR или наличные';
+  const normalized = value.toLowerCase().replaceAll('ё', 'е').replace(/\s*\/\s*| (?:или|либо) /g, '/')
+    .replace(/^(?:при получении|при доставке) /u, '').replace(/ (?:при получении|при доставке|курьеру|в день доставки)$/u, '')
+    .replace(/(?:^|(?<=[ /]))(?:нал\.?|наличные|наличными|наличная|налом)(?=$|[ /])/gu, 'наличные')
+    .replace(/(?:^|(?<=[ /]))(?:по )?(?:qr|к(?:у|ь?ю)[ -]?ар)(?:[ -]?код(?:у|ом)?)?(?=$|[ /])/gu, 'qr');
+  // Some legacy templates continue the explicit pair of payment methods
+  // with a delivery instruction on the same line. Never publish that tail.
+  const instruction = /^(qr\/наличные|наличные\/qr|сбп\/наличные|наличные\/сбп) (.{1,180})$/u.exec(normalized);
+  let key = normalized;
+  if (instruction && /(?:^|[ (])доставки(?:[ .,)]|$)/u.test(instruction[2]!)) {
+    const tail = instruction[2]!;
+    if (/[/?]|(?:^|[ (])(?:не|нет|без|или|если)(?: |$)|налич|безнал|qr|сбп|плат|карт|счет|перевод|ссылк|отмен|замен|вместо|отказ|нельзя|запре/u.test(tail)) return;
+    key = instruction[1]!;
+  }
+  switch (key) {
+    case 'qr/наличные': case 'наличные/qr': return 'QR или наличные';
+    case 'сбп/наличные': case 'наличные/сбп': return 'СБП или наличные';
     case 'qr': return 'QR';
-    case 'наличными': case 'наличные': case 'наличная': return 'Наличными';
+    case 'наличные': return 'Наличными';
     case 'картой': case 'платежная карта': return 'Картой';
     case 'сбп': return 'СБП';
     case 'по ссылке': return 'По ссылке';
     case 'по счету': case 'по счету для ип/юрлица': return 'По счёту';
-    case 'безналичная': return 'Безналичная';
+    case 'безналичная': case 'безнал': case 'безналичные': return 'Безналичная';
   }
 }
 
-// A signed line in the order template can supply a missing value. Never copy
-// its text, or use a line inside the free-form customer/courier comment.
-function signed(lines: string[], label: RegExp, convert: (s: string) => string | undefined) {
-  const values = new Set<string>();
+// Recognise a complete payment field or a standalone instruction. A mention
+// of cash in a sentence or an unknown second method isn't proof.
+function paymentLine(line: string) {
+  const field = line.replace(/^наша машина[.,;: ]+/iu, '').replace(/[.!;]$/u, '');
+  const label = /^(?:оплата|способ оплаты|форма оплаты)(?:\s*[:=–—-]\s*|\s+)/iu;
+  if (/(?:^| )(?:не|без|нет)(?: |$)/iu.test(field) && /наличн|(?:^| )нал(?: |$)|qr|к(?:у|ь?ю)[ -]?ар|сбп|оплат/iu.test(field)) return null;
+  return payment(field.replace(label, '')) ?? (label.test(field) ? null : undefined);
+}
+
+function receiptLine(line: string) {
+  const label = /^дата (?:доставки|получения)\s*:\s*/iu;
+  if (!label.test(line)) return;
+  return day(line.replace(label, '').replace(/^(\d\d)\.(\d\d)\.(\d{4})$/u, '$3-$2-$1')) ?? null;
+}
+
+// Ignore unrelated lines. A malformed field (null) or conflicting entries
+// make the fact unavailable, even when one line could be parsed.
+function unique(lines: string[], convert: (s: string) => string | undefined | null) {
+  let result: string | undefined;
   for (const line of lines) {
-    if (!label.test(line)) continue;
-    const value = convert(line.replace(label, '').trim());
-    if (!value) return;
-    values.add(value);
+    const value = convert(line);
+    if (value === undefined) continue;
+    if (!value || (result && result !== value)) return;
+    result = value;
   }
-  if (values.size === 1) return [...values][0];
+  return result;
 }
 
 export function archiveFacts(r: Document): Facts {
@@ -94,14 +145,16 @@ export function archiveFacts(r: Document): Facts {
   const raw = [r.АдресДоставки, r.Комментарий, r.ДополнительнаяИнформацияПоДоставке, r.ДополнительнаяИнформация];
   if (raw.some(v => v != null && (typeof v !== 'string' || v.length > 4096))) return result;
   const [address = '', ...notes] = raw.map(v => typeof v === 'string' ? v.trim() : '');
+  // The V1 delivery template (retailDelivery.courierInfo) repeats the
+  // address. Treat it as a second labelled candidate, not as instructions.
+  notes[1] = notes[1]!.replace(/^Курьером · /u, 'Адрес доставки: ');
   const lines = notes.flatMap(s => s.split(/^\s*(?:Комментарий|Для\s+курьера)\s*:/imu, 1)[0]!.split(/[\r\n]+/u)
     .map(line => line.trim().replace(/\s+/g, ' ')));
-  if (form == null || form === '') {
-    const label = signed(lines, /^(?:оплата|способ оплаты|форма оплаты)\s*:/iu, payment);
+  if (!details.paymentLabel) {
+    const label = unique(lines, paymentLine);
     if (label) details.paymentLabel = label;
   }
-  const due = signed(lines, /^дата (?:доставки|получения)\s*:/iu, s =>
-    day(s.replace(/^(\d\d)\.(\d\d)\.(\d{4})$/u, '$3-$2-$1')));
+  const due = unique(lines, receiptLine);
   if (due && (!ordered || due >= ordered)) details.date = due;
   if (details.method !== 'pickup' && method !== 'Самовывоз' && required !== false)
     Object.assign(result, destination(address, notes, lines));

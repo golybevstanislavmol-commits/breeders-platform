@@ -321,3 +321,29 @@ test('Создание гостя и одобрение заявки сразу 
   await service.refresh();
   assert.equal(service.current().users.has(16),false);
 });
+
+test('Адрес и отгрузка из своего документа повторяются и не зависят от адресной книги',async t=>{
+  const db=await openMemory();t.after(()=>db.close());
+  await seed(db);
+  await db.exec('CREATE SCHEMA v2');
+  const {save,stamp}=require('../archiveSnapshot.cts');
+  const {rows}=await db.query('SELECT id,ref,'+stamp+' AS signature FROM archive_orders a WHERE id IN (1,2,8,10,11)');
+  await save(db,rows.map(row=>({...row,city:row.id===1?'':'Москва',street:row.id===1?'':'ул. Новая, 20',form:'',method:'',carrier:'НашимиСилами',
+    required:true,ship:'2024-04-12',details:{paymentLabel:'Наличными',method:'courier'},shipDate:'2024-04-12'})));
+  const read=async work=>{
+    await db.exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog');
+    try{return await work(db)}finally{await db.exec('ROLLBACK')}
+  };
+  const data=await readHistory(read);
+  for(const id of [8,10]){
+    const entry=data.orders.find(x=>x.id===id);
+    assert.equal(entry.street,'ул. Новая, 20');
+    assert.equal(entry.shipDate,'2024-04-12');
+    assert.deepEqual(entry.details,{paymentLabel:'Наличными',method:'courier'});
+  }
+  for(const id of [1,2,11])assert.equal(data.orders.find(x=>x.id===id).street,'');
+  await db.exec("UPDATE archive_orders SET data=data||'{\"note\":\"changed\"}'::jsonb WHERE id=10");
+  const updated=await readHistory(read);
+  assert.equal(updated.orders.find(x=>x.id===10).street,'');
+  assert.equal(updated.orders.find(x=>x.id===8).street,'ул. Новая, 20');
+});

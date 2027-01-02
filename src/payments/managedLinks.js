@@ -240,7 +240,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       const decline=!existingOnly && !monitor && latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
         r.registered && l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
       if (decline) await c.query('UPDATE order_payment_links SET decline_attempted_at=now() WHERE code=$1',[l.code]);
-      await project(c,o,env,fresh);
+      await project(c,o,env,fresh,existingOnly);
       const url=latest && !mismatch && fresh && r.registered && usable(o,active,b,env) &&
         before.job.version===o.job.version && !await current(c,o.id) && active.form_url;
       return {o,b,credited,decline,url};
@@ -391,7 +391,15 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
     return recover(retry);
   }
 
+  let warmed=false;
   async function tick() {
+    if(reconciliation&&!warmed){
+      warmed=true;
+      const {rows}=await db.query(`SELECT order_id FROM order_payment_links
+        WHERE managed AND bank_id IS NOT NULL AND NOT refused AND closed_at IS NULL AND bank_state='pending'
+          AND next_check>now()+interval '20 seconds' ORDER BY next_check LIMIT 10`);
+      for(const {order_id} of rows)await reconciliation.check(order_id);
+    }
     if (!existingOnly && !retryChecked && enabled(env) && env.SBER_ORDER_RETRY) {
       retryChecked=true;
       try { await requestedRetry(); }

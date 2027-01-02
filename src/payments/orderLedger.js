@@ -27,7 +27,7 @@ async function invalidate(c,o,l) {
 
 // В карточках и фильтрах остаётся одна сводка на заказ. Источник её сумм —
 // индивидуальные попытки, каждая со своим номером, суммой и состоянием банка.
-async function project(c,o,env,fresh) {
+async function project(c,o,env,fresh,existingOnly=false) {
   const rows=await ledger(c,o.id);
   const l=rows.at(-1), key=rows.findLast(r=>r.bank_id);
   const b=balance(o,rows,fresh);
@@ -43,11 +43,11 @@ async function project(c,o,env,fresh) {
       ON CONFLICT (order_id) DO UPDATE SET bank_id=excluded.bank_id,bank_number=excluded.bank_number,
         amount_kopecks=excluded.amount_kopecks,edit_revision=excluded.edit_revision,state=excluded.state,
         checked_at=clock_timestamp()`,[o.id,key.bank_id,key.bank_number,o.edit_revision,b.total,summary]);
-  if (prior?.state!==summary && !(summary==='pending' && !prior)) await alerts.payment(c,o.id);
+  if (!existingOnly && prior?.state!==summary && !(summary==='pending' && !prior)) await alerts.payment(c,o.id);
   if (state==='overpaid') {
     const r=await c.query(`UPDATE order_payment_pages SET settled_revision=$2 WHERE order_id=$1
       AND settled_revision IS DISTINCT FROM $2`,[o.id,o.edit_revision]);
-    if (r.rowCount) await history(c,o,'Переплата '+rub(b.overpaid/100)+'. Требуется проверка возврата.',true);
+    if (r.rowCount) await history(c,o,'Переплата '+rub(b.overpaid/100)+'. Требуется проверка возврата.',!existingOnly);
   } else if (state==='paid') {
     await c.query('UPDATE order_payment_pages SET settled_revision=$2 WHERE order_id=$1',[o.id,o.edit_revision]);
   }

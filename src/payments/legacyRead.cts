@@ -1,7 +1,7 @@
 'use strict';
 import type {IncomingMessage,ServerResponse} from 'node:http';
 const {createHmac,timingSafeEqual,createHash}:typeof import('node:crypto')=require('node:crypto');
-const {inspection,same,fingerprint}=require('../onec/exchange');
+const {inspection,same,sameTerms,fingerprint}=require('../onec/exchange');
 const {review,tracks,paymentReady}=require('../onec/orderShipment');
 const {number}=require('../onec/simulator');
 const {validSettlement}=require('../onec/paymentRead');
@@ -21,17 +21,29 @@ const digest=(o:Row,l:Row)=>createHash('sha256').update(JSON.stringify([o.id,o.u
 
 // Re-evaluate the document, invoice and shipment with read operations only.
 // A successful read is a short-lived payment proof, never an exchange update.
-async function inspectOrder(o:Row,io=inspection){
+async function inspectOrder(o:Row,io=inspection,stage: (name:string)=>void=()=>{}){
  const j=o.job;
+ stage('binding');
  if(!tracks(o,j)||!['synced','error'].includes(o.exchange)||o.observed_version||o.onec_review||
     j.shipment?.paymentConflict||j.hash!==fingerprint(o))return;
+ stage('lookup');
  const x=await io.lookup(number(o.id));
- if(!x||!same(x,j.doc))return;
+ if(!x)return;
+ stage('terms');
+ if(!sameTerms(x,j.doc))return;
+ stage('lines');
+ if(!same(x,j.doc))return;
+ stage('review');
  const result=await review(o,j,x,io);
+ stage(result.shipment.paymentConflict?'conflict':result.shipment.warning?'invoice-warning':
+    !result.covered?'coverage':'invoice-binding');
  if(result.shipment.paymentConflict||!result.invoice||j.invoice?.ref!==result.invoice.ref)return;
  const next={...j,version:x.DataVersion,remote:x.Статус,warehouse:result.warehouse,
   shipment:result.shipment,invoice:result.invoice};
- if(!paymentReady(o,next,result))return;
+ if(!paymentReady(o,next,result)){
+  if(result.covered)stage('reservation');
+  return;
+ }
  next.shipment.paymentReady=true;
  return next;
 }
@@ -67,7 +79,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
      b.registered&&b.state==='pending'&&l.state==='pending'&&!l.closed_at&&!l.invalidated_at&&l.expires_at>Date.now()&&
      (!l.by_number||o.details.sberNumberLink===true)&&enabled(env)){
    phase='document';
-   const job=await inspect(o).catch(()=>undefined);
+   const job=await inspect(o,undefined,name=>{phase=name}).catch(()=>undefined);
    if(job){
     const projected={...o,job,exchange:'synced'};
     phase='eligibility';

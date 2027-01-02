@@ -342,4 +342,4 @@ function create({connect,env,archiveService,sms}: { connect: Connect; env: NodeJ
   }
   return {createGuest,profile,submit,requestSms,verifySms,list,count,decide};
 }
-module.exports={install,create,fromOrder,nextId,pendingCount};
+module.exports={install,create,fromOrder,nextId,pendingCount,pending};

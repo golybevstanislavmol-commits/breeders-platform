@@ -51,6 +51,12 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Pre-launch
   const buyer=await login(10),applicant=await login(11),manager=await login(5),legacy=await login(6);
   assert.equal(buyer.role,'breeder');
   assert.equal(applicant.role,'applicant');
+  const tasks=require('../staffTasks.cts');
+  const service=tasks.create({connect:read,env});
+  const pending=()=>service.count({identity:manager,role:manager.role});
+  const applicationId=(await db.query('UPDATE v2.client_applications SET manager=5 WHERE user_id=10 RETURNING id')).rows[0].id;
+  await tasks.activated(db,{subject:'u10',manager:5,actor:5,applicationId});
+  assert.equal(await pending(),1);
   const attempt=await sms.issue({phone:phone(10)});
   assert.equal(sent,1);
   const order=(identity,channel)=>authorize(db,{session:{identity,role:identity.role},channel,
@@ -59,7 +65,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Pre-launch
   assert.equal((await order(manager,'desk')).customer.id,10);
   assert.equal((await order(buyer,'shop')).customer.id,10);
   await db.query('BEGIN');
-  await db.query("UPDATE v2.client_accounts SET name='Иван' WHERE id=11");
+  await db.query("UPDATE v2.client_accounts SET name='Иван Тестов' WHERE id=11");
   await assert.rejects(ignorePrelaunch(db),/V2_PRELAUNCH/);
   await db.query('ROLLBACK');
   await db.query('BEGIN');
@@ -82,6 +88,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Pre-launch
   }
   await assert.rejects(sms.verify(attempt));
   assert.equal(sent,1);
+  assert.equal(await pending(),0);
   assert.deepEqual(await desk.orderCards(['u10','u11']),[]);
   await assert.rejects(order(manager,'desk'));
   await assert.rejects(order(buyer,'shop'));

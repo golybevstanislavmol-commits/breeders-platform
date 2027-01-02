@@ -8,7 +8,7 @@ async function install(db:Db){
     user_id integer PRIMARY KEY CHECK(user_id>0),phone text UNIQUE NOT NULL,
     disabled_at timestamptz NOT NULL DEFAULT clock_timestamp())`);
 }
-const eligible=(id:'c.id'|'a.user_id')=>
+const eligible=(id:'c.id'|'a.user_id'|'f.user_id')=>
   `NOT EXISTS(SELECT FROM v2.disabled_trial_clients trial WHERE trial.user_id=${id})`;
 async function disabled(db:Db,phone:string,id?:number|null){
   return (await db.query('SELECT FROM v2.disabled_trial_clients WHERE phone=$1 OR user_id=$2 LIMIT 1',[phone,id??null])).rows.length>0;
@@ -25,7 +25,8 @@ async function ignorePrelaunch(db:Db){
     const {rows:[state]}=await db.query('SELECT confirmed_at FROM v2.order_cutover WHERE singleton FOR UPDATE');
     if(!state||state.confirmed_at!==null)throw Error();
     const {rows:[result]}=await db.query<{ok:boolean}>(`SELECT
-      (SELECT count(*)=2 AND bool_and(translate(a.name,'ТЕСПРОВКА','теспровка') ~* '(тест|test|проверка)')
+      (SELECT count(*)=2 AND bool_and(translate(a.name,'ТЕСПРОВКАЫЙЯ','теспровкаыйя')
+        ~* '(^|[[:space:]])(тест|тестовый|тестовая|test|проверка)([[:space:]]|$)')
         FROM v2.client_accounts a)
       AND (SELECT count(*)=1 FROM v2.client_accounts a WHERE EXISTS(
         SELECT FROM v2.client_applications x WHERE x.user_id=a.id AND x.phone=a.phone AND x.verified_at IS NOT NULL))

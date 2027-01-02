@@ -72,9 +72,11 @@ async function orderPlaced(db: Db,subject: string,orderId: string){
 }
 
 // Keep $1 as the authenticated employee for the shared receipt permission check.
+const prelaunch:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 const visibility=`FROM v2.first_contacts t JOIN v2.client_assignments a USING(subject)
   LEFT JOIN v2.staff_absences x ON x.manager=a.manager AND ${activeCoverage('x','$2::timestamptz')}
-  JOIN v2.client_applications f ON f.id=t.application_id AND f.status='approved' AND f.subject=t.subject`;
+  JOIN v2.client_applications f ON f.id=t.application_id AND f.status='approved' AND f.subject=t.subject
+    AND ${prelaunch.eligible('f.user_id')}`;
 const allowed=`($3::boolean OR coalesce(x.substitute,a.manager)=$1) AND
   (SELECT result FROM public.analytics_actions WHERE subject=t.subject ORDER BY id DESC LIMIT 1)
     IS DISTINCT FROM 'stop'`;
@@ -209,7 +211,7 @@ async function board(db: Db,who: Row,at: Date,employee?: string){
   if(!lead(who))return {tasks,personal,covers};
   if(person)return {tasks,personal,covers,person,staff:await managers(db)};
   const intake=await one(db,`SELECT count(*)::integer AS pending,count(*) FILTER(WHERE due_at<$1)::integer AS overdue
-    FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL`,[at]);
+    ${require('./clientIntake.cts').pending}`,[at]);
   return {tasks,personal,covers,intake,staff:await managers(db)};
 }
 

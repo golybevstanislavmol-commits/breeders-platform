@@ -38,6 +38,16 @@ try{
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
   const stats={matched:0,conflict:0,address:0,ship:0,due:0,method:0,payment:0,unavailable:0};
+  const signals:Record<string,number>={};
+  const flags={
+    cashAlone:/(?:^|[\r\n.;])\s*наличн(?:ые|ыми|ая|ыми при получении)\s*[.!]?(?=\r|\n|$)/iu,
+    cash:/наличн(?:ые|ыми|ая)/iu,withoutCash:/без[ -]?нал/iu,negated:/не (?:брать|принимать|наличн)|без (?:оплаты|денег)|оплачено|оплачен|предоплат/iu,
+    payCash:/оплат[аы]?[.: -]*наличн/iu,deliveryCash:/наличн(?:ыми|ые) при (?:получении|доставке)|при (?:доставке|получении)[.: -]*наличн/iu,
+    cashPayment:/наличная оплата/iu, QR:/qr|куар|кьюар|сбп/iu, prepaid:/оплачен|по ссылк/iu,carrier:/наша машина/iu,
+    pickup:/самовывоз/iu, signedAddress:/адрес(?: доставки)?\s*[:=-]/iu, recipient:/получател|контактное лицо|для связи/iu,
+    hasTwoWords:/\(рядом [а-яё-]+\)/iu,hasDot:/рядом (?:д[. ]|деревня|с[. ])/iu,
+    atEnd:/[0-9]+[ .]*$/u, separate:/[\r\n]/u, part:/подъезд|домофон|кв[ .]|этаж/iu
+  };
   stage='parse';
   for(const r of rows){
     const d=documents?.get(r.ref);
@@ -63,14 +73,18 @@ try{
     if(details.paymentLabel)stats.payment++;
     if(!(street||shipDate||details.method||details.date||details.paymentLabel))stats.unavailable++;
     out.push({...result,signature:r.signature,ref:r.ref,method,form,required,carrier,ship});
+    const fields=[r.note,r.delivery,r.extra].join('\n');
+    const detected=Object.entries(flags).filter(([key,re])=>re.test(['hasTwoWords','hasDot','atEnd','separate','part'].includes(key)?r.address||'':fields)).map(([key])=>key);
+    for(const key of detected)signals[key]=(signals[key]||0)+1;
     if(wanted.includes(number(r.num))){
       const text=[r.note,r.delivery,r.extra].join('\n');
       const markers=Array.from(new Set(text.toLowerCase().match(/оплата|оплачен|наличн|безнал|ссылк|картой|qr|сбп|доставк|самовывоз|наша машина|курьер|нал при|получател|адрес|сдэк|банк|забер|по сч[её]ту|транспортн/gu)));
       const location=Array.from(new Set(r.address?.toLowerCase().match(/мо,|павлово-посадск|г\.о\.|снт|округ|деревня|улица|дом |д\.|область|район|ул\.|подъезд|телефон|получател|рядом|код|этаж|домофон|россия|квартира/gu)));
-      console.log('Cutover sample '+JSON.stringify({order:number(r.num),matched:!!d||r.method!=null,method,carrier,required,form,
+      console.log('Cutover sample '+JSON.stringify({order:number(r.num),detected,matched:!!d||r.method!=null,method,carrier,required,form,
         address:!!street,ship:!!shipDate,due:!!details.date,receive:details.method,label:details.paymentLabel,markers,location}));
     }
   }
+  console.log('Cutover detail '+JSON.stringify(signals));
   console.log('Cutover coverage '+JSON.stringify({mode,orders:rows.length,...stats}));
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();

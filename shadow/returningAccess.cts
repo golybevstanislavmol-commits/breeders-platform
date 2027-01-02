@@ -198,4 +198,7 @@ async function claim(db: Db,phone: string,archiveService: HistoryService,approva
     VALUES($1,$2,$3) ON CONFLICT(subject) DO NOTHING`,[target,manager,adminId||uid]);
   return {state:'active',userId:uid,decision};
 }
-module.exports={claim,inspect};
+// An SMS can use this unique identity check without activating a guest,
+// resolving their purchasing role from prior sales or creating an account.
+export type GuestSource=typeof source;
+module.exports={claim,inspect,guestSource:source};

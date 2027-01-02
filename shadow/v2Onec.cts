@@ -48,7 +48,6 @@ type Link=DocumentId&{
 type Leased=Link&Pick<Order,'id'|'status'|'total_cents'>&{km:string};
 type Balance={free:number;shipping:number;need?:number;seriesMatch?:boolean};
 type Shipment={state:string;paymentCoverage?:string;orders:{deleted:boolean;posted:boolean}[]};
-type Settlement=Pick<PaymentProof,'total'|'paid'|'due'|'credits'>&{closed:boolean};
 type Transport=ReturnType<typeof transport>;
 type Inspection=Transport['inspection'];
 type Read=Inspection['read'];
@@ -86,10 +85,6 @@ const {inventory}=require('../src/onec/seriesStock');
 const {validChoice,forEditor}=require('../src/deskSeries');
 const {validDay,moscowDay}=require('../src/delivery/runs');
 const {validOnecForm,hasSavedCustomPayment}=require('../src/paymentMethods');
-const {readPayments,validSettlement}:{
-  readPayments(keys:string[],read:Read,options?:{breakdown:boolean;bankIds:string[]}):Promise<Map<string,unknown>>;
-  validSettlement(data:unknown):data is Settlement;
-}=require('../src/onec/paymentRead');
 const {prepareOrder,orderFields}=require('../src/onec/orderFields');
 const {composeAddress,detailsText}=require('../src/checkout');
 const routing=require('../src/onec/orderRouting');
@@ -549,7 +544,7 @@ async function pollShipment(db:Db,io:Inspection){
 
 // This read-only 1C path is used before bank registration and again before
 // redirecting the buyer. A warehouse issue or posted invoice is not payment.
-async function payment(db:Db,order:Order,io:Inspection,bankIds?:string[]):Promise<PaymentProof>{
+async function payment(db:Db,order:Order,io:Inspection):Promise<PaymentProof>{
   const link=await first<Link>(db,`SELECT d.* ${source} ${owned} WHERE ${eligible} AND o.id=$1 AND q.state='done'
     AND d.stage='done' AND o.status IN ('new','confirmed','warehouse','to_ship','prepared') AND o.details->>'payment'='online'
     AND o.request_hash=$2 AND o.total_cents=$3 AND o.user_id IS NOT DISTINCT FROM $4 AND o.number=$5 AND o.fee_cents=0
@@ -589,10 +584,9 @@ async function payment(db:Db,order:Order,io:Inspection,bankIds?:string[]):Promis
   const verifyInvoice=()=>invoice.verify(io.invoice,remote,previous,check).catch(()=>{throw new Halt('ONEC_INVOICE')});
   await verifyInvoice();
   const checkedAt=new Date();
-  const data=(await readPayments([link.ref],io.read,bankIds?.length?{breakdown:true,bankIds}:undefined)).get(link.ref);
-  // A negative balance is a verified overpayment. Expose it to the ledger
-  // so it can block further collection and show the amount to the buyer.
-  ensure(validSettlement(data)&&!data.closed&&data.total===Number(order.total_cents),'PAYMENT');
+  // Online payments use only acquiring receipts. 1C verifies the document,
+  // invoice and shipment for this exact order and total.
+  const total=Number(order.total_cents);
   const latest=await io.lookup(order.number);
   ensure(isDeepStrictEqual(remote,latest),'CHANGED');
   if(changed){
@@ -613,8 +607,7 @@ async function payment(db:Db,order:Order,io:Inspection,bankIds?:string[]):Promis
     });
   }
   return {ref:link.ref,number:link.number,external:order.number,version:remote.DataVersion,posted:true,covered:true,
-    total:data.total,paid:data.paid,due:data.due,currency:'643',invoice:{...previous,total:data.total},checkedAt,
-    ...(data.credits&&{credits:data.credits})};
+    total,currency:'643',invoice:{...previous,total},checkedAt};
 }
 
 const running=new WeakSet<Db>();
@@ -660,10 +653,10 @@ function create(env:Env={},options:Options={}){
       }
     }finally{running.delete(db)}
   }
-  async function verify(db:Db,order:Order,bankIds?:string[]){
+  async function verify(db:Db,order:Order){
     ensure(ready,'DISABLED');
     let proof,code;
-    try{proof=await payment(db,order,api.inspection,bankIds)}catch(error){code=reason(error)}
+    try{proof=await payment(db,order,api.inspection)}catch(error){code=reason(error)}
     // Keep the bank queue eligible for a future check. Never persist an
     // exception body, customer data or a raw provider response.
     if(code!=='ONEC_BINDING')await db.query(`UPDATE v2.queue q SET reason=$3 FROM v2.orders o

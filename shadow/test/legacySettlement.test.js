@@ -22,9 +22,9 @@ const env={
 };
 
 // Local fixtures reproduce a failed historic exchange, an open bank attempt,
-// and either a full 1C posting or a wholly outstanding invoice.
+// and either a closed order or an active link. Neither has a bank capture.
 function sample(id=112){
-  const total=id===112?628320:624750,paid=id===70?total:0;
+  const total=id===112?628320:624750,paid=0,closed=id===70;
   const ref=randomUUID(),expires=Date.now()+3600000;
   const attempt={edit_revision:2,bank_id:randomUUID(),bank_number:'KM-'+id,amount_kopecks:total};
   const link={...attempt,order_id:id,bank_state:'pending',ut_ref:ref,total_kopecks:total,credit_kopecks:0,
@@ -34,10 +34,11 @@ function sample(id=112){
       buyer:{phone:phone(4)},phone:phone(9)}};
   const row={id:String(id),order,failed:true,related:{buyer:{id:4,phone:phone(4)},ut:{ref},
     payment:{...attempt,state:'pending'},payments:[link],page:{ut_ref:ref,ut_ambiguous:false}}};
+  if(closed)row.related.ut_payment={ref,paid:total,total,due:0,state:'paid',stale:false};
   const entry={origin:'site',ref:row.id,row,total};
-  const data={id,total,paid,due:total-paid,bank:'pending',revision:2,timestamp:Date.now(),closed:false,expires,
-    digest:legacy.digest(row),state:paid?'paid':'unpaid',...(!paid&&{url:'https://'+productionHost+'/p/'+id})};
-  return {row,total,entry,data,details:legacy.buyer(row),canSend:!paid};
+  const data={id,total,paid,due:total-paid,bank:'pending',revision:2,timestamp:Date.now(),closed,expires,
+    digest:legacy.digest(row),state:'unpaid',...(!closed&&{url:'https://'+productionHost+'/p/'+id})};
+  return {row,total,entry,data,details:legacy.buyer(row),canSend:!closed};
 }
 
 const sign=value=>createHmac('sha256',env.LL_PAYMENT_BRIDGE).update(value).digest('hex');
@@ -55,14 +56,37 @@ function bridge(data,valid=true){
 }
 
 const panel=x=>staff.imported(x.row,x.total,'csrf',true,undefined,x,'nonce',env);
+test('Действия в карточке № 112 доступны в своём кабинете, при просмотре роли есть пояснение',t=>{
+  const x=sample(),row=legacy.project(x.row,x.data);
+  const previous=process.env.SHADOW_KEY;
+  process.env.SHADOW_KEY=env.SHADOW_KEY;
+  t.after(()=>{if(previous==null)delete process.env.SHADOW_KEY;else process.env.SHADOW_KEY=previous});
+  const card=paymentPreview=>require('../view.cts').detail({
+    row,original:x.row,staffEntry:project({...x.entry,row}),token:'csrf',role:'manager',
+    canCheckPayment:!paymentPreview,bankEnabled:true,paymentNonce:'nonce',
+    paymentPreview,paymentContext:paymentPreview?undefined:x
+  });
+  const body=card(false);
+  assert.match(body,/Ссылка для покупателя[\s\S]*Копировать[\s\S]*Отправить СМС/);
+  assert.ok(body.includes(x.data.url));
+  const preview=card(true);
+  assert.match(preview,/В режиме «Войти как»/);
+  assert.ok(!preview.includes(x.data.url));
+  assert.doesNotMatch(preview,/data-tbank-|Проверить оплату|Отправить СМС/);
+});
 test('История использует проверенную сумму только для той же привязки без ссылки и телефона',async()=>{
   const {recent}=require('../legacyBank.mts');
   for(const id of [70,112]){
     const {row,entry,total,data}=sample(id);
     await legacy.read(row,total,env,false,bridge(data));
     const summary=project(entry);
-    assert.equal(summary.paymentSummary.paid,data.paid);
-    assert.equal(summary.paymentSummary.due,data.due);
+    if(data.closed){
+      assert.match(summary.pay,/Банк не подтвердил/);
+      assert.equal(summary.paymentSummary,undefined);
+    }else{
+      assert.equal(summary.paymentSummary.paid,data.paid);
+      assert.equal(summary.paymentSummary.due,data.due);
+    }
     const shared=recent(row,total);
     assert.equal('url' in shared,false);
     assert.equal('phone' in shared,false);
@@ -71,6 +95,24 @@ test('История использует проверенную сумму то
     row.related.payments[0].method_changed=true;
     assert.equal(recent(row,total),undefined);
   }
+});
+test('Сводка считает неоднозначные операции без ссылок и номеров клиентов',async t=>{
+  const {entry,row}=sample();
+  row.related.payments.push({...row.related.payments[0]});
+  const logs=[];
+  t.mock.method(console,'log',text=>logs.push(text));
+  const stop=legacy.watch({current:()=>({visible:[entry]})},{LL_VERIFY_UNTIL:Date.now()+5000},
+    fn=>fn({query:async()=>({rows:[{id:100,status:'confirmed',total_cents:52500,fee_cents:0,reason:'bank_review'}]})}));
+  await stop();
+  assert.deepEqual(logs,['Payment status totals '+JSON.stringify({
+    'site/На проверке/multiple':1,'v2/На проверке/no_bank_snapshot':1
+  })]);
+});
+test('Закрытый заказ без актуальной сверки не предлагает оплатить ещё раз',()=>{
+  const {entry,row}=sample(70);
+  row.related.ut.closed=true;
+  assert.match(project(entry).pay,/Банк не подтвердил/);
+  assert.equal(project(entry).paymentSummary,undefined);
 });
 test('Сверка № 112 принимает только подписанный актуальный ответ для той же попытки',async()=>{
   const {row,total,data}=sample();
@@ -97,17 +139,17 @@ test('Нет действий с оплатой при конфликте, во�
     {state:'partial',paid:1,due:total-1},{state:'extra',paid:total+1,due:-1},{revision:1},
     ...['paid','partial','refunded','review','reversed','expired'].map(bank=>({bank}))]){
     const next={...x,data:{...data,...change}};
-    assert.doesNotMatch(panel(next).content,/data-tbank|СМС со ссылкой|name="proof"/);
+    assert.doesNotMatch(panel(next).content,/data-tbank|Отправить СМС|name="proof"/);
   }
   const paid=sample(70);
   assert.doesNotMatch(panel({...paid,canSend:true,data:{...paid.data,url:'https://'+productionHost+'/p/70'}}).content,
-    /Открыть оплату|Копировать ссылку|СМС со ссылкой/);
-  assert.doesNotMatch(panel({...x,canSend:false}).content,/СМС со ссылкой/);
+    /Открыть оплату|Копировать|Отправить СМС/);
+  assert.doesNotMatch(panel({...x,canSend:false}).content,/Отправить СМС/);
   assert.match(panel({...x,canSend:false,smsStatus:'unverified'}).content,/подтвердить основной номер покупателя/);
   assert.equal(legacy.buyer({...x.row,related:{buyer:{phone:phone(9)}}}).buyer_phone,null);
 });
 
-test('Платёж по импортированному заказу проверяется до и после запроса, СМС только покупателю',async t=>{
+async function fixture(t,guest=false){
   const db=await require('../v2Memory.cts').openMemory();
   t.after(()=>db.close());
   await db.exec('CREATE SCHEMA v2');
@@ -122,7 +164,12 @@ test('Платёж по импортированному заказу прове
     scopes[id]=api.orderScope({identity,role:identity.role});
   }
   const x=sample(),{row,entry,data}=x;
-  await db.query("INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)",[phone(4)]);
+  if(guest){
+    delete row.order.details.kind;
+    Object.assign(row.related.buyer,{phone:phone(4).slice(1),desk_guest:true});
+    await db.query("UPDATE users SET phone=$1,desk_guest=true,source='manager',password_hash='!' WHERE id=4",
+      [row.related.buyer.phone]);
+  }else await db.query("INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)",[phone(4)]);
   await db.query(`INSERT INTO orders(id,user_id,items,address,total,status,created_by,edit_revision,details)
     VALUES(112,4,'[]','',$1,'confirmed',2,2,$2)`,[row.order.total,JSON.stringify(row.order.details)]);
   // No real services. Only the test bridge can answer a read, and the SMS
@@ -134,9 +181,18 @@ test('Платёж по импортированному заказу прове
     return bridge(data)(...args);
   });
   const get=scope=>legacy.context(db,env,scope,row,entry);
+  const requests=[];
+  const send=async(url,options)=>{requests.push(options);return {ok:true,json:async()=>({cnt:1,id:42})}};
+  const act=(scope,body)=>staff.act(db,env,{ready:true},{scope,key:row.id,legacy:x,valid:()=>true,body},send);
+  return {db,x,scopes,get,act,requests,reads:()=>reads,revoke:()=>{revoke=true}};
+}
+
+test('Платёж по импортированному заказу проверяется до и после запроса, по умолчанию СМС покупателю',async t=>{
+  const {db,x,scopes,get,act,requests,reads,revoke}=await fixture(t);
+  const {row,data}=x;
   for(const s of [scopes[3],{...scopes[2],admin:{}},{...scopes[2],customer:{}},{role:'owner'}])
     assert.equal(await get(s),undefined);
-  assert.equal(reads,0);
+  assert.equal(reads(),0);
   const context=await get(scopes[2]);
   assert.equal(context.actor,2);
   assert.equal(context.canSend,true);
@@ -151,21 +207,79 @@ test('Платёж по импортированному заказу прове
   await db.query("INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)",[phone(4)]);
   assert.equal((await get(scopes[1])).actor,1);
   const proof=/name="proof" value="([a-f0-9]{64})"/.exec(panel({...x,...context}).content)[1];
-  const requests=[];
-  const send=async(url,options)=>{requests.push(options);return {ok:true,json:async()=>({cnt:1,id:42})}};
-  const act=(scope,body)=>staff.act(db,env,{ready:true},{scope,key:row.id,legacy:x,valid:()=>true,body},send);
   const sms={action:'sms',recipient:'buyer',proof};
   assert.equal(await act(scopes[3],sms),undefined);
-  assert.equal(await act(scopes[2],{...sms,recipient:'recipient'}),undefined);
+  assert.equal(await act(scopes[2],{...sms,recipient:'other'}),undefined);
   assert.match(await act(scopes[2],{...sms,proof:'0'.repeat(64)}),/изменились/);
   assert.equal(requests.length,0);
   assert.match(await act(scopes[2],sms),/СМСЦ принял/);
   assert.equal(requests.length,1);
   assert.equal(requests[0].body.get('phones'),phone(4).slice(1));
   assert.equal(requests[0].body.get('mes'),'№112 '+data.url);
-  revoke=true;
+  revoke();
   assert.equal(await get(scopes[2]),undefined);
   assert.equal(requests.length,1);
+});
+
+test('СМС получателю доставки доступна только с актуальным номером из заказа',async t=>{
+  const {db,x,scopes,get,act,requests}=await fixture(t);
+  const actor=scopes[2],opened=await get(actor);
+  assert.equal(opened.canSendRecipient,true);
+  const html=panel({...x,...opened}).content;
+  assert.match(html,/Получатель · …0009/);
+  const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
+  const body={action:'sms',recipient:'recipient',proof};
+  const change=n=>db.query("UPDATE orders SET details=jsonb_set(details,'{phone}',to_jsonb($1::text)) WHERE id=112",[phone(n)]);
+  await change(8);
+  assert.equal((await get(actor)).canSendRecipient,false);
+  assert.match(await act(actor,body),/изменились/);
+  assert.equal(requests.length,0);
+  await change(9);
+  assert.match(await act(actor,body),/СМСЦ принял/);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].body.get('phones'),phone(9).slice(1));
+});
+
+test('Гость № 112. Проверка единственной карточки клиента перед отправкой',async t=>{
+  const {db,x,scopes,get,act,requests}=await fixture(t,true);
+  const manager=scopes[2],other=scopes[3];
+  const opened=await get(manager);
+  assert.equal(opened.canSend,true,opened.smsStatus);
+  const html=panel({...x,...opened}).content;
+  assert.match(html,/Отправить СМС/);
+  assert.match(html,/Покупатель · …0004/);
+  assert.match(html,/Получатель · …0009/);
+  assert.doesNotMatch(html,/79000000009/);
+  const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
+  const sms={action:'sms',recipient:'buyer',proof};
+  assert.equal(await get(other),undefined);
+  assert.equal(await act(other,sms),undefined);
+  for(const patch of [{recipient:'other'},{phone:phone(9)},{recipient:phone(9)},{proof:'0'.repeat(64)}])
+    assert.doesNotMatch(String(await act(manager,{...sms,...patch})),/СМСЦ принял/);
+  // Keep the original order, proof and open form. The current database
+  // must take precedence over the buyer snapshot on every submit.
+  const blocked=async()=>{
+    assert.ok(!(await get(manager))?.canSend);
+    assert.doesNotMatch(String(await act(manager,sms)),/СМСЦ принял/);
+    assert.doesNotMatch(String(await act(manager,{...sms,recipient:'recipient'})),/СМСЦ принял/);
+    assert.equal(requests.length,0);
+  };
+  await db.query("UPDATE users SET phone=$1 WHERE id=4",[phone(8).slice(1)]);
+  await blocked();
+  await db.query("UPDATE users SET phone=$1 WHERE id=4",[phone(4).slice(1)]);
+  await db.query(`INSERT INTO users(id,name,password_hash,phone,referral_code,role)
+    VALUES(5,'Другой профиль','!',$1,'test5','breeder')`,[phone(4)]);
+  await blocked();
+  await db.query('DELETE FROM users WHERE id=5');
+  await db.query("INSERT INTO analytics_actions(subject,result,note) VALUES ('u4','stop','test')");
+  await blocked();
+  await db.query("DELETE FROM analytics_actions WHERE subject='u4'");
+  assert.equal((await get(manager)).canSend,true);
+  assert.match(await act(manager,sms),/СМСЦ принял/);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].body.get('phones'),phone(4).slice(1));
+  assert.equal(requests[0].body.get('mes'),'№112 '+x.data.url);
+  assert.equal((await db.query('SELECT 1 FROM verified_phones WHERE uid=4')).rows.length,0);
 });
 
 test('Сотрудник. SSR карточек № 112 и № 70 на телефоне и ПК без перехода к провайдеру',async t=>{
@@ -194,19 +308,22 @@ test('Сотрудник. SSR карточек № 112 и № 70 на телеф
         assert.equal(await pair.count(),1);
         return (await pair.locator('xpath=following-sibling::dd[1]').innerText()).replace(/\s+/g,' ');
       };
-      const paid=id===70;
-      assert.equal(await field('Статус оплаты'),paid?'Оплачено':'Не оплачен');
-      assert.equal(await field('Уже оплачено'),paid?'6 247,5 ₽':'0 ₽');
-      assert.equal(await field('Остаток'),paid?'0 ₽':'6 283,2 ₽');
-      assert.ok(await page.getByRole('button',{name:'Проверить оплату'}).isVisible());
-      assert.equal(await page.locator('[data-tbank-open]').count(),paid?0:1);
-      assert.equal(await page.locator('button[value="sms"]').count(),paid?0:1);
-      if(!paid){
+      const closed=id===70;
+      assert.equal(await field('Статус оплаты'),closed?'Банк не подтвердил оплату по ссылке':'Не оплачен');
+      // Bank status is read-only and must remain checkable after delivery.
+      assert.equal(await page.getByRole('button',{name:'Проверить оплату'}).isVisible(),true);
+      assert.equal(await page.locator('[data-tbank-open]').count(),closed?0:1);
+      assert.equal(await page.locator('button[value="sms"]').count(),closed?0:1);
+      if(closed){
+        assert.doesNotMatch(await page.innerText('body'),/Уже оплачено|Остаток|К оплате|Зачтено в 1С/);
+      }else{
+        assert.equal(await field('Уже оплачено'),'0 ₽');
+        assert.equal(await field('Остаток'),'6 283,2 ₽');
         assert.equal(await page.locator('[data-tbank-open]').getAttribute('href'),x.data.url);
-        const toggle=page.getByText('СМС со ссылкой',{exact:true});
+        const toggle=page.getByText('Отправить СМС',{exact:true});
         if(mobile)await toggle.tap();else await toggle.click();
         assert.ok(await page.getByText('Покупатель · …0004').isVisible());
-        assert.ok(await page.getByRole('button',{name:'Отправить СМС'}).isVisible());
+        assert.ok(await page.getByRole('button',{name:'Подтвердить отправку'}).isVisible());
       }
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }

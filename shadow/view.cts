@@ -155,12 +155,23 @@ function list({status,rows,total,page=1,pageSize=30,q='',token,manager=false,tri
 function fields(pairs: [name: string, value: unknown][]) {
   return pairs.filter(([,value])=>!missing(value)).map(([name,value])=>[name,String(value)]);
 }
+// Administrator-only accounting information. Never feed these fields back
+// into the acquiring balance, link eligibility or public order status.
+function accountingFields(u?: Row) {
+  if (!u || u.reason || ![u.paid,u.due,u.total].every(n=>number(n)&&Number.isSafeInteger(Number(n))) ||
+      Number(u.total)<=0 || Number(u.paid)<0 || Number(u.total)-Number(u.paid)!==Number(u.due))return [];
+  const at=u.checked_at||u.checkedAt;
+  return fields([['Данные 1С',at&&Number.isFinite(Date.parse(at))?time(at)+' МСК':'Последний снимок'],
+    ['Зачтено в 1С',rub(u.paid)],Number(u.due)<0?['Переплата в 1С',rub(-Number(u.due))]:['Остаток в 1С',rub(u.due)]]);
+}
 function settlement(row: Row,summary?:import('./staffOrder.mts').PaymentSummary) {
   const r = row.related || {}, u = r.ut_payment;
+  const online = row.order?.details?.payment === 'online';
   const attempts = items(r.payments);
-  if (!attempts.length && r.payment) attempts.push(r.payment);
+  if (!online && !attempts.length && r.payment) attempts.push(r.payment);
   return reactScreen('orderSettlement',{
-    totals:summary&&Number(u?.paid)===summary.paid&&Number(u?.due)===summary.due?[]:
+    totals:online?(u?.verified?[]:accountingFields(u)):
+      summary&&Number(u?.paid)===summary.paid&&Number(u?.due)===summary.due?[]:
       fields([['Зачтено в 1С',number(u?.paid)?rub(u.paid):null],['Остаток в 1С',number(u?.due)?rub(u.due):null]]),
     payments:attempts.map(p=>fields([['Платёж',p.bank_number],['Состояние',p.bank_state||p.state],
       ['Сумма',rub(p.amount_kopecks)],['Возвращено',number(p.refunded_kopecks)?rub(p.refunded_kopecks):null],
@@ -242,7 +253,7 @@ function invoicePanel(row: Row,history: Row[],diagnostic: boolean){
       ['Сумма скидок',rub(x.discountCents)],['НДС',rub(x.vatCents)],['Частичная оплата в счёте',x.partial?'Да':'Нет']]):undefined
   };
 }
-function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,bankEnabled=false,paymentMessage,paymentContext,paymentNonce}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; bankEnabled?:boolean; paymentContext?:import("./legacySettlement.cts").Context|undefined; paymentNonce?:string|undefined; paymentMessage?:string|undefined }) {
+function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,error,role,uid,staffEntry,canReadInstructions=false,canCheckPayment=false,paymentPreview=false,bankEnabled=false,paymentMessage,paymentContext,paymentNonce}: { row: OrderRow; original?: OrderRow; snapshot: Snapshot; edit: Row; history?: Row[]; diagnostic: boolean; token: string; error?: string; role: string; uid: number; staffEntry: Row; canReadInstructions?: boolean; canCheckPayment?:boolean; paymentPreview?:boolean; bankEnabled?:boolean; paymentContext?:import("./legacySettlement.cts").Context|undefined; paymentNonce?:string|undefined; paymentMessage?:string|undefined }) {
   const info=staffEntry||require('./staffOrder.mts').project({row,origin:'site',lines:items(row.order.items),number:String(row.id),ref:String(row.id),total:netCents(row.order)});
   const admin=role==='admin'||!role,restricted=!admin;
   const o = row.order;
@@ -269,8 +280,9 @@ function detail({row,original=row,snapshot,edit,history=[],diagnostic,token,erro
       ['Маршрут',!hidden&&(d.route||d.delivery?.route)],['Заметка менеджера',!hidden&&!restricted&&o.manager_note]],
     goods:a?.goods,fee:a?.fee,price:[['Списано баллов',Number(o.points_used)?o.points_used:null],
       ['В том числе повторный выезд',number(d.redeliveryCents)?rub(d.redeliveryCents):null]],
-    payment:canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage,paymentContext,paymentNonce),
-    settlement:!restricted&&settlement(row,info.paymentSummary),below:!restricted&&reactScreen('orderReview',{
+    payment:paymentPreview&&!hidden&&d.payment==='online'?reactScreen('paymentPanel',{staff:true,preview:true}):
+      canCheckPayment&&!edit?.local&&!hidden&&require('./staffPayments.cts').imported(original,info.total,token,bankEnabled,paymentMessage,paymentContext,paymentNonce),
+    settlement:!restricted&&settlement(d.payment==='online'?original:row,info.paymentSummary),below:!restricted&&reactScreen('orderReview',{
       bill:invoicePanel(original,history,diagnostic),open:!!(original.different||original.failed||original.pending),
       review:comparison(original,edit?.local),draft:row.training===true&&!edit&&experiment(row,token,error)
     })
@@ -413,7 +425,7 @@ function cjm({report,status,token,role,stock,snapshot}: { report: Row; status: R
   return frame(title,reactScreen('checks',{title,training:status.training===true,sources,report:report&&reportProps(report,status)}),
     token,status.training===false,role);
 }
-const helpers={html,reactScreen,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,frame,rub,time,orderStage,statusNames,header,auditBadge,buyerOf};
+const helpers={html,reactScreen,accountingFields,filterAdmin,discountAdmin,staffTasks,customerHistory,staffHeaders,staffOrderRow,productThumb,staffList,historyControls,catalogSearch,catalogSuggestions,accountScreen,accessScreen,applicationPicker,favicon,phoneMask,frame,rub,time,orderStage,statusNames,header,auditBadge,buyerOf};
 function catalog(options: Row){
   const {token,canCreate,role,catalogNonce}=options;
   const storefront=require('./storefront.mts');

@@ -138,6 +138,18 @@ test('Логистика на ПК и телефоне работает с ло�
   await p.fill('#da-lookup [name=query]','Рязань');
   await p.click('#da-suggestions button');
   assert.equal(await p.inputValue('#da-lookup [name=query]'),'Рязань, Ленина, 5');
+  const query=p.locator('#da-lookup [name=query]');
+  await query.focus();
+  await query.evaluate(el=>{
+    el.value='г. Рязань, ул. Ленина д. 5';
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  await p.waitForSelector('#da-suggestions button');
+  await query.blur();
+  await p.waitForSelector('#da-suggestions',{state:'hidden'});
+  await query.focus();
+  await p.click('#da-suggestions button');
+  assert.equal(await query.inputValue(),'Рязань, Ленина, 5');
   for(const point of ['55.75, 37.61','55.75, 37.29']){
     await p.fill('#da-lookup [name=query]',point);
     await p.click('#da-lookup button[type=submit]');

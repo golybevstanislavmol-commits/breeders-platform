@@ -6,7 +6,7 @@ import { order as assignedOrder, type AssignmentIndex, type Client } from './sta
 import { orderStatus, ORDER_STATUS } from '../src/orderStatus.js';
 import { paymentLabel } from '../src/paymentMethods.js';
 import { amounts } from './amount.mts';
-import { confirmedCapture, recent } from './legacyBank.mts';
+import { recent, type LegacyOrder } from './legacyBank.mts';
 import { validDay } from '../src/delivery/runs.js';
 import { toHouse } from '../src/delivery/geo.js';
 import warehouseLabel from '../src/warehouseLabel.js';
@@ -39,14 +39,14 @@ type Row = {
   ut?: { number?: string; deliveryDate?: string; deliveryAddress?: string } | null;
   related?: {
     buyer?: Client & { stopped?: boolean; unavailable?: boolean };
-    ut?: { ref?: string; number?: string; state?: string; shipment?: { warning?: boolean; uncertain?: boolean } };
+    ut?: { ref?: string; number?: string; state?: string; closed?: boolean; shipment?: { warning?: boolean; uncertain?: boolean } };
     payment?: { state?: string; edit_revision?: number | null; amount_kopecks?: StoredAmount };
-    payments?: readonly { bank_state?: string }[];
+    payments?: NonNullable<NonNullable<LegacyOrder['related']>['payments']>;
     ut_payment?: { total?: StoredAmount; paid?: StoredAmount; due?: StoredAmount; state?: string;
-      ref?: string; checked_at?: string; stale?: boolean; verified?: boolean; reason?: string; bank?: string };
+      ref?: string; checked_at?: string; stale?: boolean; verified?: boolean; reason?: string; bank?: string; closed?: boolean };
   };
 };
-export type PaymentSnapshot = { total: number; paid: number; due: number; checkedAt: string };
+export type PaymentSnapshot = { source?: 'bank' | 'onec'; total: number; paid: number; due: number; checkedAt: string };
 export type Entry = {
   origin: 'site' | 'archive' | 'draft' | 'v2'; ref: string; number?: string; path?: string;
   pricing?: boolean; pendingPrice?: boolean; channel?: string; date?: string; total?: number | null;
@@ -192,10 +192,47 @@ export function v2Balance(total: number | null | undefined, snapshot: PaymentSna
   if (snapshot.total !== total || !Number.isFinite(age) || age < -5000) return;
   return amountsDue(total, snapshot.paid, snapshot.due, snapshot.checkedAt, age > 300000);
 }
+const unknown = { pay: 'Нет данных' };
+const closedPending = { pay: 'Банк не подтвердил оплату по ссылке' };
+
+// Legacy payment checks are aggregate values which may include 1C entries.
+// Only an acquiring response or the exact recorded bank attempt is evidence.
+function linkedPayment(r: Row, total: Entry['total']): Settlement {
+  const o = r.order!, related = r.related;
+  const p: NonNullable<Row['related']>['ut_payment'] = related?.ut_payment?.verified ? related.ut_payment : recent(r, total);
+  if (p?.verified && p.stale === false && p.bank) {
+    if (p.total !== total || p.reason || typeof p.paid !== 'number' || typeof p.due !== 'number') return review;
+    const amount = amountsDue(total, p.paid, p.due, p.checked_at);
+    if (!amount || p.state !== amount.state) return review;
+    const reversal = from(reversals, p.bank);
+    if (reversal) return { pay: reversal };
+    if (p.bank === 'expired') return { pay: linkedStates.expired };
+    if (p.bank === 'pending' && p.closed) return closedPending;
+    if (p.bank === 'pending' && amount.state === 'unpaid' || p.bank === 'paid' && p.due <= 0)
+      return { pay: paidStates[amount.state], paymentSummary: amount.paymentSummary };
+    return review;
+  }
+  const rows = related?.payments;
+  if (!rows?.length) return related?.payment ? review : unknown;
+  const attempt = rows[0]!;
+  if (rows.length !== 1 || !total || !guid(attempt.bank_id) || !attempt.bank_number ||
+      String(attempt.order_id) !== String(r.id) || attempt.edit_revision == null || attempt.edit_revision !== o.edit_revision ||
+      attempt.failed_at || attempt.refused || attempt.method_changed || attempt.invalidated_at ||
+      Number(attempt.amount_kopecks) !== total || Number(attempt.total_kopecks ?? total) !== total ||
+      Number(attempt.credit_kopecks ?? 0) !== 0) return review;
+  if (attempt.bank_state === 'paid')
+    return attempt.closed_at && attempt.paid_at && Number(attempt.refunded_kopecks) === 0 ? paidInFull(total) : review;
+  if (attempt.bank_state === 'pending' && (attempt.closed_at || attempt.paid_at || orderStatus(o) === 'delivered' || related?.ut?.closed)) return closedPending;
+  return { pay: from(linkedStates, attempt.bank_state) || paidStates.review };
+}
+export function archivedLink(e: Entry) {
+  const d = e.order?.details;
+  return e.origin === 'archive' && (d?.payment === 'online' || /^(?:оплата )?по ссылке$/u.test(norm(d?.paymentLabel)));
+}
 function settlement(e: Entry, provisional: boolean): Settlement {
-  const unknown = { pay: 'Нет данных' };
   if (e.origin === 'draft') return { pay: 'Не запрошена' };
   if (e.origin === 'archive') {
+    if (archivedLink(e)) return { pay: 'Нет данных банка' };
     const p = e.order?.payment;
     const pay = from(paidStates, p?.state);
     if (!p || !pay) return unknown;
@@ -208,6 +245,17 @@ function settlement(e: Entry, provisional: boolean): Settlement {
   if (e.origin === 'v2') {
     const reason = e.paymentReason, snapshot = e.paymentSnapshot;
     const pay = from(bankStates, reason);
+    if (e.row?.order?.details?.payment === 'online') {
+      if (snapshot?.source !== 'bank') {
+        if (reason === 'bank_paid' || reason === 'settled_in_onec' || reason === 'overpaid_in_onec') return review;
+        return pay ? { pay } : unknown;
+      }
+      const amount = !provisional && v2Balance(e.total, snapshot);
+      if (!amount || reason === 'bank_review' || reason === 'bank_paid' && snapshot.due > 0 ||
+          reason !== 'bank_paid' && snapshot.due <= 0 || !reason?.startsWith('bank_')) return review;
+      const status = amount.state === 'unpaid' && pay ? pay : paidStates[amount.state];
+      return { pay: status, paymentSummary: { ...amount.paymentSummary, previous: false } };
+    }
     const amount = !provisional && snapshot && v2Balance(e.total, snapshot);
     if (amount && amount.state === 'extra') return { pay: paidStates.extra, paymentSummary: amount.paymentSummary };
     if (reason === 'bank_paid' || reason === 'settled_in_onec') return provisional ? review : paidInFull(e.total);
@@ -217,12 +265,9 @@ function settlement(e: Entry, provisional: boolean): Settlement {
     return { pay: reason === 'bank_review' ? paidStates.review : status, paymentSummary: amount.paymentSummary };
   }
   const r = e.row, related = r?.related || {}, o = r?.order || {}, bank = related.payment;
-  const p: NonNullable<Row['related']>['ut_payment'] = related.ut_payment?.verified ? related.ut_payment :
-    (r && recent(r,e.total)) ?? related.ut_payment;
   if (o.details?.payment_review) return review;
-  const liveBank = p?.verified && p.stale === false ? p.bank : undefined;
-  // A link, a posted invoice and a delivered order alone never prove payment.
-  if (!liveBank && !provisional && r && confirmedCapture(r, e.total)) return paidInFull(e.total);
+  if (r && o.details?.payment === 'online') return provisional ? review : linkedPayment(r, e.total);
+  const p = related.ut_payment;
   if (p) {
     if (provisional || !r || p.reason || !p.ref || !related.ut?.ref ||
         String(p.ref).toLowerCase() !== String(related.ut.ref).toLowerCase() ||
@@ -234,21 +279,10 @@ function settlement(e: Entry, provisional: boolean): Settlement {
     if (!p.verified && !previous && !currentBalance(r)) return review;
     const amount = amountsDue(e.total, Number(p.paid), Number(p.due), p.checked_at, previous);
     if (!amount || p.state !== amount.state) return review;
-    // A refund can post after the imported capture. The original 1C amount
-    // gives neither the refunded amount nor permission to pay again.
-    const reversal = from(reversals, liveBank);
-    if (reversal) return { pay: reversal };
-    if (liveBank === 'paid' && amount.state === 'unpaid') return paidInFull(e.total);
-    if (amount.paymentSummary.due > 0 && (liveBank === 'paid' || liveBank === 'review' ||
-        bank?.state === 'paid' || related.payments?.some(a => a.bank_state === 'paid'))) return review;
-    const pay = amount.state === 'unpaid' && liveBank === 'expired' ? linkedStates.expired : paidStates[amount.state];
-    return { pay: previous ? paidStates.review : pay, paymentSummary: amount.paymentSummary };
+    if (amount.paymentSummary.due > 0 && (bank?.state === 'paid' || related.payments?.some(a => a.bank_state === 'paid'))) return review;
+    return { pay: previous ? paidStates.review : paidStates[amount.state], paymentSummary: amount.paymentSummary };
   }
-  if (!bank) return unknown;
-  if (provisional || o.details?.payment !== 'online' || bank.edit_revision == null || bank.edit_revision !== o.edit_revision ||
-    bank.amount_kopecks == null || Number(bank.amount_kopecks) !== e.total) return review;
-  if (bank.state === 'paid') return paidInFull(e.total);
-  return { pay: from(linkedStates, bank.state) || paidStates.review };
+  return bank ? review : unknown;
 }
 function stage(e: Entry) {
   if (e.pricing) return { status: e.statusLabel, tone: e.pendingPrice ? 'new' : 'confirmed', active: true };

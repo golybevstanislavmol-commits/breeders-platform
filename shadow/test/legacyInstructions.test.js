@@ -127,22 +127,21 @@ test('БД. Доступ к инструкциям и действиям ста�
     }
     assert.equal(await check(5,true),false);
     const api=require('../staffPayments.cts');
-    const {confirmedCapture,reflected}=require('../legacyBank.mts');
-    row.related.ut_payment={ref,total,paid:total,due:0,stale:true,state:'paid'};
-    assert.equal(confirmedCapture(row,total),true);
-    assert.equal(reflected(row,total),true);
-    const render=()=>detail({row,role:'manager',canCheckPayment:true,bankEnabled:true,token:'test'});
-    assert.match(render(),/Оплачено/);
-    assert.match(render(),/Проверить оплату/);
-    assert.doesNotMatch(render(),/ждём отражения|Открыть оплату|СМС со ссылкой/);
-    Object.assign(row.related.ut_payment,{state:'unpaid',paid:0,due:total});
-    assert.equal(confirmedCapture(row,total),true);
-    assert.equal(reflected(row,total),false);
-    assert.match(render(),/Банк подтвердил, ждём отражения в 1С/);
-    assert.match(render(),/Оплачено/);
-    Object.assign(row.related.ut_payment,{state:'partial',paid:10,due:total-10});
-    assert.equal(confirmedCapture(row,total),false);
-    assert.match(render(),/На проверке/);
+    const render=(role='manager')=>detail({row,role,canCheckPayment:true,bankEnabled:true,token:'test'});
+    const preview=detail({row,role:'manager',paymentPreview:true,token:'test'});
+    assert.match(preview,/В режиме «Войти как»/);
+    assert.doesNotMatch(preview,/data-tbank-|Проверить оплату|Отправить СМС/);
+    for(const [state,paid] of [['paid',total],['unpaid',0],['partial',10],['extra',total+1]]){
+      row.related.ut_payment={ref,total,paid,due:total-paid,stale:true,state};
+      const body=render();
+      assert.match(body,/Оплачено/);
+      assert.match(body,/Проверить оплату/);
+      assert.doesNotMatch(body,/ждём отражения|Открыть оплату|Отправить СМС|Зачтено в 1С|Остаток в 1С|Переплата в 1С/);
+      const admin=render('admin');
+      assert.match(admin,/Оплачено/);
+      assert.match(admin,/Зачтено в 1С/);
+      assert.match(admin,paid>total?/Переплата в 1С/:/Остаток в 1С/);
+    }
     Object.assign(row.related.ut_payment,{state:'paid',paid:total,due:0});
     let calls=0;
     const service={ready:true,checkImported:async attempt=>{

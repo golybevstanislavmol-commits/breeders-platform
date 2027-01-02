@@ -497,6 +497,27 @@ async function checkAddresses(page,client){
   assert.ok(!(await row.textContent()).includes(saved.intercom));
   await row.click();
   assert.deepEqual(await read(),saved);
+  const pasted='г. Москва, Варшавское шоссе д. 94';
+  const full=by('#df-full-address');
+  const house={city:'Москва',street:'Варшавское шоссе, 94',hasHouse:true};
+  const provider=async route=>{
+    const data=new URLSearchParams(route.request().postData());
+    assert.equal(data.get('city'),'');
+    assert.equal(data.get('street'),pasted);
+    await route.fulfill({json:{choices:[house]}});
+  };
+  await page.route('**'+base+'/addresses/suggest',provider);
+  await full.focus();
+  await full.evaluate((el,text)=>{
+    el.value=text;
+    el.dispatchEvent(new Event('change',{bubbles:true}));
+  },pasted);
+  assert.equal(await full.evaluate(el=>el.checkValidity()),false);
+  await by('#dc-address-suggestions [role=option]').filter({hasText:house.street}).click();
+  assert.equal(await full.evaluate(el=>el.checkValidity()),true);
+  assert.equal(await full.inputValue(),'');
+  assert.deepEqual(await read(),{city:house.city,street:house.street,flat:'',entrance:'',floor:'',intercom:''});
+  await page.unroute('**'+base+'/addresses/suggest',provider);
   const hint=page.waitForRequest(req=>req.url().endsWith('/addresses/suggest'));
   await by('#df-full-address').fill(draft.city+', '+draft.street+', кв. 21, подъезд 3, этаж 7, домофон 88772');
   const query=new URLSearchParams((await hint).postData());

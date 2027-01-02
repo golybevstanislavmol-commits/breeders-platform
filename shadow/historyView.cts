@@ -1,9 +1,9 @@
 'use strict';
 import type { Row, Session, Snapshot, Client, HistoryEntry, HistoryIndex, HistoryService, Handler } from './serverTypes.cts';
-const {html,frame,phoneMask,reactScreen,time,rub,historyControls}=require('./view.cts').helpers;
+const {html,frame,phoneMask,reactScreen,time,rub,historyControls,accountingFields}=require('./view.cts').helpers;
 const {stats,project,phoneSet}=require('./history.cts');
 const roles: typeof import('./roles.mts')=require('./roles.mts');
-const {path,number}=require('./staffOrder.mts');
+const {path,number,archivedLink}=require('./staffOrder.mts');
 const label=(e: Row)=>e.automatic?'Связан по телефону':e.uid?'Связан с профилем':e.decided?'Отдельно':
   e.choice?'Данные изменились':e.needsReview?'Ждёт проверки':'Без профиля';
 const total=(e: Row)=>e.total==null&&e.order?.currency?e.order.total+' '+e.order.currency:rub(e.total);
@@ -94,8 +94,11 @@ function archive(e: HistoryEntry,index: HistoryIndex,session: Session,q: string,
       matches:q?index.search(q).map((u: Client)=>({person:identity(u),href:card.repeatUrl(e.ref,'u'+u.id)})):[]}
   });
   const extra=(props: Row)=>reactScreen('historyExtra',props);
+  const p=admin&&archivedLink(e)&&o.payment;
+  const accounting=p&&p.paid!=null&&p.due!=null?accountingFields({total:e.total,
+    paid:Math.round(p.paid*100),due:Math.round(p.due*100),checkedAt:p.checkedAt}):[];
   return card.render(receipt,{
-    staff:true,snapshot,items:project(e).items,actions,amount:total(e),
+    staff:true,snapshot,items:project(e).items,actions,amount:total(e),processing:accounting,
     notices:admin&&e.duplicate&&extra({duplicate:e.duplicate}),
     extra:extra({label:admin&&(subject?.startsWith('c')?'Гостевая карточка':label(e)),shared:!!o.shared}),
     customer:[['Другие телефоны',join(o.phones.filter((p: string)=>p!==receipt.phone))]],

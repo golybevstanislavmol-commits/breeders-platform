@@ -49,6 +49,9 @@ test('Общая история отдела включает доступные
           (102,'KM-000102',repeat('b',64),$2,'00УТ-000124','review')`,[doc,randomUUID()]);
   await db.query(`INSERT INTO v2.queue(order_id,target,state,job_key,reason) VALUES
     (101,'bank','done','bank/101','bank_paid'),(101,'onec','done','onec/101',NULL)`);
+  await db.query('ALTER TABLE v2.queue ADD COLUMN IF NOT EXISTS payment_snapshot jsonb');
+  await db.query("UPDATE v2.queue SET payment_snapshot=$1 WHERE order_id=101 AND target='bank'",
+    [{source:'bank',total:10035,paid:10035,due:0,checkedAt:new Date()}]);
   const archive={id:7,num:'00УТ-000123',ref:doc,date:'2026-11-30T08:00:00Z',posted:true,status:'Закрыт',
     phones:[phone(4)],primary:phone(4),total:100.35,currency:'руб.',lines:[{qty:1,name:'Корм',sku:'123'}]};
   const index=compile({orders:[archive,{...archive,id:8,ref:randomUUID()}],contacts:[],managers:[],

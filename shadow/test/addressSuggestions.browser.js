@@ -109,13 +109,15 @@ test('Присоединение React сохраняет начатый вво�
       env:{SHADOW_YANDEX_SUGGEST_KEY:'mock',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-test.up.railway.app'},
       request:async url=>{
         requests.push(new URL(url).searchParams.get('text'));
-        const parts=[['COUNTRY','Россия'],['PROVINCE','Московская область'],['LOCALITY','Домодедово'],
-          ['LOCALITY','деревня Ляхово'],['HOUSE','22']];
+        const parts=requests.at(-1).includes('Варшавское')?
+          [['COUNTRY','Россия'],['LOCALITY','Москва'],['STREET','Варшавское шоссе'],['HOUSE','94']]:
+          [['COUNTRY','Россия'],['PROVINCE','Московская область'],['LOCALITY','Домодедово'],
+            ['LOCALITY','деревня Ляхово'],['HOUSE','22']];
         return Response.json({results:[{tags:['house'],
           address:{component:parts.map(([type,name])=>({kind:[type],name}))}}]});
       }
     });
-    await page.exposeFunction('villageHints',parts=>hints(parts,{session:{},interactive:true}));
+    await page.exposeFunction('localHints',parts=>hints(parts,{session:{},interactive:true}));
     await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1">'+html);
     const initial='Москва, ул. Мира, 12, кв. 5, домофон 123';
     const input=page.locator('#df-full-address');
@@ -133,8 +135,8 @@ test('Присоединение React сохраняет начатый вво�
         offline:line.offline,
         async search(_input,_signal,parts){
           window.sent=parts;
-          if(parts.street==='ляхово 22'){
-            const {choices,offline}=await window.villageHints(parts);
+          if(parts.street==='ляхово 22'||parts.street.includes('Варшавское')){
+            const {choices,offline}=await window.localHints(parts);
             return {suggestions:choices,offline};
           }
           throw Error('offline');
@@ -169,6 +171,44 @@ test('Присоединение React сохраняет начатый вво�
     assert.equal(await page.locator('[name=flat]').inputValue(),'7');
     assert.equal(await page.locator('form[data-shop]').evaluate(form=>new FormData(form).get('city')),
       'Московская область, Домодедово, деревня Ляхово');
+    const street=page.locator('[name=street]');
+    await page.locator('[name=city]').fill('Москва');
+    await street.fill('проспект Мира, 188Бк3');
+    const pasted='г. Москва, Варшавское шоссе д. 94';
+    const house=option.filter({hasText:'Варшавское шоссе, 94'});
+    await input.focus();
+    await input.evaluate((el,value)=>{
+      el.value=value;
+      el.dispatchEvent(new InputEvent('input',{inputType:'insertFromPaste',bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    },pasted);
+    await house.waitFor();
+    assert.equal(await input.evaluate(el=>el.validity.customError),true);
+    assert.equal(await street.inputValue(),'проспект Мира, 188Бк3');
+    await input.blur();
+    assert.equal(await house.isVisible(),false);
+    await input.focus();
+    await house.waitFor();
+    assert.deepEqual(requests.slice(1),Array(2).fill('Москва, Варшавское шоссе д. 94'));
+    if(mobile)await house.tap();else await house.click();
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await street.inputValue(),'Варшавское шоссе, 94');
+    const data=await page.locator('form[data-shop]').evaluate(form=>Object.fromEntries(new FormData(form)));
+    assert.equal(data.city,'Москва');
+    assert.equal(data.street,'Варшавское шоссе, 94');
+    assert.equal(data.flat,'');
+    assert.equal(data.intercom,'');
+    await input.focus();
+    await input.evaluate((el,value)=>{
+      el.value=value;
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    },pasted);
+    assert.equal(await input.evaluate(el=>el.validity.customError),true);
+    await house.waitFor();
+    await street.fill('Варшавское шоссе, 94к2');
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await input.evaluate(el=>el.validity.valid),true);
+    assert.equal(await street.inputValue(),'Варшавское шоссе, 94к2');
     assert.deepEqual(errors,[]);
   });
 });

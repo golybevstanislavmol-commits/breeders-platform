@@ -11,17 +11,16 @@ type SummaryRow=Pick<Order,'id'|'number'|'channel'|'checkout_key'|'created_at'|'
   exchange_state:QueueState;exchange_reason:string|null;payment_reason:string|null;
   count?:number;doc_ref?:string;doc_number?:string;payment_snapshot?:PaymentSnapshot|null;
 };
-type ReceiptRow=SummaryRow&Pick<Order,'user_id'|'kind'|'goods_cents'|'items'|'details'>&{can_act:boolean};
+type ReceiptRow=SummaryRow&Pick<Order,'user_id'|'kind'|'goods_cents'|'items'|'details'>&{can_act:boolean;onec_snapshot?:PaymentSnapshot|null};
 type HistoryRow=SummaryRow&Pick<Order,'user_id'|'kind'>&{
   details:Partial<Order['details']>;lines:Pick<OrderLine,'id'|'name'|'sku'|'qty'|'pack'|'unit'>[];
 };
 type PublicItem=Pick<OrderLine,'name'|'sku'|'qty'|'pack'|'unit'>;
 type ChangeModel=Awaited<ReturnType<import('./v2Changes.cts').Module['inspect']>>;
 type PaymentBank=(Pick<Bank,'offer'>&Partial<Pick<Bank,'staffState'>>)|null|undefined;
-type PaymentStatus=Awaited<ReturnType<Bank['staffState']>>;
 
 
-const {frame,reactScreen,rub,time,statusNames}=require('./view.cts').helpers;
+const {frame,reactScreen,rub,time,statusNames,accountingFields}=require('./view.cts').helpers;
 const roles:typeof import('./roles.mts')=require('./roles.mts');
 const access:Access=require('./liveAccess.cts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
@@ -178,12 +177,13 @@ async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
      !['new','confirmed','warehouse','to_ship','prepared'].includes(row.status))return null;
   // A request may straddle a balance change. Never pair a previously read
   // receipt with a later link for a different amount or a settled order.
-  if (row.payment_reason && !['bank_pending','bank_check'].includes(row.payment_reason))return null;
   const snapshot=row.payment_snapshot;
-  const current=snapshot&&(require('./staffOrder.mts') as typeof import('./staffOrder.mts')).v2Balance(Number(row.total_cents),snapshot);
-  if(snapshot&&(!current||current.paymentSummary.due<=0))return null;
+  if(snapshot?.source!=='bank'||!['bank_pending','bank_check'].includes(row.payment_reason??''))return null;
+  const current=(require('./staffOrder.mts') as typeof import('./staffOrder.mts')).v2Balance(Number(row.total_cents),snapshot);
+  if(!current||current.paymentSummary.due<=0)return null;
+  // The bank adapter verifies freshness against its polling interval.
   const offer=await bank.offer(db,row.id);
-  if(!offer||current&&current.paymentSummary.due!==offer.amount||typeof offer.url!=='string'||!paymentLink(offer.url,env)||
+  if(!offer||current.paymentSummary.due!==offer.amount||typeof offer.url!=='string'||!paymentLink(offer.url,env)||
     !Number.isSafeInteger(offer.paid)||offer.paid<0||!Number.isSafeInteger(offer.amount)||offer.amount<=0||
     offer.total!==Number(row.total_cents)||offer.total!==offer.amount+offer.paid||
     !Number.isSafeInteger(offer.expiresAt)||offer.expiresAt<=Date.now())return null;
@@ -196,7 +196,7 @@ function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,control
   return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),staff,nonce,controls});
 }
 function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|false|null,nonce:string|undefined,
-  changes:ChangeModel|false,{index,session,snapshot}:ReceiptContext={},status?:PaymentStatus,controls?:object):string{
+  changes:ChangeModel|false,{index,session,snapshot}:ReceiptContext={},controls?:object,preview=false):string{
   const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;
   const entry:Entry=require('./staffHistory.cts').entry(index||{cards:new Map()},{
     ...row,details:{...d,version:2,feeCents:o.fee_cents},lines:row.items
@@ -220,8 +220,8 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
     actions=buyer.actions(session,order,snapshot);
     items=buyer.items(order,snapshot).map((item:PublicItem,i:number)=>({...item,supply:row.items[i]!.supply}));
   }
-  const awaiting=who.staff&&row.payment_reason==='bank_paid'&&p.paymentSummary?.due===0&&status?.state==='paid'&&!status.reflected;
-  const settled=awaiting?require('./staffPayments.cts').waiting:who.role==='admin'&&status?.reflected?'Зачтена в 1С':null;
+  const accounting=who.role==='admin'&&d.payment==='online'?accountingFields(row.onec_snapshot??
+    (row.payment_snapshot?.source!=='bank'?row.payment_snapshot:undefined)):[];
   // The active panel already shows these amounts beside its expiry.
   const body=card.render({...p,address:address||p.address,paymentSummary:offer?undefined:p.paymentSummary},{
     staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
@@ -233,12 +233,13 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
       ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
       ['Сверка оплаты',who.role==='admin'&&row.exchange_state==='done'&&row.exchange_reason&&
         (holdReasons[row.exchange_reason]||'Нужна повторная проверка документов 1С.')],
-      ['Маршрут',!pickup&&d.route]],instructions:who.staff&&row.can_act&&d.onecNotes,
+      ['Маршрут',!pickup&&d.route],...accounting],instructions:who.staff&&row.can_act&&d.onecNotes,
     goods:Number(row.goods_cents),fee:o.fee_cents,
-    settlement:({bank_paid:settled,settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
+    settlement:({settled_in_onec:d.payment!=='online'&&who.role==='admin'&&'Зачтена в 1С',
       bank_repricing:'Старая ссылка недоступна. Ждём подтверждения банка для расчёта доплаты.',
       awaiting_reconciliation:'Ссылка появится после согласования'} as Record<string,string|false>)[row.payment_reason??''],
-    payment:!hidden&&(offer||controls)&&paymentPanel(offer,who.staff,nonce,controls)
+    payment:!hidden&&(preview&&d.payment==='online'?reactScreen('paymentPanel',{preview:true,staff:who.staff}):
+      (offer||controls)&&paymentPanel(offer,who.staff,nonce,controls))
   });
   return frame(title,body,token,false,who.role,session?require('./shop.cts').navigation(session,snapshot,o.path,nonce):0,who.staff?'orders':'purchases');
 }
@@ -256,18 +257,21 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
     const documents=await documentsAvailable(db);
     const {rows:[row]}=await db.query<ReceiptRow>(`SELECT ${projection},o.user_id,o.kind,o.goods_cents,o.items,o.details,q.reason AS exchange_reason,
       ${who.staff?ownerSQL(who):'true'} AS can_act
+      ${who.role==='admin'?",to_jsonb(bq)->'onec_snapshot' AS onec_snapshot":''}
       ${documents?',doc.ref AS doc_ref,doc.number AS doc_number':''}
       ${ordersWithExchange} ${documents?docJoin:''}
       WHERE ${readable(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
-    const offer=row.can_act&&await payment(db,row,bank,env);
+    const offer=!scope.admin&&row.can_act&&await payment(db,row,bank,env);
     const canCheck=who.staff&&row.can_act&&!scope.admin&&row.details.payment==='online'&&token&&bank?.staffState;
     const paymentStatus=canCheck?await canCheck(db,row.id):undefined;
-    const canSend=!!(canCheck&&offer&&await (require('./staffPaymentSms.cts') as import('./staffPaymentSms.cts').Module).eligibleBuyer(db,row.user_id,row.details));
-    const controls=canCheck&&require('./staffPayments.cts').controls(env,key,token,row.details,offer,paymentStatus,ctx?.paymentMessage,canSend);
+    const sms:import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
+    const canSend=!!(canCheck&&offer&&await sms.eligibleBuyer(db,row.user_id,row.details));
+    const canSendRecipient=canSend&&await sms.eligibleRecipient(db,row.details);
+    const controls=canCheck&&require('./staffPayments.cts').controls(env,key,token,row.details,offer,paymentStatus,ctx?.paymentMessage,canSend,canSendRecipient);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx,paymentStatus,controls)};
+    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx,controls,!!scope.admin)};
   });
 }
 const api={receipt,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};

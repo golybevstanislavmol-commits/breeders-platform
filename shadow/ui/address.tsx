@@ -160,20 +160,30 @@ function AddressLine({ form, fields, refresh, ref }: Paste) {
     const events = new AbortController();
     const { signal } = events;
     const reset = () => setMessage('');
-    for (const key of ['city', 'street']) field(form, key)?.addEventListener('input', () => {
+    const manual = (event: Event) => {
       if (input.current?.value) clear();
-      else reset();
-    }, { signal });
-    input.current!.addEventListener('change', () => { if (!input.current?.value) reset(); }, { signal });
+      else if (event.type === 'input') reset();
+    };
+    for (const key of ['city', 'street']) {
+      field(form, key)?.addEventListener('input', manual, { signal });
+      field(form, key)?.addEventListener('change', manual, { signal });
+    }
+    // The browser can autofill a new address without an input event. Do
+    // not allow the previous street to be submitted until the user chooses
+    // a suggestion, confirms with Enter or edits the separate fields.
+    const box = input.current!;
+    const validate = () => {
+      validatePaste(box);
+      reset();
+    };
+    box.addEventListener('input', validate, { signal });
+    box.addEventListener('change', validate, { signal });
+    box.addEventListener('focus', () => validatePaste(box), { signal });
     return () => events.abort();
   }, [form]);
   useLayoutEffect(() => { if (message) enter(note.current); }, [message]);
   return <AddressPaste {...{ message, note, offline }} input={{
     ref: input,
-    onInput(event) {
-      validatePaste(event.currentTarget);
-      setMessage('');
-    },
     onKeyDownCapture(event) {
       if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.currentTarget.hasAttribute('aria-activedescendant')) return;
       event.preventDefault();

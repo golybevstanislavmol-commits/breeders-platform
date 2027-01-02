@@ -71,10 +71,10 @@ test('Независимая оплата V2 и восстановление б�
     await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
       VALUES($1,'bank',$2,'held','awaiting_reconciliation'),($1,'onec',$3,$4,NULL)`,[id,'bank/'+km,'onec/'+km,onec]);
     const doc={external:km,ref,number:'00УТ-'+id,version:'A',posted:true,covered:true,currency:'643',
-      total:10030,paid:1000,due:9030,invoice:{ref:randomUUID(),posted:true,total:10030,version:'invoice-A'}};
+      total:10030,invoice:{ref:randomUUID(),posted:true,total:10030,version:'invoice-A'}};
     orders.set(id,doc);return doc;
   };
-  let patch={},registerReply,reply={},bankId=randomUUID(),failVerify=false;
+  let patch={},retiredMismatch=false,registerReply,reply={},bankId=randomUUID(),failVerify=false;
   const verify=async(client,order)=>{
     assert.equal(client,db);assert.equal(tx,false);
     checks.push(order.id);
@@ -95,7 +95,7 @@ test('Независимая оплата V2 и восстановление б�
     if(body.orderId){
       const old=await one('SELECT * FROM v2.bank_retired WHERE bank_id=$1 AND captured',[body.orderId]);
       if(old)return {ok:true,status:200,json:async()=>({errorCode:'0',orderStatus:2,actionCode:0,orderId:body.orderId,
-        orderNumber:old.bank_number,amount:Number(old.amount_cents),currency:'643',
+        orderNumber:retiredMismatch?"other":old.bank_number,amount:Number(old.amount_cents),currency:'643',
         paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:Number(old.amount_cents),refundedAmount:0}})};
     }
     const payment=await one('SELECT * FROM v2.bank_payments WHERE bank_number=$1 OR bank_id=$2',
@@ -117,15 +117,15 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(calls.length,0);
   });
   const doc=await insert(104,{buyer_phone:'+79000001234',recipientPhone:'+79000005678'});
-  await t.test('До получения свежего документа 1С и подтверждения остатка запуск невозможен',async()=>{
+  await t.test('До проверки счёта, суммы заказа и отгрузки регистрация невозможна',async()=>{
     await ledger.heartbeat(db,'bank',true);
     assert.equal((await bank.tick(db)).state,'idle');
     await ledger.heartbeat(db,'onec',true);
     assert.equal((await bank.pollDue(db)).state,'idle');
     assert.equal(checks.length,0);
     for(const changes of [{external:'KM-000001'},{covered:false},{posted:false},{closed:true},{deleted:true},
-      {version:''},{ref:'invalid'},{checkedAt:new Date(0)},{currency:'USD'},{total:10100},{paid:-1},
-      {paid:10031,due:0},{due:9031},{invoice:{...doc.invoice,posted:false}},{invoice:{...doc.invoice,total:9030}}]){
+      {version:''},{ref:'invalid'},{checkedAt:new Date(0)},{currency:'USD'},{total:10100},
+      {invoice:{...doc.invoice,posted:false}},{invoice:{...doc.invoice,total:9030}}]){
       patch=changes;await due(104);
       assert.equal((await bank.tick(db)).state,'held');
     }
@@ -135,12 +135,13 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(calls.length,0);
   });
   let token,hook;
-  await t.test('Одна регистрация при одновременном запуске, только на остаток, ссылки привязаны к V2',async()=>{
+  await t.test('Одна регистрация при одновременном запуске, на всю сумму первой попытки, ссылки привязаны к V2',async()=>{
+    patch={paid:1000,due:9030}; // Unexpected 1C fields may not reduce the bill.
     await due(104);
     await Promise.all([bank.tick(db),bank.tick(db)]);
     assert.equal(registrations().length,1);
     const [r]=calls;
-    assert.equal(r.amount,9030);assert.equal(r.currency,'643');
+    assert.equal(r.amount,10030);assert.equal(r.currency,'643');
     assert.match(r.orderNumber,/^LL2-KM-000104-[0-9a-f]{16}$/);
     assert.equal((await row(104)).state,'pending');
     assert.equal((await job(104)).attempts,1);
@@ -158,9 +159,9 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(calls.length,1);
     const opened=await bank.open(db,token);
     const expiresAt=+new Date((await row(104)).expires_at);
-    assert.deepEqual(await bank.offer(db,104),{url:r.returnUrl,total:10030,paid:1000,amount:9030,expiresAt});
+    assert.deepEqual(await bank.offer(db,104),{url:r.returnUrl,total:10030,paid:0,amount:10030,expiresAt});
     assert.match(opened.ticket,/^[A-Za-z0-9_-]{43}$/);
-    assert.deepEqual(opened,{number:'KM-000104',amount:9030,paid:1000,total:10030,state:'pending',expiresAt,ticket:opened.ticket});
+    assert.deepEqual(opened,{number:'KM-000104',amount:10030,paid:0,total:10030,state:'pending',expiresAt,ticket:opened.ticket});
     assert.equal((await bank.open(db,token,hook)).formUrl,undefined);
     assert.equal((await bank.open(db,token,opened.ticket)).formUrl,form(bankId));
     assert.equal(registrations().length,1);
@@ -186,7 +187,7 @@ test('Независимая оплата V2 и восстановление б�
   await t.test('Callback не меняет факт оплаты. Доверяем только проверенному статусу Сбера',async()=>{
     assert.equal(await bank.callback(db,hook),true);
     assert.equal((await row(104)).state,'pending');
-    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:9030,refundedAmount:0}};
+    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:10030,refundedAmount:0}};
     await ledger.heartbeat(db,'onec',false);
     let denied=0;
     const refused=create(env,{verify:assert.fail,transport:async()=>({ok:false,status:403}),onDenied:()=>denied++});
@@ -203,7 +204,7 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal((await bank.contents(db,token,'1234','localhost')).status,404);
     assert.equal((await bank.open(db,token)).state,'paid');
     const payment=await row(104);
-    assert.equal(await bank.checkImported({orderId:payment.bank_id,orderNumber:payment.bank_number,amount:9030}),'paid');
+    assert.equal(await bank.checkImported({orderId:payment.bank_id,orderNumber:payment.bank_number,amount:10030}),'paid');
     assert.equal(await bank.checkImported({orderId:payment.bank_id,orderNumber:payment.bank_number,amount:100}),'review');
     assert.equal((await bank.staffState(db,104)).state,'paid');
     const before=calls.length;
@@ -211,7 +212,9 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal((await bank.staffState(db,104)).reflected,null);
     patch={paid:10030,due:0};
     assert.equal(await bank.staffCheck(db,104),'paid');
-    assert.ok((await bank.staffState(db,104)).reflected);
+    assert.equal((await bank.staffState(db,104)).reflected,null);
+    assert.equal((await job(104)).payment_snapshot.paid,10030);
+    assert.equal((await job(104)).payment_snapshot.source,'bank');
     patch={};
     await bank.callback(db,hook);await bank.tick(db);
     assert.equal(calls.length,before);
@@ -267,7 +270,7 @@ test('Независимая оплата V2 и восстановление б�
     await db.query("UPDATE v2.orders SET status='warehouse' WHERE id=108");
     const url=await bank.link(db,108);
     assert.ok(url);
-    reply={orderStatus:1,paymentAmountInfo:{approvedAmount:9030,paymentState:'APPROVED'}};
+    reply={orderStatus:1,paymentAmountInfo:{approvedAmount:10030,paymentState:'APPROVED'}};
     assert.equal((await bank.open(db,last(url))).state,'checking');
     assert.equal(await bank.link(db,108),null);
     await db.query("UPDATE v2.orders SET status='cancelled' WHERE id=108");
@@ -289,13 +292,21 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal((await row(110)).form_url,null);
     assert.equal(registrations().length,6);
   });
-  await t.test('При подтверждённой полной оплате в 1С не создаётся платёжная попытка',async()=>{
-    await insert(111);patch={paid:10030,due:0};
-    assert.equal((await bank.tick(db)).state,'paid');
-    assert.equal((await job(111)).reason,'settled_in_onec');
-    assert.equal((await job(111)).attempts,0);
-    assert.equal(await row(111),undefined);
-    assert.equal(registrations().length,6);
+  await t.test('Уже закрытые попытки по старому алгоритму не открываются после перезапуска',async()=>{
+    const before=calls.length;
+    for(const [id,reason,paid] of [[111,'settled_in_onec',10030],[112,'overpaid_in_onec',10031]]){
+      await insert(id);
+      const old={total:10030,paid,due:10030-paid,checkedAt:new Date().toISOString()};
+      await db.query(`UPDATE v2.queue SET state='done',reason=$2,payment_snapshot=$3::jsonb
+        WHERE order_id=$1 AND target='bank'`,[id,reason,JSON.stringify(old)]);
+      await install(db);
+      await bank.tick(db);
+      assert.equal(await row(id),undefined);
+      assert.equal((await job(id)).reason,reason);
+      assert.deepEqual((await job(id)).onec_snapshot,old);
+    }
+    assert.equal((await job(104)).onec_snapshot,null);
+    assert.equal(calls.length,before);
   });
   const reconcile=async id=>{
     await db.query("UPDATE v2.queue SET balance_due_at=now() WHERE target='bank' AND order_id=$1",[id]);
@@ -309,112 +320,70 @@ test('Независимая оплата V2 и восстановление б�
     assert.ok(url);
     return {url,doc};
   };
-  await t.test('Переплата до регистрации сохраняется без списания и без доступа к банку',async()=>{
-    const before=calls.length;
-    await insert(112);patch={paid:10200,due:-170};
-    assert.equal((await bank.tick(db)).state,'paid');
-    const q=await job(112);
-    assert.equal(q.reason,'overpaid_in_onec');
-    assert.equal(q.payment_snapshot.due,-170);
-    assert.equal(await bank.link(db,112),null);
-    assert.equal(await row(112),undefined);
-    assert.equal(calls.length,before);
-  });
-  await t.test('Доплата после частичной оплаты в 1С только при подтверждённом закрытии, старая кнопка недействительна',async()=>{
-    const {url}=await issue(113),key=last(url),prior=await row(113);
-    const ticket=(await bank.open(db,key)).ticket;
-    const before=registrations().length;
-    patch={paid:8000,due:2030};
-    assert.equal((await bank.open(db,key,ticket)).state,'review');
-    assert.equal(await bank.link(db,113),null);
-    assert.equal((await job(113)).reason,'bank_repricing');
-    assert.equal((await job(113)).payment_snapshot.due,2030);
-    // No local expiry, restart or callback can release a second registration.
+  await t.test('Оплата и переплата в старом ответе 1С не меняют сумму активной ссылки',async()=>{
+    const {url}=await issue(113),key=last(url);
+    const before=registrations().length,inspections=checks.length;
+    assert.equal((await bank.tick(db)).state,'idle');
+    assert.equal(checks.length,inspections);
+    for(const paid of [1000,10030,10031]){
+      patch={paid,due:10030-paid,credits:[{cash:true,amount:paid}]};
+      await reconcile(113);
+      const {amount,paid:shown,ticket}=await bank.open(db,key);
+      assert.equal(amount,10030);
+      assert.equal(shown,0);
+      assert.ok(ticket);
+      assert.equal((await job(113)).payment_snapshot.due,10030);
+      assert.equal((await job(113)).payment_snapshot.source,'bank');
+    }
     await db.query("UPDATE v2.bank_payments SET expires_at=now()-interval '1 hour' WHERE order_id=113");
     await due(113);await bank.pollDue(db);await reconcile(113);
     assert.equal(await bank.offer(db,113),null);
-    assert.equal(registrations().length,before);
-    reply={orderStatus:1,paymentAmountInfo:{approvedAmount:9030,paymentState:'APPROVED'}};
+    reply={orderStatus:1,paymentAmountInfo:{approvedAmount:10030,paymentState:'APPROVED'}};
     await due(113);assert.equal((await bank.pollDue(db)).state,'checking');
     assert.equal(await bank.link(db,113),null);
-    assert.equal(registrations().length,before);
     reply={orderStatus:6,paymentAmountInfo:{paymentState:'EXPIRED',approvedAmount:0}};
     await due(113);assert.equal((await bank.pollDue(db)).state,'expired');
     assert.equal(await bank.link(db,113),null);
+    await reconcile(113);
     assert.equal(registrations().length,before);
+  });
+  await t.test('Оплата по банку сразу обновляет остаток и не инициирует чтение в 1С',async()=>{
+    const {url}=await issue(114),before=registrations().length,inspections=checks.length;
+    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:10030,refundedAmount:0}};
     failVerify=true;
-    assert.equal((await reconcile(113)).state,'checking');
-    failVerify=false;
-    assert.equal(registrations().length,before);
-    bankId=randomUUID();reply={};
-    await db.query("UPDATE v2.queue SET balance_due_at=now() WHERE target='bank' AND order_id=113");
-    await Promise.all([bank.tick(db),bank.tick(db)]);
-    assert.equal(registrations().length,before+1);
-    assert.equal(registrations().at(-1).amount,2030);
-    assert.equal(registrations().at(-1).returnUrl,url);
-    assert.equal(await bank.link(db,113),url);
-    assert.equal((await one('SELECT bank_number FROM v2.bank_retired WHERE order_id=113')).bank_number,prior.bank_number);
-    const updated=await bank.open(db,key,ticket);
-    assert.equal(updated.formUrl,undefined);
-    assert.notEqual(updated.ticket,ticket);
-    assert.equal(updated.amount,2030);assert.equal(updated.paid,8000);
-    assert.equal((await bank.open(db,key,updated.ticket)).formUrl,form(bankId));
-    assert.equal(registrations().length,before+1);
-  });
-  await t.test('Фоновое обновление без повторного запроса до срока. Полная оплата, затем переплата запрещают оплату',async()=>{
-    const {url}=await issue(114);
-    const before=registrations().length,inspections=checks.length;
-    patch={paid:10030,due:0};
-    assert.equal((await bank.tick(db)).state,'idle');
-    assert.equal(checks.length,inspections);
+    const result=await bank.open(db,last(url));
+    assert.equal(result.state,'paid');
+    assert.equal(result.amount,0);
+    assert.equal(result.paid,10030);
     await reconcile(114);
+    assert.equal(await bank.staffCheck(db,114),'paid');
+    assert.equal(checks.length,inspections);
+    assert.equal((await job(114)).reason,'bank_paid');
+    assert.equal((await job(114)).payment_snapshot.due,0);
     assert.equal(await bank.link(db,114),null);
-    assert.equal((await job(114)).reason,'settled_in_onec');
-    assert.equal((await bank.open(db,last(url))).state,'paid');
-    patch={paid:12000,due:-1970};await reconcile(114);
-    assert.equal((await job(114)).reason,'overpaid_in_onec');
-    const open=await bank.open(db,last(url));
-    assert.equal(open.overpaid,1970);
-    assert.equal(open.ticket,undefined);
-    assert.equal(open.formUrl,undefined);
-    assert.equal(await bank.link(db,114),null);
-    reply={orderStatus:6};
-    await due(114);await bank.pollDue(db);await bank.tick(db);
-    assert.equal((await job(114)).state,'done');
-    assert.equal((await job(114)).reason,'overpaid_in_onec');
+    assert.equal(registrations().length,before);
+    failVerify=false;
+  });
+  await t.test('Закрытая ссылка по ранее сохранённому снимку 1С не возобновляется при статусе pending банка',async()=>{
+    const {url}=await issue(115);
+    const before=registrations().length;
+    await db.query(`UPDATE v2.queue SET reason='settled_in_onec',payment_snapshot='{"total":10030,"paid":10030,"due":0,"checkedAt":"2026-12-31T00:00:00Z"}'
+      WHERE target='bank' AND order_id=115`);
+    await db.query("UPDATE v2.bank_payments SET suspended=true WHERE order_id=115");
+    await install(db);
+    await due(115);await bank.pollDue(db);await reconcile(115);
+    assert.equal(await bank.link(db,115),null);
+    assert.equal(await bank.open(db,last(url)),null);
     assert.equal(registrations().length,before);
   });
-  await t.test('Банк списал сумму по старой ссылке, запоздалая запись 1С не оплачивается повторно',async()=>{
-    await issue(115);
+  await t.test('Частичный возврат требует разбора и не разрешает повторное списание',async()=>{
+    const {url}=await issue(116);
     const before=registrations().length;
-    patch={paid:5000,due:5030};await reconcile(115);
-    assert.equal(await bank.link(db,115),null);
-    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:9030,refundedAmount:0}};
-    await due(115);
-    assert.equal((await bank.pollDue(db)).state,'paid');
-    await reconcile(115);
-    assert.equal((await job(115)).reason,'bank_paid');
-    assert.equal((await bank.staffState(db,115)).reflected,null);
-    patch={paid:10030,due:0};await reconcile(115);
-    assert.ok((await bank.staffState(db,115)).reflected);
-    assert.equal((await job(115)).payment_snapshot.paid,10030);
-    assert.equal(await bank.link(db,115),null);
-    assert.equal(registrations().length,before);
-  });
-  await t.test('Ошибка 1С, несоответствие суммы и изменение версии счёта запрещают новую регистрацию',async()=>{
-    const {doc}=await issue(116);
-    const before=registrations().length;
-    reply={orderStatus:6};await due(116);await bank.pollDue(db);
-    for(const changes of [{version:'foreign'},{invoice:{...doc.invoice,ref:randomUUID()}},{total:8000},{paid:0,due:10030}]){
-      patch={paid:10029,due:1,...changes};
-      await reconcile(116);
-      assert.equal(await bank.link(db,116),null);
-      assert.equal(registrations().length,before);
-    }
-    patch={paid:10029,due:1};bankId=randomUUID();reply={};
+    reply={orderStatus:4,actionCode:0,paymentAmountInfo:{paymentState:'PARTIALLY_REFUNDED',depositedAmount:10030,refundedAmount:300}};
+    assert.equal((await bank.open(db,last(url))).state,'review');
     await reconcile(116);
-    assert.equal((await bank.offer(db,116)).amount,1);
-    assert.equal(registrations().length,before+1);
+    assert.equal(await bank.link(db,116),null);
+    assert.equal(registrations().length,before);
   });
   await t.test('При недоступности 1С ссылка скрывается до следующей сверки, регистрация не повторяется',async()=>{
     const {url}=await issue(117);
@@ -431,27 +400,26 @@ test('Независимая оплата V2 и восстановление б�
     await issue(118);
     const before=registrations().length;
     patch={paid:5020,due:5010};
-    reply={orderStatus:6,paymentAmountInfo:{approvedAmount:9030,paymentState:'EXPIRED'}};
+    reply={orderStatus:6,paymentAmountInfo:{approvedAmount:10030,paymentState:'EXPIRED'}};
     await due(118);assert.equal((await bank.pollDue(db)).state,'review');
     await reconcile(118);
     assert.equal(await bank.link(db,118),null);
     assert.equal(registrations().length,before);
   });
-  await t.test('Доплата после списания только при согласованной новой версии и точном отражении платежа в 1С',async()=>{
+  await t.test('Доплата после списания только при согласованной новой версии и подтверждении банком прежнего платежа',async()=>{
     await require('../v2Onec.cts').install(db);
     const {url,doc}=await issue(119);
-    const first=bankId,before=registrations().length;
+    const before=registrations().length;
     const {ticket}=await bank.open(db,last(url));
-    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:9030,refundedAmount:0}};
+    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:10030,refundedAmount:0}};
     await due(119);assert.equal((await bank.pollDue(db)).state,'paid');
-    patch={paid:10030,due:0};await reconcile(119);
-    assert.ok((await row(119)).reflected_at);
+    assert.equal((await job(119)).payment_snapshot.paid,10030);
     const hash='b'.repeat(64);
     await db.query(`UPDATE v2.orders SET goods_cents=15045,total_cents=15045,
       items='[{"id":1,"unit":5015,"qty":3}]',request_hash=$1 WHERE id=119`,[hash]);
-    Object.assign(doc,{version:'B',total:15045,due:5015,paid:10030});
+    Object.assign(doc,{version:'B',total:15045});
     Object.assign(doc.invoice,{version:'invoice-B',total:15045});
-    patch={credits:[{cash:true,amount:1000,bankId:null},{cash:false,amount:9030,bankId:first}]};
+    patch={paid:0,due:15045};
     await reconcile(119);
     assert.equal((await job(119)).reason,'bank_review');
     assert.equal(registrations().length,before);
@@ -462,10 +430,10 @@ test('Независимая оплата V2 и восстановление б�
     await reconcile(119);
     assert.equal(registrations().length,before);
     await db.query("UPDATE v2.onec_documents SET invoice_version='invoice-B' WHERE order_id=119");
-    patch.credits[1].bankId=randomUUID();
+    const confirmed=reply;reply={...reply,orderId:randomUUID()};
     await reconcile(119);
     assert.equal(registrations().length,before);
-    patch.credits[1].bankId=first;
+    reply=confirmed;
     bankId=randomUUID();
     await reconcile(119);
     assert.equal(registrations().length,before+1);
@@ -477,10 +445,10 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(next.formUrl,undefined);
     assert.equal((await bank.open(db,last(url),next.ticket)).formUrl,form(bankId));
     await reconcile(119);
-    patch.credits[1].bankId=null;
+    retiredMismatch=true;
     assert.equal((await bank.open(db,last(url),next.ticket)).state,'checking');
     assert.equal(await bank.link(db,119),null);
-    patch.credits[1].bankId=first;
+    retiredMismatch=false;
     assert.equal(await bank.staffCheck(db,119),'pending');
     reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:5015,refundedAmount:0}};
     await due(119);
@@ -488,6 +456,50 @@ test('Независимая оплата V2 и восстановление б�
     await reconcile(119);
     assert.equal(await bank.link(db,119),null);
     assert.equal((await job(119)).reason,'bank_paid');
+    assert.equal((await job(119)).payment_snapshot.paid,15045);
     assert.equal(registrations().length,before+1);
+  });
+  await t.test('Снижение согласованной суммы даёт переплату банка без повторной ссылки',async()=>{
+    const {url,doc}=await issue(120),before=registrations().length;
+    reply={orderStatus:2,actionCode:0,paymentAmountInfo:{paymentState:'DEPOSITED',depositedAmount:10030,refundedAmount:0}};
+    await due(120);assert.equal((await bank.pollDue(db)).state,'paid');
+    const hash='b'.repeat(64);
+    await db.query(`UPDATE v2.orders SET goods_cents=5015,total_cents=5015,
+      items='[{"id":1,"unit":5015,"qty":1}]',request_hash=$1 WHERE id=120`,[hash]);
+    Object.assign(doc,{version:'B',total:5015});
+    Object.assign(doc.invoice,{version:'invoice-B',total:5015});
+    await db.query(`INSERT INTO v2.order_changes(order_id,version,before_hash,after_hash,before_cents,after_cents,actor_id,actor_name,actor_role,acting,label)
+      VALUES(120,2,$1,$2,10030,5015,9,'Staff','manager',false,'approved')`,['a'.repeat(64),hash]);
+    await db.query(`INSERT INTO v2.onec_documents(order_id,external,request_hash,ref,number,version,invoice_ref,invoice_version,invoice_number,stage)
+      VALUES(120,$1,$2,$3,$4,'B',$5,'invoice-B','inv','done')`,[doc.external,hash,doc.ref,doc.number,doc.invoice.ref]);
+    await reconcile(120);
+    const {payment_snapshot:s}=await job(120);
+    assert.equal(s.source,'bank');assert.equal(s.paid,10030);assert.equal(s.due,-5015);
+    const result=await bank.open(db,last(url));
+    assert.equal(result.total,5015);assert.equal(result.overpaid,5015);
+    assert.equal(result.formUrl,undefined);assert.equal(result.ticket,undefined);
+    assert.equal(await bank.link(db,120),null);
+    await reconcile(120);
+    assert.equal(registrations().length,before);
+  });
+  await t.test('Перенос сохраняет действующую ссылку и банковскую оплату, не принимает старый зачёт за списание',async()=>{
+    const {url}=await issue(121);
+    const old={total:10030,paid:0,due:10030,checkedAt:new Date().toISOString()};
+    await db.query("UPDATE v2.queue SET payment_snapshot=$1::jsonb WHERE target='bank' AND order_id IN (104,121)",[JSON.stringify(old)]);
+    const mixed=await issue(122);
+    await db.query("UPDATE v2.bank_payments SET credit_cents=1000,amount_cents=9030 WHERE order_id=122");
+    await db.query("UPDATE v2.queue SET payment_snapshot=$1::jsonb WHERE target='bank' AND order_id=122",
+      [JSON.stringify({...old,paid:1000,due:9030})]);
+    const before=registrations().length;
+    await install(db);await install(db);
+    assert.deepEqual((await job(104)).onec_snapshot,old);
+    assert.equal((await job(104)).payment_snapshot.paid,10030);
+    assert.equal((await job(104)).payment_snapshot.source,'bank');
+    assert.equal((await job(119)).onec_snapshot,null);
+    assert.equal(await bank.link(db,104),null);
+    assert.equal(await bank.link(db,121),url);
+    assert.equal(await bank.link(db,122),null);
+    assert.equal(await bank.open(db,last(mixed.url)),null);
+    assert.equal(registrations().length,before);
   });
 });

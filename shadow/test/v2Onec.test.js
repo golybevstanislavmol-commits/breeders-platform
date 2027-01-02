@@ -30,7 +30,7 @@ const cat={
   СерииНоменклатуры:row(lot,{ГоденДо:'2099-01-01'})
 };
 function fake(factor=2){
-  const x={posts:[],free:8,warehouse:false,paid:0,need:0};
+  const x={posts:[],free:8,warehouse:false,reads:[],need:0};
   const links={Соглашение_Key:agreement,Организация_Key:org,Партнер_Key:partner,Контрагент_Key:party,Валюта_Key:currency,
     БанковскийСчет_Key:account,БанковскийСчетКонтрагента_Key:other};
   const object=id(),ship=id(),point=id(),warehousePoint=id(),zone=id();
@@ -42,11 +42,11 @@ function fake(factor=2){
     АдресЗначенияПолей:'<КонтактнаяИнформация Представление="'+address+'"/>'});
   const stock={Номенклатура_Key:item,Характеристика_Key:zero,Склад_Key:store,Серия_Key:lot,Назначение_Key:zero};
   function get(entity,filter){
-    const o=x.order,price=o?.СуммаДокумента;
+    const o=x.order;
     const own=o?.Posted;
     const units=mode=>own?o.Товары.filter(t=>t.ВариантОбеспечения===mode).reduce((n,t)=>n+t.Количество,0):0;
     const out=units('Отгрузить'),need=units('КОбеспечению');
-    const payment={ОбъектРасчетов_Key:object,Валюта_Key:currency};
+    x.reads.push(entity);
     if(entity==='Catalog_УпаковкиЕдиницыИзмерения')return [{...cat.УпаковкиЕдиницыИзмерения,Числитель:factor}];
     if(entity.startsWith('Catalog_')&&cat[entity.slice(8)])return [cat[entity.slice(8)]];
     switch(entity){
@@ -73,15 +73,6 @@ function fake(factor=2){
       case 'AccumulationRegister_ТоварыКОтгрузке/Balance':
         return out?[{...stock,ДокументОтгрузки:o.Ref_Key,ВРезервеBalance:0,КОтгрузкеBalance:out,КОформлениюBalance:out-(x.missing||0),
           КСборкеBalance:0,СобираетсяBalance:0,СобраноBalance:0}]:[];
-      case 'Catalog_ОбъектыРасчетов':return [row(object,{...links,Объект:o.Ref_Key,Объект_Type:'StandardODATA.'+doc})];
-      case 'AccumulationRegister_РасчетыСКлиентами_RecordType':{
-        const line={...payment,LineNumber:1,Active:true,Сторно:false};
-        return [{...line,RecordType:'Receipt',Recorder_Type:doc,Recorder:o.Ref_Key,Сумма:0,КОплате:price},
-          ...(x.paid?[{...line,RecordType:'Expense',Recorder_Type:'Document_ПриходныйКассовыйОрдер',
-            Recorder:id(),Сумма:x.paid,КОплате:x.paid}]:[])];
-      }
-      case 'AccumulationRegister_РасчетыСКлиентами/Balance':return [{...payment,СуммаBalance:-x.paid,
-        КОплатеBalance:Number((price-x.paid).toFixed(2)),ОплачиваетсяBalance:x.pending||0}];
       default:throw Error('Unexpected GET '+entity);
     }
   }
@@ -199,26 +190,19 @@ test('Синтетические KM в изолированной очереди
     x.warehouse=2;
     await assert.rejects(x.api.verify(db,o),/ONEC_COVERAGE/);
     x.warehouse=4;
-    x.paid=10;
     const proof=await x.api.verify(db,o);
     assert.equal(proof.external,o.number);
     assert.equal(proof.ref,x.order.Ref_Key);
     assert.equal(proof.invoice.ref,x.bill.Ref_Key);
     assert.equal(proof.total,1603400);
-    assert.equal(proof.paid,1000);
-    assert.equal(proof.due,1602400);
     assert.ok(proof.checkedAt instanceof Date);
     assert.equal(proof.invoice.version,x.bill.DataVersion);
-    assert.deepEqual((await x.api.verify(db,o,[id()])).credits,[{cash:true,amount:1000,bankId:null}]);
-    x.paid=16034.01;
-    const excess=await x.api.verify(db,o);
-    assert.equal(excess.paid,1603401);
-    assert.equal(excess.due,-1);
+    for(const key of ['paid','due','credits'])assert.equal(Object.hasOwn(proof,key),false);
+    assert.equal(x.reads.some(name=>/ОбъектыРасчетов|РасчетыСКлиентами/.test(name)),false);
     assert.equal(x.posts.length,4);
-    x.paid=10;
-    x.pending=1;
-    await assert.rejects(x.api.verify(db,o),/ONEC_PAYMENT/);
-    x.pending=0;
+    x.order.Статус='Закрыт';
+    await assert.rejects(x.api.verify(db,o),/ONEC_DOCUMENT/);
+    x.order.Статус='КОбеспечению';
     await assert.rejects(x.api.verify(db,{...o,user_id:2}),/ONEC_BINDING/);
     x.bill.Аннулирован=true;
     await assert.rejects(x.api.verify(db,o),/ONEC_/);
@@ -310,7 +294,7 @@ test('Синтетические KM в изолированной очереди
     assert.deepEqual(history.map(x=>x.event),['confirmed','warehouse','to_ship','ONEC_REGRESSION','ONEC_COVERAGE','prepared','shipped']);
     assert.equal(x.posts.length,4);
   });
-  await t.test('Обеспечение после нуля даёт одну ссылку на остаток после сверки сменившейся версии',async()=>{
+  await t.test('Обеспечение после нуля даёт одну ссылку на сумму заказа после сверки сменившейся версии',async()=>{
     const x=fake(),o=await add();
     x.free=0;
     assert.equal((await x.api.runOnce(db)).state,'done');
@@ -356,18 +340,14 @@ test('Синтетические KM в изолированной очереди
     x.bill.Аннулирован=true;
     await checkHeld('ONEC_INVOICE');
     x.bill.Аннулирован=false;
-    x.paid=10;
-    x.pending=1;
-    await checkHeld('ONEC_PAYMENT');
-    x.pending=0;
     await db.query("UPDATE v2.queue SET due_at=now() WHERE target='bank' AND order_id=$1",[o.id]);
     assert.equal((await api.tick(db)).state,'pending');
     assert.equal(await version(),x.order.DataVersion);
     assert.equal((await status(o)).reason,null);
     assert.ok(await api.link(db,o.id));
     assert.equal((await api.tick(db)).state,'idle');
-    assert.equal((await x.api.verify(db,o)).due,1602400);
-    assert.deepEqual(calls,[1602400]);
+    assert.equal((await x.api.verify(db,o)).total,1603400);
+    assert.deepEqual(calls,[1603400]);
     assert.equal(x.posts.length,4);
   });
   await t.test('Неоднозначные данные останавливают только выбранный заказ',async()=>{

@@ -10,7 +10,7 @@ const {single}:import('./v2Sql.cts').Module=require('./v2Sql.cts');
 const {guid}=require('../src/onec/identity');
 const {mobile,sendMessage}=require('../src/phones');
 type Details=Record<string,unknown>;
-type Contact={key:'buyer';label:string;phone:string};
+type Contact={key:'buyer'|'recipient';label:string;phone:string};
 type Input={actor:number;uid:number|null;order:string;number:string;url:string;expiresAt:number;
   details:Details;recipient:string;valid:()=>boolean};
 const error=(status:number,message:string)=>Object.assign(Error(message),{public:true,status});
@@ -26,12 +26,70 @@ function live(env:Env){
   try{return production(env)&&require('./v2Database.cts').mode(env)==='v2'}catch{return false}
 }
 
-// An order recipient, a phone entered by staff and a secondary number
-// cannot authorize a payment SMS. Only use the current buyer's primary phone.
+// The form selects a key, never a phone. Keep the buyer first even when
+// a separate delivery contact can also receive this order's payment link.
 function contacts(d:Details):Contact[]{
   const phone=normalize(d.buyer_phone);
   if(!phone||phone!==d.buyer_phone||!mobile(phone))return [];
-  return [{key:'buyer',label:'Покупатель · …'+phone.slice(-4),phone}];
+  const list:Contact[]=[{key:'buyer',label:'Покупатель · …'+phone.slice(-4),phone}];
+  const recipient=d.recipientOther===true&&normalize(d.recipientPhone,true);
+  if(recipient&&recipient!==phone&&mobile(recipient))
+    list.push({key:'recipient',label:'Получатель · …'+recipient.slice(-4),phone:recipient});
+  return list;
+}
+
+// Check both the phone and any profiles linked to it. A reviewed number
+// can be released, so only the latest CRM action for each subject counts.
+const blockedContact=`SELECT FROM v2.disabled_trial_clients WHERE phone=$1 OR 'u'||user_id IN (SELECT subject FROM subjects)
+  UNION ALL SELECT FROM v2.access_reviews WHERE phone=$1 OR subject IN (SELECT subject FROM subjects)
+  UNION ALL SELECT FROM subjects s WHERE (SELECT result FROM public.analytics_actions
+    WHERE subject=s.subject ORDER BY id DESC LIMIT 1)='stop'`;
+
+// A delivery contact does not need a site account. Existing restrictions
+// still apply and must not make the buyer's own number unavailable.
+async function eligibleRecipient(db:Db,d:Details):Promise<boolean>{
+  const [,to]=contacts(d);
+  if(!to)return false;
+  const mode=await single<{retired:boolean;cases:boolean;staff:boolean}>(db,`SELECT
+    to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
+    to_regclass('public.iam_identity_cases') IS NOT NULL AS cases,
+    to_regclass('v2.staff_contact_numbers') IS NOT NULL AS staff`);
+  if(!mode)return false;
+  const blocked=await single(db,`WITH profiles AS (
+      SELECT id FROM public.users WHERE phone IN ($1,substr($1,2))
+      UNION SELECT uid FROM public.verified_phones WHERE phone=$1
+      UNION SELECT id FROM v2.client_accounts WHERE phone=$1
+      UNION SELECT id FROM v2.desk_clients WHERE phone=$1
+    ), subjects(subject) AS (
+      SELECT 'u'||id FROM profiles
+      UNION SELECT 'c'||id FROM public.archive_contacts WHERE phone=$1
+    )
+    ${blockedContact}
+    UNION ALL SELECT FROM public.users u JOIN profiles p ON p.id=u.id
+      WHERE u.is_admin OR u.staff_login IS NOT NULL OR u.role='staff_disabled' OR to_jsonb(u)->>'home_closed_at' IS NOT NULL
+    UNION ALL SELECT FROM public.archive_contacts WHERE phone=$1 AND (suspect OR disposition NOT IN ('pending','customer'))
+    ${mode.staff?'UNION ALL SELECT FROM v2.staff_contact_numbers WHERE phone=$1':''}
+    ${mode.retired?'UNION ALL SELECT FROM public.iam_retired_phones WHERE phone=$1':''}
+    ${mode.cases?'UNION ALL SELECT FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$1 OR old_phone=$1)':''}
+    LIMIT 1`,[to.phone]);
+  return !blocked;
+}
+
+// Use the same unique guest binding as phone login. Only a persisted order
+// subject may select a guest. An unrelated contact or disputed/blocked
+// profile is never a fallback for a disabled login.
+async function guestCheck(db:Db,uid:number|null,d:Details,phone:string){
+  const subject=d.buyerSubject;
+  if(typeof subject!=='string'||!(uid&&subject==='u'+uid||/^c[1-9]\d{0,9}$/.test(subject)))return false;
+  const source:import('./returningAccess.cts').GuestSource=require('./returningAccess.cts').guestSource;
+  const guest=await source(db,phone);
+  if(!guest||guest.pending||guest.id!==uid||guest.kind&&guest.kind!==d.kind||
+    subject[0]==='c'&&subject!=='c'+guest.cid)return false;
+  const subjects=[uid&&'u'+uid,guest.cid&&'c'+guest.cid].filter(Boolean);
+  if(!subjects.length)return false;
+  const blocked=await single(db,`WITH subjects(subject) AS (SELECT unnest($2::text[]))
+    ${blockedContact} LIMIT 1`,[phone,subjects]);
+  return !blocked;
 }
 
 // Called inside the receipt / send transaction. validateBuyer rechecks the
@@ -40,8 +98,9 @@ function contacts(d:Details):Contact[]{
 // For imported accounts insist on an explicit primary phone verification.
 async function buyerCheck(db:Db,uid:number|null,d:Details){
   const [to]=contacts(d);
-  if(!to||!uid||!Number.isSafeInteger(uid)||!shopper(d.kind))return 'contact';
-  const buyer=await access.validateBuyer(db,uid,d.kind);
+  if(!to||uid!==null&&(!Number.isSafeInteger(uid)||uid<=0))return 'contact';
+  const buyer=uid&&shopper(d.kind)?await access.validateBuyer(db,uid,d.kind):null;
+  if(!buyer&&d.buyerSubject&&await guestCheck(db,uid,d,to.phone))return 'ok';
   if(!buyer||buyer.id!==uid||buyer.phone!==to.phone)return 'account';
   const result=await single<{clear:boolean;verified:boolean}>(db,`SELECT
     NOT EXISTS(SELECT FROM v2.disabled_trial_clients WHERE user_id=$1 OR phone=$2)
@@ -62,13 +121,22 @@ async function eligibleBuyer(db:Db,uid:number|null,d:Details):Promise<boolean>{
 }
 
 async function install(db:Db){
+  const destination="CONSTRAINT staff_payment_sms_destination CHECK(recipient IN ('buyer','recipient'))";
   await db.query(`CREATE TABLE IF NOT EXISTS v2.staff_payment_sms(
     id bigserial PRIMARY KEY, actor integer NOT NULL CHECK(actor>0),
     order_hash text NOT NULL, phone_hash text NOT NULL,
-    recipient text NOT NULL CHECK(recipient='buyer'),
+    recipient text NOT NULL ${destination},
     requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     outcome text NOT NULL DEFAULT 'reserved' CHECK(outcome IN ('reserved','cancelled','accepted','unconfirmed'))
   )`);
+  // Replace the original auto-named CHECK atomically, once. Keep the audit
+  // log and historical rate limits intact across upgrades and restarts.
+  await db.query(`DO $$ BEGIN
+    IF EXISTS(SELECT FROM pg_constraint WHERE conrelid='v2.staff_payment_sms'::regclass
+      AND conname='staff_payment_sms_recipient_check' AND contype='c') THEN
+      ALTER TABLE v2.staff_payment_sms DROP CONSTRAINT staff_payment_sms_recipient_check, ADD ${destination};
+    END IF;
+  END $$`);
   await db.query('CREATE INDEX IF NOT EXISTS staff_payment_sms_recent ON v2.staff_payment_sms(requested_at)');
 }
 
@@ -99,8 +167,10 @@ async function send(db:Db,env:Env,input:Input,request:typeof fetch=globalThis.fe
   // a slot. Release the database lock before contacting SMSC.
   const id=await transaction(db,async()=>{
     await db.query('SELECT pg_advisory_xact_lock(915347)');
+    if(input.details.buyerSubject||to.key==='recipient')await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
     check(input);
-    if(!await eligibleBuyer(db,input.uid,input.details))throw unavailable();
+    if(!await eligibleBuyer(db,input.uid,input.details)||
+      to.key==='recipient'&&!await eligibleRecipient(db,input.details))throw unavailable();
     const limits=await single<{recent:string;personal:string;staff:string}>(db,`SELECT
       count(*) FILTER(WHERE (phone_hash=$1 OR order_hash=$2) AND requested_at>statement_timestamp()-interval '1 minute') AS recent,
       count(*) FILTER(WHERE phone_hash=$1 OR order_hash=$2) AS personal,
@@ -124,6 +194,6 @@ async function send(db:Db,env:Env,input:Input,request:typeof fetch=globalThis.fe
   if(!accepted)throw error(502,'СМСЦ не подтвердил отправку ссылки. Проверьте получение перед повтором.');
   return 'СМСЦ принял СМС со ссылкой на оплату · '+to.label;
 }
-const api={install,contacts,buyerCheck,eligibleBuyer,send,enabled};
+const api={install,contacts,buyerCheck,eligibleBuyer,eligibleRecipient,send,enabled};
 export type Module=typeof api;
 module.exports=api;

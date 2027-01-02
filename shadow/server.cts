@@ -92,7 +92,7 @@ async function start(env: NodeJS.ProcessEnv){
       .then((ok: unknown)=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     stop=require('./background.cts').start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access});
     if(production(env)&&/^\d{13}$/.test(env.LL_VERIFY_UNTIL||'')&&Date.now()<Number(env.LL_VERIFY_UNTIL)){
-      for(const kind of ['village','control'] as const){
+      for(const kind of ['village','control','paste'] as const){
         require('./desk.cts').geoCheck(suggest,kind)
           .then(({status,reason,count,house}:Row)=>console.log('Address verification '+JSON.stringify({kind,status,reason,count,house})))
           .catch(()=>console.log('Address verification '+JSON.stringify({kind,status:0,reason:'unknown',count:0,house:false})));

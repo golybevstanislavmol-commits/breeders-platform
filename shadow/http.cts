@@ -1256,7 +1256,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
     const canReadInstructions=!training&&!!orderAccess&&!!await orders?.legacyInstructions?.(orderAccess,original,entry);
     const canCheckPayment=canReadInstructions||(!training&&!!orderAccess&&!!entry&&
-      !!require('./legacyBank.mts').existingAttempt(original,entry.total)?.paid&&
+      !!require('./legacyBank.mts').existingAttempt(original,entry.total)&&
       !!await orders?.legacyInstructions?.(orderAccess,original,entry,true));
     const paymentContext=canCheckPayment&&!edit?.local&&entry?
       await orders?.legacyPayment?.(orderAccess,original,entry):undefined;
@@ -1267,7 +1267,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const flash=profile.paymentFlash as {path:string;message:string}|undefined;
     const paymentMessage=flash?.path===path?flash.message:undefined;
     if(paymentMessage)delete profile.paymentFlash;
-    const card=(error?: string)=>views.detail({row:shown,original,paymentContext,paymentNonce:paymentContext?.data.url?scriptNonce():undefined,paymentMessage,bankEnabled:!!orders?.health?.().enabled,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,canReadInstructions,canCheckPayment,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const card=(error?: string)=>views.detail({row:shown,original,paymentPreview:!!session.admin,paymentContext,paymentNonce:paymentContext?.data.url?scriptNonce():undefined,paymentMessage,bankEnabled:!!orders?.health?.().enabled,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,canReadInstructions,canCheckPayment,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

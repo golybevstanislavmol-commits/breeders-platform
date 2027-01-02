@@ -4,7 +4,7 @@ import type {Row} from './serverTypes.cts';
 import type {Bank, Offer} from './v2Bank.cts';
 
 const sms: import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
-const {existingAttempt,confirmedCapture,reflected}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
+const {existingAttempt}:typeof import('./legacyBank.mts')=require('./legacyBank.mts');
 const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {paymentLink,production}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 const {createHmac}:typeof import('node:crypto')=require('node:crypto');
@@ -16,7 +16,6 @@ type Input={index:import('./addressImport.mts').Index;scope:Scope;body:Record<st
   row:Row;entry:Row;total:number
 }};
 type Status=Awaited<ReturnType<Bank['staffState']>>;
-const waiting='Банк подтвердил, ждём отражения в 1С';
 const failed='Не удалось подтвердить статус. Не запрашивайте оплату повторно.';
 const stale='Данные изменились. Обновите карточку заказа.';
 const description={
@@ -29,13 +28,17 @@ function proof(env:Env,o:Binding){
   return createHmac('sha256',env.SHADOW_KEY!).update(JSON.stringify(['staff-sms',o.key,o.url,o.amount,
     o.expiresAt,sms.contacts(o.details).map(c=>[c.key,c.phone])])).digest('hex');
 }
+function recipients(details:Row,allowOther=false){
+  const [buyer,recipient]=sms.contacts(details);
+  return {buyer:buyer?.label,recipient:allowOther?recipient?.label:undefined};
+}
 function controls(env:Env,key:string,token:string,details:Order['details'],offer:Offer|false|null,
-    status:Status,message?:string,canSend=false){
-  const sync=!!status&&(status.state==='paid'?!status.reflected:['pending','checking'].includes(status.state));
+    status:Status,message?:string,canSend=false,canSendRecipient=false){
+  const sync=!!status&&['pending','checking'].includes(status.state);
   const contact=canSend&&offer&&offer.expiresAt>Date.now()+60000&&sms.enabled(env)&&production(env)&&
     paymentLink(offer.url,env)?{
       proof:proof(env,{key,details,...offer}),
-      buyer:sms.contacts(details)[0]?.label
+      ...recipients(details,canSendRecipient)
     }:{};
   if(!sync&&!message&&!offer)return;
   return {action:'/v2/orders/'+key+'/payment',token,sync,...contact,message,
@@ -49,29 +52,26 @@ function imported(row:Row,total:number,token:string,enabled:boolean,message?:str
   const url=enabled&&data?.url||undefined;
   const contact=url&&context?.canSend&&data&&env.SHADOW_KEY?{
     proof:proof(env,{key:String(row.id),details:context.details,url,amount:data.due,expiresAt:data.expires}),
-    buyer:sms.contacts(context.details)[0]?.label
+    ...recipients(context.details,context.canSendRecipient)
   }:{};
   const note=data&&['reversed','refunded','partial','review'].includes(data.bank)?description.review:
-    data?.bank==='paid'&&data.state==='unpaid'?waiting:
-    data&&(data.state==='paid'||data.state==='extra')?'Повторная оплата не требуется.':
-    data?.bank==='paid'&&data.state==='partial'?description.review:
+    data?.bank==='paid'?'Повторная оплата не требуется.':
+    data?.closed?'Заказ закрыт. Оплата по ссылке недоступна.':
     url?(context?.canSend?'':context?.smsStatus==='unverified'?
       'Для отправки СМС нужно подтвердить основной номер покупателя. Ссылку можно скопировать.':
       context?.smsStatus==='off'?'Отправка СМС недоступна. Ссылку можно скопировать.':
       'Не удалось подтвердить получателя СМС. Проверьте основной номер в карточке клиента.'):
-    binding?.paid&&!confirmedCapture(row,total)?description.review:
-    binding?.paid&&!reflected(row,total)?waiting:
-    binding&&!binding.paid?'Ссылка недоступна до сверки. Не запрашивайте оплату повторно.':'';
+    binding&&!binding.paid?'Ссылка недоступна. Проверьте статус в банке перед повторной оплатой.':'';
   const sync=!!binding&&enabled;
   if(!sync&&!message&&!note)return;
   return reactScreen('paymentPanel',{staff:true,url,expiresAt:data?.expires,nonce,
     controls:{action:'/orders/'+row.id+'/payment',token,...contact,
-    checked:data?'Сверка банка и 1С на '+time(data.timestamp):undefined,
+    checked:data?'Статус банка на '+time(data.timestamp):undefined,
     sync,message:[...new Set([note,message].filter(Boolean))].join(' ')}});
 }
 function allowed(body:Input['body']){
   const send=body.action==='sms';
-  if(!send&&body.action!=='sync'||send&&(body.recipient!=='buyer'||
+  if(!send&&body.action!=='sync'||send&&(body.recipient!=='buyer'&&body.recipient!=='recipient'||
     !/^[a-f0-9]{64}$/.test(body.proof||'')))return false;
   return Object.keys(body).every(k=>['token','action','proof'].includes(k)||send&&k==='recipient');
 }
@@ -88,11 +88,12 @@ async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
       const result=await legacyRead.context(db,env,scope,row,entry,true);
       if(!valid()||!result)return failed;
       const {actor,details,data,canSend}=result;
-      if(data.due<=0)return data.due<0?'В 1С зафиксирована переплата. Оплата недоступна.':'В 1С подтверждена полная оплата.';
-      if(!data.url)return data.bank==='paid'&&data.paid===0?waiting:description.review;
+      if(data.bank==='paid')return description.paid;
+      if(!data.url)return data.closed?'Заказ закрыт. Оплата по ссылке недоступна.':description.review;
       if(body.action==='sync')return 'Сумма подтверждена. Ссылка доступна.';
-      if(!canSend||!valid()||body.proof!==proof(env,{key,details,url:data.url,amount:data.due,expiresAt:data.expires}))return stale;
-      return sms.send(db,env,{actor,uid:row.order.user_id,order:'import:'+key,number:key,recipient:'buyer',
+      if(!canSend||body.recipient==='recipient'&&!result.canSendRecipient||!valid()||
+        body.proof!==proof(env,{key,details,url:data.url,amount:data.due,expiresAt:data.expires}))return stale;
+      return sms.send(db,env,{actor,uid:row.order.user_id,order:'import:'+key,number:key,recipient:body.recipient!,
         details,url:data.url,expiresAt:data.expires,valid},request);
     }
     if(body.action!=='sync')return;
@@ -118,6 +119,7 @@ async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
     const state=await bank.staffCheck(db,start.order.id);
     return state?description[state]:failed;
   }
+  if(body.recipient==='recipient'&&!await sms.eligibleRecipient(db,start.order.details))return;
   if(!sms.enabled(env)||!production(env))return 'Отправка СМС недоступна.';
   if(!await sms.eligibleBuyer(db,start.order.user_id,start.order.details))return stale;
   const offer=await bank.offer(db,start.order.id);
@@ -134,6 +136,6 @@ async function act(db:Db,env:Env,bank:Bank,input:Input,request?:typeof fetch){
   return sms.send(db,env,{actor:latest.actor,uid:latest.order.user_id,order:'ledger:'+key,number:String(latest.order.id),recipient:body.recipient!,
     details:latest.order.details,url:current.url,expiresAt:current.expiresAt,valid},request);
 }
-const api={act,controls,imported,waiting};
+const api={act,controls,imported};
 export type Module=typeof api;
 module.exports=api;

@@ -3,21 +3,20 @@ import type { Db, Env, Order, OrderLine, PaymentProof, QueueState } from './v2Ty
 
 type Options={
   transport?:typeof fetch;onDenied?:()=>void;
-  verify?(db:Db,order:Order,bankIds?:string[]):Promise<PaymentProof|undefined>;
+  verify?(db:Db,order:Order):Promise<PaymentProof|undefined>;
 };
 type State='checking'|'pending'|'paid'|'expired'|'review';
 type Payment={
-  settled?:never;
   order_id:number;bank_number:string;bank_id:string|null;state:State;order_hash:string;terminal_hash:string;
   document_ref:string;document_number:string;document_version:string;invoice_ref:string;
   total_cents:number|string;credit_cents:number|string;amount_cents:number|string;
   page_hash:string;callback_hash:string;form_url:string|null;revision:number;expires_at:Date|string;
   checked_at:Date|string|null;
-  reflected_at?:Date|string|null;verified_at:Date|string;page_number:string|null;suspended:boolean;
+  verified_at:Date|string;page_number:string|null;suspended:boolean;
   request_hash:string|null;buyer_hash:string|null;invoice_version:string|null;
 };
 type Capture=Pick<Payment,'bank_id'|'bank_number'|'amount_cents'>;
-type Snapshot=Pick<PaymentProof,'total'|'paid'|'due'> & {checkedAt:string};
+type Snapshot={source:'bank';total:number;paid:number;due:number;checkedAt:string};
 type Found={o:Order;p:Payment;active:boolean;snapshot:Snapshot|null};
 type Counts={daily:string|number;recent:string|number;shared:string|number};
 type BankReply={
@@ -47,9 +46,6 @@ export type Bank=ReturnType<typeof create>;
 const {createHash,createHmac,randomBytes}:typeof import('node:crypto')=require('node:crypto');
 const {createOrderGateway,inspectStatus,liveForm}:GatewayApi=require('../src/payments/gateway');
 const {guid}:{guid(id:unknown):id is string}=require('../src/onec/identity');
-const {reflected}:{
-  reflected(credits:PaymentProof['credits'],rows:{state:'paid';bank_id:string|null;amount_kopecks:number}[],sum:number):boolean;
-}=require('../src/payments/orderBalance');
 const {transaction,number}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {paymentOrigin}:typeof import('./publicHost.mts')=require('./publicHost.mts');
 const tokenOK=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{43}$/.test(s);
@@ -95,6 +91,7 @@ async function install(db:Db){
     ADD COLUMN IF NOT EXISTS suspended boolean NOT NULL DEFAULT false`);
   await db.query(`ALTER TABLE v2.queue
     ADD COLUMN IF NOT EXISTS payment_snapshot jsonb,
+    ADD COLUMN IF NOT EXISTS onec_snapshot jsonb,
     ADD COLUMN IF NOT EXISTS balance_due_at timestamptz`);
   // Keep a single active registration. Archive only terminal attempts
   // without a public token or bank form. The order's page persists.
@@ -105,6 +102,27 @@ async function install(db:Db){
   )`);
   await db.query('ALTER TABLE v2.bank_retired ADD COLUMN IF NOT EXISTS captured boolean NOT NULL DEFAULT false');
   await db.query('CREATE INDEX IF NOT EXISTS v2_bank_captures ON v2.bank_retired(order_id) WHERE captured');
+  // Before bank-only reconciliation the 1C adapter wrote this exact
+  // untagged shape. Keep it for administrative history only.
+  await db.query(`UPDATE v2.queue SET onec_snapshot=payment_snapshot
+    WHERE target='bank' AND onec_snapshot IS NULL AND jsonb_typeof(payment_snapshot)='object'
+      AND payment_snapshot ?& ARRAY['total','paid','due','checkedAt']
+      AND (payment_snapshot-ARRAY['total','paid','due','checkedAt'])='{}'::jsonb`);
+  // Preserve confirmed captures and still-active attempts only when the
+  // entire original credit is backed by recorded acquiring receipts.
+  // Do not reopen a suspended, expired or previously settled link.
+  await db.query(`UPDATE v2.queue q SET payment_snapshot=jsonb_build_object('source','bank',
+      'total',b.total_cents,'paid',CASE WHEN b.state='paid' THEN b.total_cents ELSE b.credit_cents END,
+      'due',CASE WHEN b.state='paid' THEN 0 ELSE b.amount_cents END,'checkedAt',b.checked_at)
+    FROM v2.bank_payments b JOIN v2.orders o ON o.id=b.order_id
+    WHERE q.order_id=b.order_id AND q.target='bank' AND q.attempts=1
+      AND q.payment_snapshot->>'source' IS DISTINCT FROM 'bank'
+      AND b.checked_at IS NOT NULL AND b.bank_id IS NOT NULL AND b.total_cents=o.total_cents
+      AND b.credit_cents=(SELECT coalesce(sum(r.amount_cents),0) FROM v2.bank_retired r
+        WHERE r.order_id=b.order_id AND r.document_ref=b.document_ref AND r.captured)
+      AND ((q.state='done' AND q.reason='bank_paid' AND b.state='paid') OR
+        (q.state='processing' AND q.reason='bank_pending' AND b.state='pending'
+         AND NOT b.suspended AND b.expires_at>clock_timestamp() AND b.form_url IS NOT NULL))`);
   await db.query(`CREATE INDEX IF NOT EXISTS v2_bank_due ON v2.queue(due_at,order_id)
     WHERE target='bank' AND state IN ('held','processing')`);
   await db.query(`CREATE INDEX IF NOT EXISTS v2_bank_recheck ON v2.queue(balance_due_at,order_id)
@@ -131,7 +149,9 @@ const eligible=`u.state='done' AND o.status IN ('new','confirmed','warehouse','t
   AND NOT (o.details ?| ARRAY['trial','draft','preview','test','payment_review'])`;
 const consumers=`(SELECT count(*)=2 FROM v2.order_consumers WHERE ready AND
   checked_at BETWEEN clock_timestamp()-interval '90 seconds' AND clock_timestamp())`;
-const waiting=`q.state='held' AND q.reason='awaiting_reconciliation' AND q.attempts=0 AND ${consumers}`;
+const waiting=`q.state='held' AND q.reason='awaiting_reconciliation' AND q.attempts=0
+  AND q.payment_snapshot IS NULL AND NOT EXISTS (SELECT FROM v2.bank_retired WHERE order_id=o.id)
+  AND NOT EXISTS (SELECT FROM v2.bank_payments WHERE order_id=o.id) AND ${consumers}`;
 const processing="q.state='processing' AND q.attempts=1";
 const readOrder=(db:Db,id:number,condition:string)=>single<Order>(db,`SELECT o.* ${source}
   WHERE o.id=$1 AND ${eligible} AND ${condition} FOR UPDATE OF q,o,u`,[id]);
@@ -140,7 +160,8 @@ const readOrder=(db:Db,id:number,condition:string)=>single<Order>(db,`SELECT o.*
 const fingerprint=({status,...o}:Order)=>hash(JSON.stringify(o));
 const buyerHash=(o:Order)=>hash(JSON.stringify([o.id,o.number,o.checkout_key,o.user_id,o.kind,
   o.channel,o.actor_id,o.details.buyerSubject,o.details.buyer_phone]));
-const fields=(p:Payment,o:Order)=>p.order_hash===fingerprint(o)&&Number(p.total_cents)===Number(o.total_cents);
+const fields=(p:Payment,o:Order)=>p.order_hash===fingerprint(o)&&
+  (Number(p.total_cents)===Number(o.total_cents)||p.state==='paid'&&p.request_hash===o.request_hash);
 function proof(o:Order,d:PaymentProof|undefined):d is PaymentProof{
   const total=Number(o.total_cents),age=Date.now()-Number(d?.checkedAt);
   return o.number===number(o.id)&&o.details.version===2&&
@@ -149,15 +170,13 @@ function proof(o:Order,d:PaymentProof|undefined):d is PaymentProof{
     o.items.reduce((sum,i)=>sum+i.unit*i.qty,0)===Number(o.goods_cents)&&
     d?.posted===true&&d.covered===true&&!d.closed&&!d.deleted&&!d.cancelled&&!d.ambiguous&&
     guid(d.ref)&&d.external===o.number&&live(d.number)&&live(d.version)&&d.currency==='643'&&d.total===total&&
-    cents(d.paid)&&Number.isSafeInteger(d.due)&&d.paid+d.due===total&&
     guid(d.invoice?.ref)&&d.invoice.posted===true&&!d.invoice.annulled&&!d.invoice.deleted&&d.invoice.total===total&&
     d.checkedAt instanceof Date&&age>=-5000&&age<=60000;
 }
 const sameDocument=(p:Payment,d:PaymentProof)=>p.document_ref===d.ref.toLowerCase()&&p.invoice_ref===d.invoice.ref.toLowerCase()&&
   p.document_number===d.number&&p.document_version===d.version&&(!p.invoice_version||p.invoice_version===d.invoice.version);
-const sameBalance=(p:Payment,d:PaymentProof)=>Number(p.amount_cents)===d.due&&Number(p.credit_cents)===d.paid;
-const snapshot=(d:PaymentProof)=>JSON.stringify({total:d.total,paid:d.paid,due:d.due,checkedAt:d.checkedAt});
-const settledReason=(d:PaymentProof)=>d.due<0?'overpaid_in_onec':'settled_in_onec';
+const snapshot=(total:number,paid:number,at:Date|string):Snapshot=>
+  ({source:'bank',total,paid,due:total-paid,checkedAt:new Date(at).toISOString()});
 const verifiedRecently=(p:Payment)=>Date.now()-Number(new Date(p.verified_at))<6*60000;
 const msk=3*3600000;
 function expiry(){
@@ -167,9 +186,7 @@ function expiry(){
   return new Date(+local-msk);
 }
 async function queue(db:Db,id:number,state:QueueState,reason:string,delay=0){
-  await db.query(`UPDATE v2.queue SET state=$2,reason=$3,due_at=clock_timestamp()+$4*interval '1 second',
-    balance_due_at=CASE WHEN $3='bank_expired' THEN clock_timestamp()
-      WHEN $3='bank_paid' THEN clock_timestamp()+interval '45 seconds' ELSE balance_due_at END
+  await db.query(`UPDATE v2.queue SET state=$2,reason=$3,due_at=clock_timestamp()+$4*interval '1 second'
     WHERE order_id=$1 AND target='bank' AND state IN ('held','processing')`,[id,state,reason,delay]);
 }
 async function acquire(db:Db,pollOnly:boolean){
@@ -206,25 +223,21 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
   const token=(purpose:string,n:string)=>createHmac('sha256',secret!).update('LL2/sber/'+purpose+'/'+n).digest('base64url');
   const page=(n:string)=>site+'/v2/pay/'+token('page',n);
 
-  // Proof is supplied only by the trusted 1C adapter. Do not keep SQL
-  // transactions open while communicating with 1C or the bank.
+  // This path only admits an order with no previous attempt. The 1C
+  // adapter confirms the order and invoice, never a payment or credit.
   async function reserve(db:Db,order:Order,doc:PaymentProof|undefined){
     return transaction(db,async()=>{
       const o=await readOrder(db,order.id,waiting);
       if(!o||fingerprint(order)!==fingerprint(o)||!proof(o,doc))return null;
       await db.query(`UPDATE v2.queue SET payment_snapshot=$2::jsonb,balance_due_at=clock_timestamp()+interval '5 minutes'
-        WHERE order_id=$1 AND target='bank'`,[o.id,snapshot(doc)]);
-      if(doc.due<=0){
-        await queue(db,o.id,'done',settledReason(doc));
-        return {settled:true as const};
-      }
+        WHERE order_id=$1 AND target='bank'`,[o.id,JSON.stringify(snapshot(doc.total,0,doc.checkedAt))]);
       const n='LL2-'+o.number+'-'+randomBytes(8).toString('hex');
       const p=await single<Payment>(db,`INSERT INTO v2.bank_payments(order_id,bank_number,state,order_hash,terminal_hash,
           document_ref,document_number,document_version,invoice_ref,total_cents,credit_cents,
           amount_cents,page_hash,callback_hash,expires_at,verified_at,request_hash,buyer_hash,invoice_version)
         VALUES($1,$2,'checking',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
         ON CONFLICT DO NOTHING RETURNING *`,[o.id,n,fingerprint(o),terminal,doc.ref,doc.number,
-          doc.version,doc.invoice.ref,doc.total,doc.paid,doc.due,hash(token('page',n)),
+          doc.version,doc.invoice.ref,doc.total,0,doc.total,hash(token('page',n)),
           hash(token('callback',n)),expiry(),doc.checkedAt,o.request_hash,buyerHash(o),doc.invoice.version??null]);
       if(!p){
         await queue(db,o.id,'review','bank_document_duplicate');
@@ -249,10 +262,22 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
           AND NOT EXISTS (SELECT FROM v2.bank_retired WHERE bank_id=$4) RETURNING *`,
         [p.order_id,p.revision,state,bankId,done?null:form]);
       if(!saved)return null;
+      if(state==='paid'){
+        // The gateway checked the exact registered amount. Count this
+        // capture once plus only archived successful bank attempts.
+        const previous=await single<{sum:string}>(db,`SELECT coalesce(sum(amount_cents),0) AS sum
+          FROM v2.bank_retired WHERE order_id=$1 AND document_ref=$2 AND captured`,[p.order_id,p.document_ref]);
+        const paid=Number(previous!.sum)+Number(saved.amount_cents);
+        const balance=snapshot(Number(o.total_cents),paid,saved.checked_at!);
+        const reason=balance.due>0?'bank_review':'bank_paid';
+        await db.query(`UPDATE v2.queue SET state='done',reason=$2,payment_snapshot=$3::jsonb
+          WHERE order_id=$1 AND target='bank'`,[o.id,reason,JSON.stringify(balance)]);
+        return saved;
+      }
       if(!done&&p.suspended){
         await db.query(`UPDATE v2.queue SET due_at=clock_timestamp()+interval '45 seconds'
           WHERE order_id=$1 AND target='bank'`,[p.order_id]);
-      }else await queue(db,p.order_id,done?(state==='paid'?'done':'review'):'processing','bank_'+state,done?0:45);
+      }else await queue(db,p.order_id,done?'review':'processing','bank_'+state,done?0:45);
       return saved;
     });
   }
@@ -305,8 +330,7 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
     if(p.state!=='paid'||!p.checked_at||!p.bank_id||!p.request_hash||p.buyer_hash!==buyerHash(o)||
        p.document_ref!==d.ref.toLowerCase()||p.document_number!==d.number||p.document_version===d.version||
        !live(d.invoice.version)||!p.invoice_version||
-       p.invoice_ref===d.invoice.ref.toLowerCase()&&p.invoice_version===d.invoice.version||
-       Number(p.total_cents)>d.paid)return false;
+       p.invoice_ref===d.invoice.ref.toLowerCase()&&p.invoice_version===d.invoice.version)return false;
     return !!await single(db,`SELECT c.version FROM v2.order_changes c
       JOIN v2.onec_documents x ON x.order_id=c.order_id AND x.request_hash=c.after_hash AND x.stage='done'
       WHERE c.order_id=$1 AND c.before_hash=$2 AND c.after_hash=$3 AND c.before_cents=$4 AND c.after_cents=$5
@@ -316,88 +340,81 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
       FOR SHARE OF c,x`,[o.id,p.request_hash,o.request_hash,p.total_cents,o.total_cents,d.ref,d.version,
         d.invoice.ref,d.invoice.version,d.external,d.number]);
   }
-  // A changed balance suspends the offer even when the bank still calls it
-  // pending. Keep polling that exact attempt and never cancel it from here.
-  // Only a worker with a fresh proof and an explicitly closed, uncaptured
-  // payment may replace a pending amount. A subsequent approved order
-  // revision also requires positive evidence for *all* earlier receipts.
-  async function reconcile(db:Db,o:Order,p:Payment,d:PaymentProof,renew=false,revised=false){
+  // Only a confirmed paid attempt and a separately approved order revision
+  // can produce a new link. An expired, held or cancelled attempt cannot.
+  async function reconcile(db:Db,o:Order,p:Payment,d:PaymentProof,paid:number,revised:boolean){
     return transaction(db,async()=>{
-      const condition=revised?"q.state='done' AND q.reason='bank_review'":p.state==='paid'?"q.state='done' AND q.reason='bank_paid'":
-        p.state==='expired'?"q.state='review' AND q.reason='bank_expired'":processing;
-      const locked=await readOrder(db,o.id,renew?condition+' AND '+consumers:condition);
+      const condition=revised?"q.state='done' AND q.reason='bank_review'":processing;
+      const locked=await readOrder(db,o.id,condition+" AND q.payment_snapshot->>'source'='bank' AND "+consumers);
       if(!locked||fingerprint(locked)!==fingerprint(o)||p.terminal_hash!==terminal||!proof(locked,d))return;
-      if(revised?!renew||!await approved(db,locked,p,d):!fields(p,locked)||!sameDocument(p,d))return;
+      if(revised?!await approved(db,locked,p,d):!fields(p,locked)||!sameDocument(p,d))return;
       const row=await single<Payment>(db,`SELECT * FROM v2.bank_payments
         WHERE order_id=$1 AND revision=$2 AND bank_number=$3 AND state=$4 FOR UPDATE`,
         [o.id,p.revision,p.bank_number,p.state]);
-      if(!row)return;
-      const paid=row.state==='paid',expired=row.state==='expired',changed=!sameBalance(row,d);
-      const next=renew&&d.due>0&&(revised||expired&&d.due<Number(row.amount_cents))&&row.bank_id&&row.checked_at;
-      const reason=paid&&!revised?'bank_paid':d.due<=0?settledReason(d):next?'bank_check':expired?'bank_expired':
-        changed?'bank_repricing':'bank_'+row.state;
+      if(!row||paid!==Number(revised?row.total_cents:row.credit_cents))return;
+      const balance=snapshot(d.total,paid,d.checkedAt);
+      const next=revised&&balance.due>0;
+      const reason=next?'bank_check':revised?'bank_paid':'bank_pending';
       await db.query(`UPDATE v2.queue SET payment_snapshot=$2::jsonb,reason=$3,
-          balance_due_at=clock_timestamp()+CASE WHEN $3='bank_expired' OR
-            ($3='bank_paid' AND created_at<now()-interval '1 day') THEN interval '1 hour' ELSE interval '5 minutes' END,
-          state=CASE WHEN $4 THEN 'processing' WHEN $5 THEN 'done' ELSE state END,
+          balance_due_at=clock_timestamp()+interval '5 minutes',
+          state=CASE WHEN $4 THEN 'processing' ELSE state END,
           due_at=CASE WHEN $4 THEN clock_timestamp()+interval '60 seconds' ELSE due_at END
-        WHERE order_id=$1 AND target='bank'`,
-        [o.id,snapshot(d),reason,!!next,expired&&d.due<=0]);
+        WHERE order_id=$1 AND target='bank'`,[o.id,JSON.stringify(balance),reason,next]);
       if(next){
         await db.query(`INSERT INTO v2.bank_retired(bank_number,bank_id,order_id,document_ref,invoice_ref,
             credit_cents,amount_cents,created_at,checked_at,captured)
           SELECT bank_number,bank_id,order_id,document_ref,invoice_ref,credit_cents,amount_cents,created_at,checked_at,state='paid'
-          FROM v2.bank_payments WHERE order_id=$1 AND state IN ('expired','paid')`,[o.id]);
+          FROM v2.bank_payments WHERE order_id=$1 AND state='paid'`,[o.id]);
         const n='LL2-'+o.number+'-'+randomBytes(8).toString('hex');
         return single<Payment>(db,`UPDATE v2.bank_payments SET page_number=coalesce(page_number,bank_number),
             bank_number=$2,bank_id=NULL,state='checking',form_url=NULL,credit_cents=$3,amount_cents=$4,
             callback_hash=$5,created_at=clock_timestamp(),expires_at=$6,verified_at=$7,checked_at=NULL,
             suspended=false,revision=revision+1,reflected_at=NULL,order_hash=$8,request_hash=$9,
             total_cents=$10,document_version=$11,invoice_ref=$12,invoice_version=$13
-          WHERE order_id=$1 RETURNING *`,[o.id,n,d.paid,d.due,hash(token('callback',n)),expiry(),d.checkedAt,
+          WHERE order_id=$1 RETURNING *`,[o.id,n,paid,balance.due,hash(token('callback',n)),expiry(),d.checkedAt,
             fingerprint(o),o.request_hash,d.total,d.version,d.invoice.ref,d.invoice.version??null]);
       }
-      return single<Payment>(db,`UPDATE v2.bank_payments SET verified_at=$2,suspended=$3,revision=revision+1,
-          reflected_at=CASE WHEN state='paid' AND $4 THEN $2 ELSE reflected_at END
-        WHERE order_id=$1 RETURNING *`,[o.id,d.checkedAt,!paid&&changed,d.due<=0]);
+      // On a reduction preserve the exact amount captured by the gateway.
+      // Bind the paid page to the approved revision without charging again.
+      return single<Payment>(db,`UPDATE v2.bank_payments SET verified_at=$2,suspended=false,revision=revision+1,
+          order_hash=$3,request_hash=$4 WHERE order_id=$1 RETURNING *`,
+        [o.id,d.checkedAt,fingerprint(o),o.request_hash]);
     });
   }
   async function verifiedBalance(db:Db,o:Order,p:Payment,revised:boolean){
     const prior=(await db.query<Capture>(`SELECT bank_number,bank_id,amount_cents FROM v2.bank_retired
       WHERE order_id=$1 AND document_ref=$2 AND captured`,[o.id,p.document_ref])).rows;
     if(revised)prior.push(p);
-    if(!prior.length)return verify!(db,o);
-    // A matched total without the individual bank IDs does not prove a
-    // previous capture was included. Do not add the two source totals.
-    if(prior.length>8)return;
+    if(prior.length>8||new Set(prior.map(r=>r.bank_id)).size!==prior.length)return;
+    let paid=0;
     for(const r of prior){
-      if(!r.bank_id||await checkImported({orderId:r.bank_id,orderNumber:r.bank_number,amount:Number(r.amount_cents)})!=='paid')return;
+      const amount=Number(r.amount_cents);
+      if(!r.bank_id||await checkImported({orderId:r.bank_id,orderNumber:r.bank_number,amount})!=='paid')return;
+      paid+=amount;
     }
-    const d=await verify!(db,o,prior.map(r=>r.bank_id!));
-    if(!d?.credits||!d.credits.every(c=>cents(c.amount)&&c.amount>0&&typeof c.cash==='boolean')||
-      d.credits.reduce((sum,c)=>sum+c.amount,0)!==d.paid)return;
-    const captured=prior.map(r=>({state:'paid' as const,bank_id:r.bank_id,amount_kopecks:Number(r.amount_cents)}));
-    const payments=d.credits.filter(c=>!c.cash);
-    if(payments.length!==captured.length||!reflected(payments,captured,captured.reduce((sum,c)=>sum+c.amount_kopecks,0)))return;
-    return d;
+    // Never substitute the former balance from a mixed-source registration.
+    if(!cents(paid)||paid!==Number(revised?p.total_cents:p.credit_cents))return;
+    const doc=await verify!(db,o);
+    return doc&&{doc,paid};
   }
-  async function refresh(db:Db,o:Order,p:Payment,renew=false,revised=false){
-    let d;
-    try{d=await verifiedBalance(db,o,p,revised)}catch{/* A later worker can retry. */}
-    if(!d){
+  async function refresh(db:Db,o:Order,p:Payment,revised=false){
+    let result;
+    try{result=await verifiedBalance(db,o,p,revised)}catch{/* A later worker can retry. */}
+    if(!result){
       // Do not expose the old offer or treat an outage as terminal. The
       // compare-and-set cannot suppress a concurrently captured payment.
       if(p.state==='pending')await db.query(`UPDATE v2.bank_payments SET suspended=true,revision=revision+1
         WHERE order_id=$1 AND revision=$2 AND state='pending' AND NOT suspended`,[o.id,p.revision]);
       return {state:'checking' as const};
     }
+    const {doc:d,paid}=result;
     if(!proof(o,d)||!revised&&!sameDocument(p,d)){
       if(p.state==='pending')await save(db,p,'review');
       return {state:'review' as const};
     }
-    const next=await reconcile(db,o,p,d,renew,revised);
+    const next=await reconcile(db,o,p,d,paid,revised);
     if(!next)return {state:'checking' as const};
-    return {state:next.suspended?'review' as const:next.state,next,d};
+    return {state:next.suspended?'review' as const:next.state,next};
   }
   // One independent lease per balance, shared by all replicas. A gateway
   // status poll must continue even when 1C is offline or on backoff.
@@ -407,19 +424,18 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
           reason=CASE WHEN picked.revised THEN 'bank_review' ELSE lease.reason END
       FROM (SELECT o.id,b.state='paid' AND b.request_hash<>o.request_hash AS revised ${source}
         JOIN v2.bank_payments b ON b.order_id=o.id
-        WHERE ${eligible} AND ${consumers} AND q.attempts=1 AND
+        WHERE ${eligible} AND ${consumers} AND q.attempts=1 AND q.payment_snapshot->>'source'='bank' AND
           (q.balance_due_at IS NULL OR q.balance_due_at<=clock_timestamp() OR
            q.reason='bank_paid' AND b.request_hash<>o.request_hash) AND
-          ((${processing} AND b.state='pending') OR (q.reason='bank_paid' AND b.state='paid' AND b.reflected_at IS NULL)
-          OR (q.state='done' AND b.state='paid' AND b.request_hash<>o.request_hash AND q.reason IN ('bank_paid','bank_review'))
-          OR (q.reason='bank_expired' AND b.state='expired'))
+          ((${processing} AND b.state='pending')
+          OR (q.state='done' AND b.state='paid' AND b.request_hash<>o.request_hash AND q.reason IN ('bank_paid','bank_review')))
         ORDER BY q.balance_due_at NULLS FIRST,o.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED) picked
       WHERE lease.order_id=picked.id AND lease.target='bank' RETURNING lease.order_id,picked.revised`);
     if(!id)return {state:'idle'};
     const current=await find(db,'o.id',id.order_id,false,id.revised);
     if(!current)return {state:'review'};
     const {p,o}=current;
-    const {state,next}=await refresh(db,o,p,true,id.revised);
+    const {state,next}=await refresh(db,o,p,id.revised);
     if(next&&next.bank_number!==p.bank_number)return {state:(await register(db,next))?.state||'checking'};
     return {state};
   }
@@ -446,7 +462,6 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
     let d;
     try{d=await verify!(db,o)}catch{return {state:'held'}}
     const p=await reserve(db,o,d);
-    if(p?.settled)return {state:'paid'};
     return {state:p?(await register(db,p))?.state||'checking':'held'};
   }
 
@@ -456,14 +471,15 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
       JOIN v2.bank_payments b ON b.order_id=o.id
       WHERE ${eligible} AND ${where}=$1 AND q.attempts=1 AND q.state IN ('processing','review','done')
       ${lock?'FOR SHARE OF o,b,q,u':''}`,[value]);
-    if(!row)return null;
+    if(!row||row.snapshot?.source!=='bank')return null;
     const {payment:p,active,snapshot,...o}=row;
     if(p.terminal_hash!==terminal||(!fields(p,o)&&!(revised&&p.state==='paid'&&p.buyer_hash===buyerHash(o))))return null;
     return {o,p,active,snapshot};
   }
   function payable(found:Found|null):found is Found&{p:{form_url:string}}{
     if(!found?.active)return false;
-    const p=found.p;
+    const {p,snapshot:s}=found;
+    if(!s||s.total!==Number(p.total_cents)||s.paid!==Number(p.credit_cents)||s.due!==Number(p.amount_cents))return false;
     return p.state==='pending'&&!p.suspended&&verifiedRecently(p)&&+new Date(p.expires_at)>Date.now()&&
       p.page_hash===hash(token('page',p.page_number||p.bank_number))&&liveForm(p.form_url,p.bank_id);
   }
@@ -512,20 +528,24 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
     if(!found)return null;
     const {o,p}=found;
     const info={number:o.number,...breakdown(p)};
-    const settled=(s:Snapshot|PaymentProof):Summary=>({...info,state:'paid',amount:0,paid:s.paid,
+    const settled=(s:Snapshot):Summary=>({...info,total:s.total,state:'paid',amount:0,paid:s.paid,
       ...(s.due<0?{overpaid:-s.due}:{})});
     if(states.has(p.state)){
-      if(found.snapshot&&found.snapshot.due<=0)return settled(found.snapshot);
+      if(p.state==='paid'&&found.snapshot)return found.snapshot.due<=0?settled(found.snapshot):
+        {...info,state:'review',paid:found.snapshot.paid,amount:found.snapshot.due};
       return {...info,state:p.state};
     }
     if(!found.active)return {...info,state:'checking'};
     const latest=await poll(db,p);
+    if(latest?.state==='paid'){
+      const current=await find(db,'o.id',o.id);
+      if(current?.p.state==='paid'&&current.snapshot&&current.snapshot.due<=0)return settled(current.snapshot);
+      return {...info,state:'review'};
+    }
     if(latest?.state!=='pending')return {...info,state:latest?.state||'checking'};
     if(+new Date(latest.expires_at)<=Date.now())return {...info,state:'expired'};
-    const {next:checked,d,state}=await refresh(db,o,latest);
+    const {next:checked,state}=await refresh(db,o,latest);
     if(!checked)return {...info,state};
-    if(d.due<=0)return settled(d);
-    if(checked.suspended)return {...info,amount:d.due,paid:d.paid,state:'review'};
     const current=await find(db,'o.id',o.id);
     if(!payable(current)||current.p.revision!==checked.revision)return {...info,state:'checking'};
     // A public GET never returns the bank form. A separate confirmation
@@ -556,19 +576,19 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
     const row=ready&&await find(db,'o.id',id);
     if(!row)return;
     const {p}=row;
-    return {state:p.suspended&&p.state==='pending'?'checking' as const:p.state,checked:p.checked_at,reflected:p.reflected_at};
+    const state=p.state==='paid'&&row.snapshot&&row.snapshot.due>0?'review' as const:p.state;
+    return {state:p.suspended&&state==='pending'?'checking' as const:state,checked:p.checked_at,reflected:null};
   }
   async function staffCheck(db:Db,id:number){
     if(!ready)return;
     const row=await find(db,'o.id',id);
     if(!row)return;
     const {o,p}=row;
-    if(p.state!=='paid'&&(!row.active||states.has(p.state)))return p.state;
-    const latest=p.state==='paid'?p:await poll(db,p);
+    if(!row.active||states.has(p.state))return p.state;
+    const latest=await poll(db,p);
     if(!latest)return 'checking' as const;
-    if(latest.state!=='pending'&&latest.state!=='paid'||latest.reflected_at)return latest.state;
-    const result=await refresh(db,o,latest);
-    return latest.state==='paid'?'paid' as const:result.state;
+    if(latest.state!=='pending')return latest.state;
+    return (await refresh(db,o,latest)).state;
   }
   return {ready,tick,pollDue:(db:Db)=>tick(db,true),open,link,offer,contents,callback,staffCheck,staffState,checkImported};
 }

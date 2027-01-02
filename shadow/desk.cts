@@ -444,11 +444,12 @@ async function diagnostics(desk: Row,snapshot: Snapshot){
   result.registers=desk.health();
   return result;
 }
-async function geoCheck(suggest:typeof import('./addressHints.mts').suggest=require('./addressHints.mts').suggest,kind:'control'|'village'='control'){
-  const r=await suggest(kind==='village'?{street:'ляхово 22'}:{city:'Москва',street:'ул. Тверская, д. 13'},
+async function geoCheck(suggest:typeof import('./addressHints.mts').suggest=require('./addressHints.mts').suggest,kind:'control'|'village'|'paste'='control'){
+  const r=await suggest(kind==='village'?{street:'ляхово 22'}:kind==='paste'?{street:'г. Москва, Варшавское шоссе д. 94'}:{city:'Москва',street:'ул. Тверская, д. 13'},
     {interactive:true,session:{},diagnostics:true});
   const live=r.choices.filter(i=>i.source==='Яндекс Геосаджест');
-  const house=live.some(i=>i.hasHouse&&(kind==='control'||/(?:^|,\s*)(?:д(?:ом)?\.?\s*)?22$/iu.test(i.street)));
+  const house=live.some(i=>i.hasHouse&&(kind==='control'||(kind==='paste'?
+    /варшавское.+\b94$/iu.test(i.street):/(?:^|,\s*)(?:д(?:ом)?\.?\s*)?22$/iu.test(i.street))));
   return {status:r.providerStatus,reason:r.providerReason,count:live.length,house};
 }
 module.exports={page,optionsFor,editDraft,submit,diagnostics,geoCheck};

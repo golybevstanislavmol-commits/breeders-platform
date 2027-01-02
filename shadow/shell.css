@@ -128,7 +128,11 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .order-card .oc-total{font-size:19px;padding:12px 0;border-block:1px solid var(--line);margin-block:14px}
 .order-card #order-payment{scroll-margin-top:16px}
 .order-card #order-payment form{margin-top:10px}
+.order-card [data-tbank-link]>label{margin-top:0}
 .order-card [data-tbank-link] .oc{margin-bottom:0}
+.order-card [data-tbank-link] .oc-actions>:is(button,details){flex:1 1 132px;min-width:0}
+.order-card [data-tbank-link] .oc-actions details[open],.order-card [data-tbank-link] .oc-actions small{flex-basis:100%}
+.order-card .oc-open-payment{display:inline-flex;align-items:center;min-height:44px;font-weight:650}
 .order-card [data-tbank-link] .oc-payment form{grid-template-columns:minmax(0,1fr)}
 .order-card :is([data-tbank-link],#order-payment) :is(.primary,button){width:100%;white-space:normal}
 .order-card dl:empty,.order-card small:empty{display:none}

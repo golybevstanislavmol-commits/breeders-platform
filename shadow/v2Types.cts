@@ -84,7 +84,6 @@ export type Submission={
 export type PaymentProof={
   ref:string;number:string;external:string;version:string;posted:boolean;covered:boolean;
   closed?:boolean;deleted?:boolean;cancelled?:boolean;ambiguous?:boolean;
-  total:number;paid:number;due:number;currency:string;checkedAt:Date;
+  total:number;currency:string;checkedAt:Date;
   invoice:{ref:string;version?:string;posted:boolean;annulled?:boolean;deleted?:boolean;total:number};
-  credits?:{cash:boolean;amount:number;bankId:string|null}[];
 };

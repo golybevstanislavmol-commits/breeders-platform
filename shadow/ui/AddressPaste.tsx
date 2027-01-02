@@ -1,7 +1,7 @@
 import type { ComponentProps, Ref } from 'react';
 
 type Props = {
-  input?: Pick<ComponentProps<'input'>, 'ref' | 'onInput' | 'onKeyDownCapture'>;
+  input?: Pick<ComponentProps<'input'>, 'ref' | 'onKeyDownCapture'>;
   note?: Ref<HTMLElement>;
   message?: string;
   offline?: boolean;

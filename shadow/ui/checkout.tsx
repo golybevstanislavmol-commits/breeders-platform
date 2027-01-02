@@ -116,7 +116,6 @@ function connectAddress(form: Form, refresh: Refresh) {
         return {suggestions: result.choices, offline: !!result.offline};
       }
     });
-    if (line.input.value) line.input.dispatchEvent(new Event('input'));
     for (const el of [city, street]) el.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
     });

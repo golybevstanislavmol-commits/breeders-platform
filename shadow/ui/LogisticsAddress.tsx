@@ -187,13 +187,22 @@ export function AddressCheck({model}:{model:Draft}) {
       if (trial) config.zones=config.zones.map(z=>z.id===model.settings.ckad.id?{...z,active:true}:z);
       setCheck({id:++serial.current,text,goods:goods.valueAsNumber,config,trial,compare});
     },{signal});
-    input.addEventListener('input',()=>{
-      dismiss();
-      setCheck(undefined);
+    function search() {
       const text=input.value.trim();
-      if (model.settings.status.suggestYandex && text.length>=3 && !/^[\d,.\s+-]+$/.test(text))
-        setRequest({id:++serial.current,text});
-    },{signal});
+      if (input!==document.activeElement || !model.settings.status.suggestYandex ||
+          text.length<3 || /^[\d,.\s+-]+$/.test(text)) return dismiss();
+      const id=++serial.current;
+      setRequest(last=>last?.text===text ? last : {id,text});
+      setIndex(-1);
+    }
+    function edit() {
+      const text=input.value.trim();
+      setCheck(last=>last?.text===text ? last : undefined);
+      search();
+    }
+    input.addEventListener('input',edit,{signal});
+    input.addEventListener('change',edit,{signal});
+    input.addEventListener('focus',search,{signal});
     input.addEventListener('blur',dismiss,{signal});
     goods.addEventListener('input',()=>setCheck(undefined),{signal});
     for (const example of $('check').querySelectorAll<HTMLElement>('[data-example]'))

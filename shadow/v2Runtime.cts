@@ -59,7 +59,7 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const denied=(target:Target)=>()=>{pause[target]=Date.now()+denialBackoff;last.enabled=false};
   const onec=dispatch&&onecApi.create(env.V2_ONEC_CREDENTIALS==='local'?onecSettings(env):env,
     {onDenied:denied('onec')});
-  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o,ids)=>onec.verify(db,o,ids)});
+  const bank=dispatch&&onec&&bankApi.create(env,{transport:fetch,onDenied:denied('bank'),verify:(db,o)=>onec.verify(db,o)});
   const configured=!!(onec&&onec.ready&&bank&&bank.ready);
   let inspection:Inspection|undefined;
   async function report(db:Db){

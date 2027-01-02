@@ -19,10 +19,10 @@ async function canAct(db:Db,scope:Scope|null,row:Row,env:Env,entry?:Row,paymentO
     !Number.isSafeInteger(o.user_id)||buyer.id!==o.user_id||
     !Object.hasOwn(ORDER_STATUS,orderStatus(o))||orderStatus(o)==='cancelled')return false;
   if(entry&&(entry.origin!=='site'||entry.ref!==String(o.id)||entry.row?.order?.user_id!==o.user_id))return false;
-  // After delivery only a read of the original, fully captured payment is
-  // possible. This never grants access to delivery instructions.
+  // Only the status of the original bank attempt can be checked after
+  // delivery. This never grants access to delivery instructions.
   if((orderStatus(o)==='delivered'||row.related?.ut?.closed===true)&&
-    !(paymentOnly&&existingAttempt(row,entry?.total)?.paid))return false;
+    !(paymentOnly&&existingAttempt(row,entry?.total)))return false;
   const receipts:import('./v2Receipts.cts').Module=require('./v2Receipts.cts');
   const who=await receipts.viewer(db,scope,env);
   if(!who?.staff)return false;

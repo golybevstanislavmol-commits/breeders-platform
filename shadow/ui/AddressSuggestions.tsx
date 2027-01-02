@@ -116,10 +116,10 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
   const events = new AbortController();
   const inputs = oneLine ? [city, street, oneLine.input] : [city, street];
   let serial = 0;
-  let open = false;
+  let open: { input: Input; initial: string } | undefined;
   function close() {
     if (!open) return;
-    open = false;
+    open = undefined;
     serial++;
     list.hidden = true;
     root.render(null);
@@ -145,15 +145,19 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     refresh();
   }
   function search(input: Input) {
-    close();
+    if (document.activeElement !== input) return;
     const initial = text(input);
+    // Autofill can commit with just change, or with input and change in
+    // succession. Keep the first request and its keyboard selection alive.
+    if (open?.input === input && open.initial === initial) return;
+    close();
     if (initial.length < 2) return;
     input.closest('label')?.after(list);
     const parts = input === oneLine?.input ? { city: '', street: initial } : {
       city: toHouse(fields?.read().city ?? city.value), street: input === city ? '' : toHouse(street.value)
     };
     const revision = ++serial;
-    open = true;
+    open = { input, initial };
     const current = () => revision === serial && input.isConnected && document.activeElement === input && text(input) === initial;
     root.render(<AddressSuggestions key={revision} {...{ city, street, input, list, fields, adapter, current, parts }}
       choose={item => choose(input, item)} />);
@@ -171,9 +175,15 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
       if (e instanceof InputEvent && e.isComposing) close();
       else search(input);
     }, { signal });
+    input.addEventListener('change', () => search(input), { signal });
     input.addEventListener('compositionend', () => search(input), { signal });
   }
-  oneLine?.input.addEventListener('change', close, { signal });
+  // A non-empty paste field always represents an unconfirmed address.
+  // Reopen it after blur or hydration, without looking up saved addresses.
+  if (oneLine) {
+    oneLine.input.addEventListener('focus', () => search(oneLine.input), { signal });
+    search(oneLine.input);
+  }
   return Object.assign(close, { dispose() {
     events.abort();
     close();

@@ -39,12 +39,32 @@ test('Один контакт показывается до подтвержде
   assert.match(only, /name="recipient" value="buyer"/);
   assert.match(only, /Покупатель · …0001/);
   assert.doesNotMatch(only, /type="radio"/);
-  const none = paymentPanel({...offer, staff: true, controls: {...controls, buyer: undefined}});
-  assert.doesNotMatch(none, /recipient|СМС/);
+  const none = paymentPanel({...offer, staff: true, controls: {...controls, buyer: undefined, message: undefined}});
+  assert.doesNotMatch(none, /recipient|Отправить СМС|Подтвердить отправку/);
+  assert.match(none, /Отправка СМС недоступна/);
+  assert.match(none, /data-tbank-copy/);
   const status = paymentPanel({staff: true, controls});
   assert.match(status, /Проверить оплату/);
   assert.doesNotMatch(status, /data-tbank|СМС|recipient/);
   const customer = paymentPanel({...offer, staff: false, controls});
   assert.match(customer, /Перейти к оплате/);
   assert.doesNotMatch(customer, /<form|paymentClient|СМС|Проверить оплату|csrf-test|order-proof|…0001|…0002/);
+});
+
+test('При двух контактах выбирается один адресат СМС, по умолчанию покупатель', () => {
+  const both = {...controls, recipient:'Получатель · …0002'};
+  const html = paymentPanel({...offer, staff:true, controls:both});
+  assert.match(html, /<legend>Кому отправить ссылку<\/legend>/);
+  assert.match(html, /Покупатель · …0001/);
+  assert.match(html, /Получатель · …0002/);
+  const options = html.match(/<input [^>]*name="recipient"[^>]*>/g);
+  assert.equal(options.length, 2);
+  assert.ok(options.every(x => x.includes('type="radio"')));
+  assert.match(options[0], /value="buyer"/);
+  assert.match(options[0], /checked/);
+  assert.match(options[1], /value="recipient"/);
+  assert.doesNotMatch(options[1], /checked/);
+  for (const props of [{preview:true}, {controls:{...both,proof:undefined}}, {staff:false}])
+    assert.doesNotMatch(paymentPanel({...offer, staff:true, controls:both, ...props}),
+      /Получатель · …0002|Покупатель · …0001|name="recipient"|Подтвердить отправку/);
 });

@@ -12,7 +12,7 @@ function Balance({ paid, due, expires }: BalanceProps) {
 
 type StaffControls = {
   action: string; token: string; proof?: string; sync?: boolean; checked?: string; message?: string;
-  buyer?: string;
+  buyer?: string; recipient?: string;
 };
 
 function PaymentFields({ token, proof }: StaffControls) {
@@ -23,21 +23,29 @@ function PaymentFields({ token, proof }: StaffControls) {
 }
 
 function Sms({ controls }: { controls: StaffControls }) {
-  if (!controls.buyer || !controls.proof) return null;
+  if (!controls.buyer || !controls.proof) return controls.message ? null :
+    <small>Отправка СМС недоступна. Ссылку можно скопировать.</small>;
   return <details className="oc-payment">
-    <summary className="oc-button">СМС со ссылкой</summary>
+    <summary className="oc-button">Отправить СМС</summary>
     <form method="post" action={controls.action} autoComplete="off">
       <PaymentFields {...controls} />
-      <input type="hidden" name="recipient" value="buyer" />
-      <strong>{controls.buyer}</strong>
-      <button type="submit" name="action" value="sms">Отправить СМС</button>
+      {controls.recipient ? <fieldset>
+        <legend>Кому отправить ссылку</legend>
+        <label><input type="radio" name="recipient" value="buyer" defaultChecked />{controls.buyer}</label>
+        <label><input type="radio" name="recipient" value="recipient" />{controls.recipient}</label>
+      </fieldset> : <>
+        <input type="hidden" name="recipient" value="buyer" />
+        <strong>{controls.buyer}</strong>
+      </>}
+      <button type="submit" name="action" value="sms">Подтвердить отправку</button>
     </form>
   </details>;
 }
 
-export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls }: {
-  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; controls?: StaffControls;
+export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls, preview }: {
+  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; controls?: StaffControls; preview?: boolean;
 }) {
+  if (preview) return renderToStaticMarkup(<p role="status">В режиме «Войти как» действия с оплатой недоступны. Вернитесь в свой кабинет и откройте заказ.</p>);
   return renderToStaticMarkup(<>
     {staff && controls && <div id="order-payment">
       {controls.checked && <small>{controls.checked}</small>}
@@ -50,13 +58,17 @@ export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls }
     {(balance || staff && controls) && url && expiresAt != null && <>
       {balance && <Balance {...balance} />}
       <div className="entry" data-tbank-link="" data-expires-at={expiresAt}>
-        <a data-tbank-open="" className="primary" href={url} rel="noreferrer" referrerPolicy="no-referrer">
-          {staff ? 'Открыть оплату' : 'Перейти к оплате'}</a>
         {staff && <>
           <label>Ссылка для покупателя<input data-tbank-url="" readOnly value={url} /></label>
-          <div><button type="button" className="quiet" data-tbank-copy="">Копировать ссылку</button></div>
-          {controls?.buyer ? <div className="oc"><Sms controls={controls} /></div> : null}
+          <div className="oc">
+            <div className="oc-actions">
+              <button type="button" className="oc-button" data-tbank-copy="">Копировать</button>
+              {controls && <Sms controls={controls} />}
+            </div>
+          </div>
         </>}
+        <a data-tbank-open="" className={staff ? 'oc-open-payment' : 'primary'} href={url} rel="noreferrer" referrerPolicy="no-referrer">
+          {staff ? 'Открыть оплату' : 'Перейти к оплате'}</a>
       </div>
       {staff && <>
         <small role="status" data-tbank-feedback="" />

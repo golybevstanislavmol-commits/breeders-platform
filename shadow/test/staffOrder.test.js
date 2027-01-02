@@ -153,8 +153,8 @@ test('Недоступный контакт нельзя найти через �
   for(const q of ['Мира',buyer.kennel,buyer.phone,buyer.name])assert.equal(matches(p,q),false);
 });
 
-test('Сверка учитывает ревизию, устаревание, оплату банком и расхождение суммы',()=>{
-  const r=site();
+test('Для расчётов при получении учитываются ревизия, устаревание и расхождение суммы',()=>{
+  const r=site({payment:'qr_cash'});
   const pay=r.related.ut_payment={ref,stale:false,state:'paid',total:'43055',paid:'43055',due:'0',source_version:'s:100:confirmed:2:2'};
   const result=()=>project(snapshot([r]).visible[0]);
   assert.equal(result().pay,'Оплачен');
@@ -165,11 +165,6 @@ test('Сверка учитывает ревизию, устаревание, о
   assert.equal(result().pay,'На проверке');
   pay.source_version='s:100:confirmed:2:2';
   pay.total=pay.paid='40055';
-  assert.equal(result().pay,'На проверке');
-  delete r.related.ut_payment;
-  r.related.payment={state:'paid',edit_revision:2,amount_kopecks:43055};
-  assert.equal(result().pay,'Оплачен');
-  r.related.payment.edit_revision=1;
   assert.equal(result().pay,'На проверке');
 });
 
@@ -244,8 +239,8 @@ test('Клиент и сотрудник видят один расчёт ост
   }
 });
 
-test('Исторические суммы видны при сбое обмена, актуальный расчёт не зависит от старой ошибки',()=>{
-  const r=site();
+test('Исторические суммы оплаты при получении видны при сбое обмена',()=>{
+  const r=site({payment:'qr_cash'});
   r.failed=true;
   const p=r.related.ut_payment={ref,stale:true,state:'paid',total:'43055',paid:'43055',due:'0',checked_at:date};
   const read=()=>project(snapshot([r]).visible[0]);
@@ -268,33 +263,63 @@ test('Исторические суммы видны при сбое обмен�
   }
 });
 
-test('Свежая сверка важнее импортированной попытки. Списание и отражение в 1С не складываются',()=>{
+test('Оплата по ссылке учитывает только банковскую операцию текущей версии заказа',()=>{
+  const r=site(),total=43055;
+  const read=()=>project(snapshot([r]).visible[0]);
+  r.related.ut_payment={ref,stale:false,state:'paid',total,paid:total,due:0};
+  assert.equal(read().pay,'Нет данных');
+  r.related.payment={state:'paid',edit_revision:2,amount_kopecks:total};
+  assert.equal(read().pay,'На проверке');
+  const attempt={order_id:100,edit_revision:2,bank_id:ref,bank_number:'M100',bank_state:'pending',
+    amount_kopecks:total,total_kopecks:total,credit_kopecks:0,refunded_kopecks:0};
+  r.related.payments=[attempt];
+  assert.equal(read().pay,'Ожидается');
+  Object.assign(attempt,{bank_state:'paid',closed_at:date,paid_at:date});
+  Object.assign(r.related.ut_payment,{state:'partial',paid:1000,due:total-1000});
+  r.related.payment.state='review';
+  assert.equal(read().pay,'Оплачен');
+  assert.equal(read().paymentSummary.paid,total);
+  assert.equal(read().paymentSummary.due,0);
+  for(const mismatch of [{edit_revision:1},{amount_kopecks:123},{refunded_kopecks:1},{bank_id:null},{paid_at:null}]){
+    r.related.payments=[{...attempt,...mismatch}];
+    assert.equal(read().pay,'На проверке');
+    assert.equal(read().paymentSummary,undefined);
+  }
+});
+
+test('Свежие данные банка имеют приоритет при возврате и закрытой ссылке',()=>{
   const r=site(),total=43055;
   r.failed=true;
-  r.related.payment={state:'pending',edit_revision:2,amount_kopecks:total};
-  const p=r.related.ut_payment={ref,stale:false,verified:true,bank:'paid',state:'unpaid',total,paid:0,due:total};
+  r.related.payment={state:'paid',edit_revision:2,amount_kopecks:total};
+  const p=r.related.ut_payment={ref,stale:false,verified:true,bank:'paid',state:'paid',total,paid:total,due:0};
   const read=()=>project(snapshot([r]).visible[0]);
-  const full=()=>{
-    const {pay,paymentSummary}=read();
-    assert.equal(pay,'Оплачен');
-    assert.equal(paymentSummary.paid,total);
-    assert.equal(paymentSummary.due,0);
-  };
-  full();
-  Object.assign(p,{state:'partial',paid:1000,due:total-1000});
-  assert.equal(read().pay,'На проверке');
-  assert.equal(read().paymentSummary,undefined);
-  Object.assign(p,{state:'paid',paid:total,due:0});
-  full();
-  p.bank='pending';
-  full();
-  r.related.payment.state='paid';
+  assert.equal(read().pay,'Оплачен');
   for(const [bank,label] of [['refunded','Оплата возвращена'],['partial','Частичный возврат'],['reversed','Платёж отменён']]){
     p.bank=bank;
     assert.equal(read().pay,label);
     assert.equal(read().paymentSummary,undefined);
   }
+  Object.assign(p,{state:'unpaid',paid:0,due:total,bank:'pending',closed:true});
+  assert.match(read().pay,/Банк не подтвердил/);
+  assert.equal(read().paymentSummary,undefined);
+  p.closed=false;
+  assert.equal(read().paymentSummary.due,total);
   Object.assign(p,{state:'extra',paid:total+1,due:-1,bank:'paid'});
   assert.equal(read().pay,'Переплата');
   assert.equal(read().paymentSummary.due,-1);
+});
+
+test('Для старой оплаты по ссылке без эквайринга информация 1С видна только администратору',()=>{
+  for(const details of [{paymentLabel:'По ссылке'},{payment:'online'}]){
+    const index=snapshot([],[archive({details,payment:{state:'paid',paid:105,due:0}})]);
+    const e=index.visible[0],display=project(e,index);
+    assert.equal(display.pay,'Нет данных банка');
+    const [buyerOrder]=require('../history.cts').purchases(index,buyer.id,null);
+    const render=role=>require('../historyView.cts').archive(e,index,{role,token:'test'},'').content;
+    for(const html of [render('manager'),require('../orderCard.cts').purchase(buyerOrder,{kind:'breeder'}).content]){
+      assert.match(html,/Нет данных банка/);
+      assert.doesNotMatch(html,/Уже оплачено|Зачтено в 1С|Остаток в 1С/);
+    }
+    assert.match(render('admin'),/Зачтено в 1С[\s\S]*105 ₽/);
+  }
 });

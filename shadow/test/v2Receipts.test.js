@@ -66,6 +66,11 @@ test('V2. Просмотр заказов отдела и персональны
   const token='p'.repeat(43),link='https://ll-shadow-production.up.railway.app/v2/pay/'+token;
   let calls=[];
   const offer={url:link,amount:4007000,total:4008500,paid:1500,expiresAt:Date.now()+86400000};
+  await db.query('ALTER TABLE v2.queue ADD COLUMN IF NOT EXISTS payment_snapshot jsonb, ADD COLUMN IF NOT EXISTS onec_snapshot jsonb');
+  await db.query("INSERT INTO v2.queue(order_id,target,state,job_key) VALUES(101,'bank','done','bank/101')");
+  const update=(reason,paid,source='bank')=>db.query(`UPDATE v2.queue SET reason=$1,payment_snapshot=$2
+    WHERE order_id=101 AND target='bank'`,[reason,paid==null?null:{source,total:4008500,paid,due:4008500-paid,checkedAt:new Date()}]);
+  await update('bank_pending',1500);
   const bank={offer:async(client,id)=>{assert.equal(client,db);calls.push(id);return offer}};
   const load=(who,k=key,service=bank)=>receipt(db,who,k,env,'csrf_token',service,'payment-nonce');
 
@@ -123,7 +128,7 @@ test('V2. Просмотр заказов отдела и персональны
       assert.ok(!rendered.includes(details.managerRef));
       assert.ok(!rendered.includes(seriesKey));
       assert.ok(rendered.includes(link));
-      assert.match(rendered,/data-tbank-copy="">Копировать ссылку/);
+      assert.match(rendered,/data-tbank-copy="">Копировать/);
       assert.match(rendered,/nonce="payment-nonce" src="\/paymentClient.js/);
     }
   });
@@ -178,6 +183,12 @@ test('V2. Просмотр заказов отдела и персональны
   });
 
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
+    for(const scope of [act('manager'),act('breeder',4)]){
+      const {rendered}=await load(scope);
+      assert.match(rendered,/В режиме «Войти как»/);
+      assert.doesNotMatch(rendered,/data-tbank-|name="proof"|Отправить СМС|Проверить оплату/);
+      assert.ok(!rendered.includes(link));
+    }
     assert.equal((await load(act('manager'))).order.id,101);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
     assert.doesNotMatch((await load(act('manager'),delegated)).rendered,/Обмен с 1С|Причина проверки/);
@@ -223,9 +234,11 @@ test('V2. Просмотр заказов отдела и персональны
     await db.query("UPDATE v2.orders SET status='new' WHERE id=101");
     await db.query("UPDATE v2.queue SET reason=NULL WHERE order_id=101 AND target='onec'");
   });
-  await t.test('Карточка отражает подтверждение 1С и проверенный ответ банка',async()=>{
+  await t.test('Оплата по ссылке берётся из банковского снимка. Бухгалтерские данные видит только администратор',async()=>{
     await db.query("UPDATE v2.queue SET state='done' WHERE order_id=101 AND target='onec'");
-    await db.query("INSERT INTO v2.queue(order_id,target,state,job_key,reason) VALUES(101,'bank','done','bank/101','bank_paid')");
+    await update('bank_paid',4008500);
+    await db.query("UPDATE v2.queue SET onec_snapshot=$1 WHERE order_id=101 AND target='bank'",
+      [{total:4008500,paid:100,due:4008400,checkedAt:new Date()}]);
     const card=await load(buyer,key,null);
     assert.match(card.rendered,/В обработке/);
     assert.doesNotMatch(card.rendered,/Передан в 1С|Обмен с 1С|сверк/);
@@ -233,18 +246,25 @@ test('V2. Просмотр заказов отдела и персональны
     assert.doesNotMatch(card.rendered,/ждём отражения|Проверить оплату/);
     const staffBank={offer:async()=>null,staffState:async()=>({state:'paid'})};
     const shown=await load(manager,key,staffBank);
-    assert.match(shown.rendered,/Банк подтвердил, ждём отражения в 1С/);
-    assert.match(shown.rendered,/Проверить оплату/);
-    assert.doesNotMatch(shown.rendered,/СМС со ссылкой|Открыть оплату/);
+    assert.match(shown.rendered,/Оплачено/);
+    for(const r of [shown,card])assert.doesNotMatch(r.rendered,/ждём отражения|Проверить оплату|Зачтено в 1С|Остаток в 1С/);
+    const accounting=await load({identity:admin,role:'admin'},key,staffBank);
+    assert.match(accounting.rendered,/Оплачено/);
+    assert.match(accounting.rendered,/Зачтено в 1С[\s\S]*1 ₽[\s\S]*Остаток в 1С[\s\S]*40\s084 ₽/);
+    assert.doesNotMatch(shown.rendered,/Отправить СМС|Открыть оплату/);
     staffBank.staffState=async()=>({state:'paid',reflected:new Date()});
     assert.doesNotMatch((await load(manager,key,staffBank)).rendered,/ждём отражения|Проверить оплату/);
     assert.doesNotMatch(card.rendered,/Перейти к оплате/);
   });
 
   await t.test('Расчёт виден без ссылки. После изменения суммы нельзя выдать старую ссылку даже при гонке',async()=>{
-    await db.query('ALTER TABLE v2.queue ADD COLUMN IF NOT EXISTS payment_snapshot jsonb');
-    const update=(reason,paid)=>db.query(`UPDATE v2.queue SET reason=$1,payment_snapshot=$2
-      WHERE order_id=101 AND target='bank'`,[reason,paid==null?null:{total:4008500,paid,due:4008500-paid,checkedAt:new Date()}]);
+    for(const reason of ['bank_paid','bank_pending','settled_in_onec','overpaid_in_onec']){
+      await update(reason,reason==='bank_pending'?1500:4008500,'onec');
+      for(const who of [buyer,manager]){
+        const {rendered}=await load(who);
+        assert.doesNotMatch(rendered,/Оплачено|Уже оплачено|Открыть оплату|Перейти к оплате|Переплата|Зачтено в 1С/);
+      }
+    }
     await update('bank_pending',1500);
     const active=await load(buyer);
     assert.equal(active.rendered.match(/Уже оплачено/g)?.length,1);
@@ -257,7 +277,7 @@ test('V2. Просмотр заказов отдела и персональны
       assert.match(rendered,/Частично оплачен[\s\S]*Уже оплачено[\s\S]*40\s084,99 ₽[\s\S]*Остаток[\s\S]*0,01 ₽/);
       assert.ok(!rendered.includes(link));
     }
-    await update('overpaid_in_onec',4008501);
+    await update('bank_paid',4008501);
     const team=await staffHistory(db,manager,index,env);
     const shown=require('../staffOrder.mts').project(team.visible.find(e=>e.ref==='v101'),team);
     assert.equal(shown.pay,'Переплата');
@@ -265,12 +285,13 @@ test('V2. Просмотр заказов отдела и персональны
     for(const who of [buyer,manager]){
       const {rendered}=await load(who);
       assert.match(rendered,/Уже оплачено[\s\S]*40\s085,01 ₽[\s\S]*Переплата[\s\S]*0,01 ₽/);
-      assert.doesNotMatch(rendered,/К оплате|Перейти к оплате|СМС со ссылкой|Открыть оплату/);
+      assert.doesNotMatch(rendered,/К оплате|Перейти к оплате|Отправить СМС|Открыть оплату/);
       assert.ok(!rendered.includes(link));
     }
     await update('bank_paid',1500);
     const {rendered}=await load(buyer);
-    assert.match(rendered,/Уже оплачено[\s\S]*40\s085 ₽[\s\S]*Остаток[\s\S]*0 ₽/);
+    assert.match(rendered,/На проверке/);
+    assert.doesNotMatch(rendered,/К оплате|Уже оплачено/);
     assert.ok(!rendered.includes(link));
     await update('bank_paid',null);
   });

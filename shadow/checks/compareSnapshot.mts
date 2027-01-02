@@ -9,6 +9,7 @@ try{
   const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
   const mode=privateJob&&process.env.CUTOVER_RUN;
   if(mode==='links'){
+    if(process.env.ARCHIVE_JOB==='study')await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));
     await import("./releaseSites.mts").then(m=>m.checkSites()).catch(()=>console.log("Cutover incomplete sites"));
     await import('./legacyPayments.mts');

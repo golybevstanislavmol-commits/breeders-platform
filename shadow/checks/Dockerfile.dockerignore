@@ -16,3 +16,4 @@
 !shadow/checks/releaseReady.mts
 !shadow/checks/legacyPayments.mts
 !shadow/checks/releaseSites.mts
+!shadow/checks/archiveStudy.mts

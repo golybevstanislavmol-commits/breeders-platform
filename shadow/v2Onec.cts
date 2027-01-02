@@ -728,6 +728,38 @@ async function inspectNumbers(env:Env, last:number, linked:string|null, {fetch:s
   return {highest:highest?ledger.number(highest):null,duplicates,matched,nextFree:!numbers.has(last+1),
     confirmed:matched&&highest===last&&duplicates===0};
 }
-const api={install,create,inspect,inspectNumbers};
+// One-off private archive backfill. GET only, never requested by the storefront.
+type ArchivedRow={Ref_Key:string;Number:string;Date:string;СуммаДокумента:number;ФормаОплаты?:string;
+  СпособДоставки?:string;ТребуетсяДоставка?:boolean;ДатаОтгрузки?:string;АдресДоставки?:string};
+function archiveReader(env:Env,{fetch:send=globalThis.fetch}:Options={}){
+  const config=settings(env,true);
+  ensure(config,'CONFIG');
+  const {read}=transport(config!,send,true).inspection;
+  const columns=['Ref_Key','Number','Date','СуммаДокумента','ФормаОплаты','СпособДоставки',
+    'ТребуетсяДоставка','ДатаОтгрузки','АдресДоставки'];
+  return {
+    sample(ids:string[]){
+      ensure(ids.length>0&&ids.length<=6&&ids.every(id=>guid(id)),'REFERENCE');
+      return read<ArchivedRow>(orderEntity,columns,'DeletionMark eq false and ('+condition(ids,'Ref_Key')+')',ids.length);
+    },
+    async pages(until:string){
+      ensure(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(until),'DATE');
+      const {partner,party}=await retail.verify(read,config!.cfg);
+      const filter="DeletionMark eq false and (Партнер_Key eq guid'"+partner+"' or Контрагент_Key eq guid'"+party+"') and Date le datetime'"+until+"'";
+      const rows=new Map<string,ArchivedRow>();
+      for(let offset=0;offset<10000;offset+=500){
+        const page=await read<ArchivedRow>(orderEntity,columns,filter,500,'Date,Ref_Key',offset);
+        for(const r of page){
+          const id=ref(r.Ref_Key);
+          ensure(id&&!rows.has(id),'DUPLICATE');
+          rows.set(id!,r);
+        }
+        if(page.length<500)return rows;
+      }
+      throw Error('INCOMPLETE');
+    }
+  };
+}
+const api={install,create,inspect,inspectNumbers,archiveReader};
 export type Module=typeof api;
 module.exports=api;

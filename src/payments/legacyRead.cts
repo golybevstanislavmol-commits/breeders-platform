@@ -4,14 +4,13 @@ const {createHmac,timingSafeEqual,createHash}:typeof import('node:crypto')=requi
 const {inspection,same,sameTerms,fingerprint}=require('../onec/exchange');
 const {review,tracks,paymentReady}=require('../onec/orderShipment');
 const {number}=require('../onec/simulator');
-const {validSettlement}=require('../onec/paymentRead');
 const {amount,publicLink}=require('./orderBill');
-const {snapshot,ready,sameOrder,ledger,balance,usable,enabled}=require('./orderBalance');
+const {snapshot,ready,sameOrder,ledger,balance,received,usable,enabled}=require('./orderBalance');
 type Row=Record<string,any>;
-type Bank={registered:boolean;state:string;id:string};
+type Bank={registered:boolean;state:string;id:string;refunded?:number};
 type Data={id:number;revision:number;digest:string;timestamp:number;state:string;bank:string;
  total:number;paid:number;due:number;closed:boolean;expires:number;url?:string};
-type Entry={data:Data;raw:string;job?:Row};
+type Entry={data:Data;raw:string;bank:Bank;job?:Row};
 const keyFor=(o:Row)=>createHash('sha256').update(JSON.stringify([o.id,o.edit_revision,o.user_id,o.status,
  o.exchange,o.job,o.observed_version,o.payment_choice,o.pending_edit,o.cancel_request_id,o.onec_review,
  o.onec_auto,o.warehouse_status,fingerprint(o)])).digest('hex');
@@ -29,6 +28,7 @@ async function inspectOrder(o:Row,io=inspection,stage: (name:string)=>void=()=>{
  stage('lookup');
  const x=await io.lookup(number(o.id));
  if(!x)return;
+ if(x.Статус==='Закрыт'){stage('closed');return}
  // Dispatch date and planning mode can change after checkout. Recheck
  // this snapshot again at confirmation. The address, delivery method,
  // warehouse, parties, amounts and every invoice line must still match.
@@ -60,43 +60,46 @@ async function inspectOrder(o:Row,io=inspection,stage: (name:string)=>void=()=>{
  return next;
 }
 
-function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
+function reader({db,env,readState,inspect=inspectOrder}:{
  db:unknown;env:NodeJS.ProcessEnv;readState:(l:Row)=>Promise<Bank>;
- readPayments:(r:string[])=>Promise<Map<string,Row>>;inspect?:typeof inspectOrder}){
+ inspect?:typeof inspectOrder}){
  const memory=new Map<number,Entry>(),inflight=new Map<number,Promise<Data|undefined>>();
  function project(o:Row|undefined){
-  if(!o||o.details?.payment!=='online')return o;
+  if(!o)return;
   const record=memory.get(o.id);
-  if(!record||Date.now()-record.data.timestamp>ttl||record.raw!==keyFor(o))
-    return {...o,exchange:'error'};
-  const {total,paid,due,state,closed,timestamp}=record.data;
-  const verifiedPosting=record.data.bank==='pending'&&paid>=total&&['paid','extra'].includes(state);
-  const ut_payment={total,paid,due,state,closed,verifiedPosting,checked_at:new Date(timestamp),stale:false};
-  return {...o,ut_payment,exchange:record.job?'synced':'error',job:record.job||o.job};
+  const base={...o,bankOnly:true,exchange:'error',linkClosed:!!o.job?.closed||o.status==='delivered'};
+  if(o.details?.payment!=='online'||!record||Date.now()-record.data.timestamp>ttl||record.raw!==keyFor(o))return base;
+  return {...base,linkClosed:record.data.closed,bankReading:record.bank,
+    exchange:record.job?'synced':'error',job:record.job||o.job};
  }
  async function load(id:number,observed?:Bank){
   const o=await snapshot(db,id);
   const rows=await ledger(db,id),l=rows.at(-1);
   if(!o||rows.length!==1||!l.managed||!l.bank_id||l.refused||l.failed_at||
      !l.public_code||l.page_ref!==l.ut_ref||o.payment_choice!=null||!sameOrder(o,l)||
-     !['pending','paid'].includes(l.state))return;
+     !['pending','paid','expired','partial','refunded','reversed','review'].includes(l.state)||
+     Number(l.credit_kopecks)!==0||Number(l.amount_kopecks)!==amount(o))return;
   const b=observed||await readState(l);
   if(!b||b.id!==l.bank_id)return;
-  const p=(await readPayments([l.ut_ref])).get(l.ut_ref);
-  if(!p||!validSettlement(p)||amount(o)!==p.total)return;
+  if(!['pending','paid','expired','partial','refunded','reversed','review'].includes(b.state)||
+     l.state!=='pending'&&l.state!==b.state&&!(l.state==='paid'&&['partial','refunded','reversed'].includes(b.state)))return;
+  const total=amount(o),paid=received({...l,state:b.state,refunded_kopecks:b.refunded||0});
+  if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(paid)||paid<0||paid>total||
+    b.state==='partial'&&(!paid||paid===total))return;
   const data:Data={id,revision:o.edit_revision,digest:digest(o,l),timestamp:Date.now(),bank:b.state,
-   total:p.total,paid:p.paid,due:p.due,state:p.state,closed:p.closed,expires:+l.expires_at};
-  const entry:Entry={data,raw:keyFor(o)};
+   total,paid,due:total-paid,state:paid===total?'paid':paid?'partial':'unpaid',
+   closed:!!o.job?.closed||o.job?.remote==='Закрыт'||o.status==='delivered',expires:+l.expires_at};
+  const entry:Entry={data,raw:keyFor(o),bank:b};
   let phase='balance';
-  if(!p.closed&&p.due>0&&p.due===Number(l.amount_kopecks)&&p.paid===Number(l.credit_kopecks)&&
+  if(!data.closed&&data.due>0&&
      b.registered&&b.state==='pending'&&l.state==='pending'&&!l.closed_at&&!l.invalidated_at&&l.expires_at>Date.now()&&
      (!l.by_number||o.details.sberNumberLink===true)&&enabled(env)){
    phase='document';
-   const job=await inspect(o,undefined,name=>{phase=name}).catch(()=>undefined);
-   if(job){
-    const projected={...o,job,exchange:'synced'};
+   const job=await inspect(o,undefined,name=>{phase=name;if(name==='closed')data.closed=true}).catch(()=>undefined);
+   if(job&&!data.closed){
+    const projected={...o,job,bankOnly:true,exchange:'synced'};
     phase='eligibility';
-    if(ready(projected)&&usable(projected,l,balance(projected,rows,p),env)){
+    if(ready(projected)&&usable(projected,l,balance(projected,rows),env)){
      entry.job=job;
      data.url=publicLink(env,l);
      phase='ready';
@@ -111,7 +114,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
      link.public_code!==l.public_code||link.by_number!==l.by_number||
      digest(current,link)!==data.digest||+link.expires_at!==data.expires)return;
   memory.set(id,entry);
-  console.log('Payment reconciliation '+JSON.stringify({id,state:p.state,bank:b.state,phase,closed:p.closed,enabled:enabled(env)}));
+  console.log('Payment reconciliation '+JSON.stringify({id,state:data.state,bank:b.state,phase,closed:data.closed,enabled:enabled(env)}));
   return data;
  }
  async function check(id:number,force=false,observed?:Bank){

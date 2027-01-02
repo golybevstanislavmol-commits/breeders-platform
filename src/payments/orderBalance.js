@@ -71,19 +71,17 @@ function reflected(credits,rows,utPaid) {
 function balance(o,rows,fresh) {
   const l=rows.at(-1);
   const total=amount(o);
-  const bank=rows.map(received).filter(Boolean);
+  const reading=o.bankOnly&&o.bankReading;
+  const bank=rows.map(r=>reading&&r.state==='pending'&&r.bank_id===reading.id?
+    received({...r,state:reading.state,refunded_kopecks:reading.refunded||0}):received(r)).filter(Boolean);
   const bankPaid=bank.reduce((sum,n)=>sum+n,0);
-  const cache=o.ut_payment;
+  const cache=!o.bankOnly&&o.ut_payment;
   const newer=cache && !cache.stale && (!l?.ut_checked_at || new Date(cache.checked_at)>l.ut_checked_at);
-  const ut=fresh || (newer?cache:null);
-  const utPaid=Number(ut?.paid??l?.ut_paid??0);
-  // A closed document cannot authorize a charge. Its freshly verified
-  // full posting still settles an outstanding, uncaptured bank attempt.
-  const settled=ut?.verifiedPosting===true && !fresh && !bankPaid && utPaid>=total &&
-    rows.length===1 && l.state==='pending' && sameOrder(o,l);
-  const badUt=ut && (ut.closed && !settled || ut.state==='review' || Number(ut.total)!==total ||
+  const ut=o.bankOnly?null:fresh || (newer?cache:null);
+  const utPaid=o.bankOnly?0:Number(ut?.paid??l?.ut_paid??0);
+  const badUt=ut && (ut.closed || ut.state==='review' || Number(ut.total)!==total ||
       Number(ut.due)!==total-utPaid || !Number.isSafeInteger(utPaid) || utPaid<0);
-  const ambiguous=!!(badUt || (!fresh && l?.ut_ambiguous && !settled) ||
+  const ambiguous=!!(badUt || (!o.bankOnly && !fresh && l?.ut_ambiguous) ||
     bankPaid && utPaid && (fresh ? !reflected(ut.credits,rows,utPaid) :
       utPaid>bankPaid || utPaid!==Number(l?.ut_paid) && utPaid!==bankPaid));
   const paid=bankPaid || utPaid;
@@ -96,7 +94,7 @@ function balance(o,rows,fresh) {
     ambiguous,unsafe};
 }
 function pending(o,l,b) {
-  return ready(o) && sameOrder(o,l) && !b.unsafe && !l.invalidated_at && !l.failed_at &&
+  return !o.linkClosed && ready(o) && sameOrder(o,l) && !b.unsafe && !l.invalidated_at && !l.failed_at &&
     b.due===Number(l.amount_kopecks) && b.paid===Number(l.credit_kopecks) && b.due>0 &&
     l.state==='pending' && !l.closed_at && l.expires_at>Date.now() && liveForm(l.form_url,l.bank_id);
 }
@@ -114,6 +112,9 @@ function stateFor(o,l,b,env,{report=false}={}) {
   if (b.unsafe || l?.refused) return 'review';
   if (b.overpaid) return 'overpaid';
   if (!b.due) return 'paid';
+  if (o.bankOnly && o.linkClosed) return 'closed';
+  if (o.bankOnly && o.bankReading?.id===l?.bank_id && ['expired','partial','refunded','reversed'].includes(o.bankReading?.state))
+    return o.bankReading.state;
   if (o.payment_choice!=null || o.onec_review || o.exchange==='error' || (l?.method_changed || l?.failed_at) && !l.closed_at) return 'review';
   if (o.observed_version || o.job?.shipment?.paymentConflict) return 'updating';
   // Только для сводки банка. При коротком опросе 1С проверяем, что

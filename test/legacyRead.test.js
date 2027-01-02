@@ -15,35 +15,41 @@ function sample(id,price){
   form_url:'https://epay.sberbank.ru/pp/pay_ru?orderId='+bank_id,edit_revision:0,order_id:id,public_code:'test',
   expires_at:new Date(Date.now()+500000),order_hash:fingerprint(o),amount_kopecks:total,credit_kopecks:0,total_kopecks:total};
  const db={query:async sql=>{assert.match(sql,/^SELECT/);return {rows:[sql.includes('FROM orders o JOIN')?o:l]}}};
- let paid=0,registered=true,inspections=0,closed=false;
- const r=reader({db,env,readState:async()=>({registered,state:'pending',id:bank_id}),
-  readPayments:async()=>new Map([[o.job.ref,{paid,total,due:total-paid,state:paid===0?'unpaid':paid===total?'paid':paid>total?'extra':'partial',closed}]]),
-  inspect:async()=>{inspections++;return {...o.job,shipment:{paymentReady:true}}}});
- return {o,r,l,total,inspect:()=>inspections,pay:p=>paid=p,hold:()=>registered=false,close:()=>closed=true};
+ let state='pending',registered=true,inspections=0,closed=false,refunded=0;
+ const r=reader({db,env,readState:async()=>({registered,state,id:bank_id,refunded}),
+  readPayments:assert.fail,
+  inspect:async(o,io,stage)=>{inspections++;if(closed){stage('closed');return}return {...o.job,shipment:{paymentReady:true}}}});
+ return {o,r,l,total,inspect:()=>inspections,bank:(s,v=0)=>{state=s;refunded=v},hold:()=>registered=false,close:()=>closed=true};
 }
 test('112. Ссылка доступна только после сверки. При изменении суммы и холде доступ снимается',async()=>{
- const {o,r,l,total,pay,hold,inspect}=sample(112,6283.2);
+ const {o,r,l,total,bank,hold,inspect}=sample(112,6283.2);
+ o.ut_payment={state:'paid',paid:total,due:0,total,stale:false};
+ l.ut_paid=total;l.ut_ambiguous=true;
  const can=()=>usable(r.project(o),l,balance(r.project(o),[l]),env);
  assert.ok(!can());
  const [a,b]=await Promise.all([r.check(112),r.check(112)]);
  assert.equal(inspect(),1);assert.equal(a.url,env.PUBLIC_URL+'/p/112');assert.deepEqual(a,b);
  assert.ok(!JSON.stringify(a).includes(l.bank_id));assert.ok(can());assert.equal(o.exchange,'error');
  o.pending_edit=true;assert.ok(!can());o.pending_edit=undefined;
- pay(100);assert.ok(!(await r.check(112,true)).url);assert.ok(!can());
- pay(0);hold();assert.ok(!(await r.check(112,true)).url);assert.ok(!can());
- pay(total+100);assert.equal((await r.check(112,true)).state,'extra');assert.ok(!can());
-});
-test('70. Полная оплата 1С блокирует ранее зарегистрированный счёт без регистрации и изменений',async()=>{
- const {o,r,l,total,pay,inspect}=sample(70,6247.5);pay(total);
- const a=await r.check(70);assert.equal(a.due,0);assert.equal(a.url,undefined);assert.equal(inspect(),0);
+ l.amount_kopecks--;assert.equal(await r.check(112,true),undefined);assert.ok(!can());l.amount_kopecks++;
+ hold();assert.ok(!(await r.check(112,true)).url);assert.ok(!can());
+ bank('paid');const data=await r.check(112,true);assert.equal(data.paid,total);assert.equal(data.due,0);
+ assert.equal(data.url,undefined);assert.ok(!can());
  const x=r.project(o);assert.equal(stateFor(x,l,balance(x,[l]),env),'paid');
 });
-test('Закрытый документ с полным поступлением погашает долг. Закрытие само по себе не подтверждает оплату',async()=>{
- const {o,r,l,total,pay,close}=sample(70,6247.5);
- close();l.ut_ambiguous=true;
- for(const [paid,expected] of [[0,'review'],[total-1,'review'],[total,'paid'],[total+1,'overpaid']]){
-  pay(paid);
-  assert.equal((await r.check(70,true)).url,undefined);
+test('70. Закрытый заказ недоступен для оплаты. Поступление в 1С не выдаётся за банковское списание',async()=>{
+ const {o,r,l,total,close}=sample(70,6247.5);close();
+ l.ut_paid=total;o.ut_payment={total,paid:total,closed:true,stale:false,state:'paid',due:0};
+ const a=await r.check(70);assert.equal(a.paid,0);assert.equal(a.url,undefined);assert.equal(a.closed,true);
+ const x=r.project(o);assert.equal(stateFor(x,l,balance(x,[l]),env),'closed');
+ assert.ok(!usable(x,l,balance(x,[l]),env));
+});
+test('Истёкшая ссылка, возврат, сторно и сверка банка исключают повторную оплату',async()=>{
+ const {o,r,l,total,bank}=sample(70,6247.5);
+ for(const expected of ['review','expired','reversed','refunded','partial']){
+  bank(expected,expected==='partial'?100:0);
+  const d=await r.check(70,true);assert.equal(d.url,undefined);
+  assert.equal(d.paid,expected==='partial'?total-100:0);
   const x=r.project(o),b=balance(x,[l]);
   assert.equal(stateFor(x,l,b,env),expected);assert.ok(!usable(x,l,b,env));
  }

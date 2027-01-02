@@ -10,6 +10,7 @@ const states={
   pending:['Ожидает оплаты','pending'],
   review:['Нужна проверка оплаты','pending'],
   paid:['Оплачено','paid'],
+  closed:['Заказ закрыт','neutral'],
   expired:['Срок ссылки истёк','pending'],
   refunded:['Оплата возвращена','neutral'],
   reversed:['Платёж отменён','reversed'],
@@ -49,14 +50,15 @@ function amounts(link,view) {
   const line=(title,value)=>known(value) && html`<div><dt>${title}</dt><dd>${money(value)}</dd></div>`;
   return html`<dl class="pay-amounts">
     ${line('Сумма заказа',link.total)}
-    ${line('Оплачено',link.paid)}
+    ${line(view.state==='closed'?'Оплачено по ссылке':'Оплачено',link.paid)}
     ${link.overpaid>0 ? line('Переплата',link.overpaid) :
-      view.state!=='cancelled' && line(view.canPay ? link.paid>0?'К доплате':'К оплате':'Остаток',link.due)}
+      !['cancelled','closed'].includes(view.state) && line(view.canPay ? link.paid>0?'К доплате':'К оплате':'Остаток',link.due)}
   </dl>`;
 }
 
 function guidance(link,{state,canPay,url,audience}) {
   const staff=audience==='staff';
+  if (state==='closed') return 'Оплата по ссылке недоступна. Повторно платить не нужно.';
   if (canPay) return staff && link.expires && 'Оплатить можно до '+stamp(link.expires);
   if (state==='waiting') {
     if (staff) return 'Оплата станет доступна после оформления расходного ордера на весь заказ.';

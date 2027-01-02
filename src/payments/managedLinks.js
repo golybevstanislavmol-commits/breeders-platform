@@ -51,10 +51,10 @@ async function panel(db,order,env,customer=false) {
 
 function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify=notifyManagers,existingOnly=false}) {
   const reconciliation=existingOnly && env.LL_PAYMENT_BRIDGE &&
-    require('./legacyRead.cts').reader({db,env,readState,readPayments});
+    require('./legacyRead.cts').reader({db,env,readState});
   const readOrder=async(c,id,lock)=>{
     const o=await snapshot(c,id,lock);
-    return reconciliation ? reconciliation.project(o) : o;
+    return reconciliation ? reconciliation.project(o) : existingOnly&&o?{...o,bankOnly:true,exchange:'error'}:o;
   };
   async function inspect(o) {
     check(ready(o),error);
@@ -215,7 +215,10 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
     const before=await readOrder(db,link.order_id);
     const preflight=opening && enabled(env) && !link.closed_at && r.registered && ready(before) &&
       sameOrder(before,link) && !link.invalidated_at && !link.failed_at && link.expires_at>Date.now();
-    const fresh=preflight ? await inspect(before) : undefined;
+    // The cutover gateway verifies the document and its shipment only.
+    // The merchant bank is the sole source of settlement for issued links.
+    const fresh=preflight&&!existingOnly ? await inspect(before) : undefined;
+    const confirmed=preflight&&(existingOnly ? await verify(before,before.job) : !!fresh);
     const result=await tx(async c=>{
       const o=await readOrder(c,link.order_id,true);
       const rows=await ledger(c,link.order_id);
@@ -231,7 +234,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       // После смены способа продолжаем получать статус прежней операции без её отзыва.
       const monitor=o.payment_choice!=null || active.method_changed || o.details.payment!=='online';
       const mismatch=!monitor && !active.closed_at && (!sameOrder(o,active) || o.job?.shipment?.paymentConflict===true ||
-        latest && preflight && !fresh || b.bankPaid!==Number(active.credit_kopecks) ||
+        latest && preflight && !confirmed || b.bankPaid!==Number(active.credit_kopecks) ||
         b.utPaid>0 && !b.bankPaid && !b.ambiguous || updated.some(t=>['partial','refunded'].includes(t.state)));
       if (mismatch && !existingOnly) {
         await invalidate(c,o,active);
@@ -241,7 +244,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
         r.registered && l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
       if (decline) await c.query('UPDATE order_payment_links SET decline_attempted_at=now() WHERE code=$1',[l.code]);
       await project(c,o,env,fresh,existingOnly);
-      const url=latest && !mismatch && fresh && r.registered && usable(o,active,b,env) &&
+      const url=latest && !mismatch && confirmed && r.registered && usable(o,active,b,env) &&
         before.job.version===o.job.version && !await current(c,o.id) && active.form_url;
       return {o,b,credited,decline,url};
     });

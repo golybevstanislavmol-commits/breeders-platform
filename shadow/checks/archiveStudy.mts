@@ -10,11 +10,9 @@ const facts:import('../archiveSnapshot.cts').Module=require('../archiveSnapshot.
 const {validOnecForm}=require('../../src/paymentMethods.js');
 const env=process.env,from=env.V1_COMPARE_URL,to=env.V2_COMPARE_URL;
 const history:import('../historySource.cts').HistorySource=require('../historySource.cts');
-const wanted=['19080','16493','13885'];
 type Row={ref:string;num:string;ordered:string;total:string;single:boolean;signature:string;
   note?:string;address?:string;delivery?:string;extra?:string;
   method?:string;form?:string;carrier?:string;required?:boolean;ship?:string};
-const number=(n:string)=>n.replace(/^.*?([0-9]+)$/,'$1').replace(/^0+/,'');
 const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'other':'';
 const mode=env.ARCHIVE_JOB;
 let stage='binding';
@@ -35,6 +33,7 @@ try{
       FROM public.archive_orders a ${reuse?'LEFT JOIN v2.archive_order_facts f ON a.ref=f.ref AND f.signature='+facts.stamp:''}
       WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`)).rows;
   });
+  if(!rows.length)throw Error();
   stage='read';
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
@@ -67,7 +66,7 @@ try{
   }
   console.log('Cutover coverage '+JSON.stringify({mode,orders:rows.length,...stats}));
   stage='validation';
-  if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();
+  if(stats.conflict||!out.length||stats.matched<out.length*(mode==='collect'?0.9:1)||out.length!==rows.length)throw Error();
   stage='publish';
   if(mode!=='report')await target.connect(config,async db=>{
     const m=await target.manifest(db);
@@ -75,22 +74,9 @@ try{
     await facts.save(db,out);
   });
   stage='check';
-  const generation=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
-  const site:import('../source.cts').Projection[]=[];
-  stage='list';
-  await source.scan(to,page=>{site.push(...page)},{ca:env.V2_COMPARE_CA,independent:true});
-  const {compile,purchases}=require('../history.cts');
-  const index=compile(generation,{profiles:new Map(),currentOrders:()=>site,get:(id:string)=>site.find(x=>x.id===id)});
-  stage='render';
-  const view=require('../customerHistory.cts');
-  for(const r of generation.orders)if(wanted.includes(number(r.num))){
-    const e=index.byId.get('a'+r.id);
-    const record=e?.uid&&purchases(index,e.uid,null,true).find((v:{ref:string})=>v.ref===e.ref);
-    const session={readOnly:true,purchases:record?[record]:[]};
-    const test=(body:string)=>!!record?.address&&body.includes(record.address)&&body.includes('Отгрузка')&&body.includes('QR или наличные')&&body.includes('Курьер');
-    console.log('Cutover sample '+JSON.stringify({order:number(r.num),assigned:!!e?.uid,same:e?.uid===index.byId.get('119')?.uid,
-      owner:e?.archiveDestination,visible:!!record,linkedGuest:!!index.cards.get(e?.uid)?.guest,review:e?.needsReview,
-      list:!!record&&test(view.view(session,'breeder',null,false).content),card:!!record&&test(view.card(session,record,'breeder',null).content)}));
-  }
-  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='report'?0:out.length}));
+  const {orders}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
+  const count=(fn:(order:typeof orders[number])=>boolean)=>orders.filter(fn).length;
+  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='report'?0:out.length,
+    visible:orders.length,address:count(r=>!!r.street&&!!r.city),ship:count(r=>!!r.shipDate),
+    method:count(r=>!!r.details.method),payment:count(r=>!!r.details.paymentLabel)}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

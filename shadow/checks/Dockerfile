@@ -1,28 +1,19 @@
-FROM node:24-bookworm-slim AS ui
-WORKDIR /srv/shadow
-COPY shadow/package.json shadow/package-lock.json ./
-RUN npm ci --include=dev --ignore-scripts --no-audit --no-fund
-COPY shadow/ui ./ui
-COPY shadow/checks/build.mts ./checks/build.mts
-COPY shadow/tsconfig.json shadow/*.mts ./
-COPY src/delivery/geo.js /srv/src/delivery/geo.js
-RUN npm run build
-
+# One-off private comparison. No web listener, gateway or application startup.
 FROM node:24-bookworm-slim
 WORKDIR /srv
-# Build this Dockerfile from the repository root. Only the shadow dependencies,
-# shared application sources and browser assets are included. No app entry point.
 COPY shadow/package.json shadow/package-lock.json ./
-RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
-COPY src ./src
-COPY scripts/archive-addresses.js ./scripts/archive-addresses.js
-COPY public ./public
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 WORKDIR /srv/shadow
-COPY shadow/replay ./replay
-COPY shadow/brand ./brand
-COPY shadow/*.cts shadow/*.mts shadow/*.css shadow/desktopPets.webp ./
-COPY --from=ui /srv/shadow/dist ./dist
-COPY shadow/checks/*.mts ./checks/
-RUN node -e "require('./history.cts');require('./customerHistory.cts')"
+COPY shadow/source.cts shadow/v2Database.cts shadow/v2Ledger.cts shadow/v2Sql.cts shadow/v2Import.cts shadow/v2Tables.cts shadow/v2Compare.cts ./
+COPY shadow/checks/compareSnapshot.mts ./checks/
+COPY src /srv/src
+COPY public/deskRedemption.js public/loyaltyPoints.js public/productOffers.js public/shopOffers.js /srv/public/
+COPY shadow/v2Onec.cts shadow/phoneRules.mts shadow/v2CustomersDelta.cts ./
+COPY scripts/archive-addresses.js /srv/scripts/
+COPY shadow/archiveFacts.mts shadow/archiveAddress.mts shadow/addressRules.mts shadow/shopAddresses.mts shadow/profilePages.mts ./
+COPY shadow/archiveSnapshot.cts shadow/v2Delta.cts shadow/disabledTrials.cts ./
+COPY shadow/checks/releaseStatus.mts shadow/checks/mergeSnapshot.mts shadow/checks/releaseReady.mts shadow/checks/legacyPayments.mts shadow/checks/releaseSites.mts shadow/checks/archiveStudy.mts ./checks/
+COPY shadow/access.mts shadow/roles.mts shadow/historySource.cts ./
+RUN node -e "require('./historySource.cts');require('./archiveFacts.mts');require('./v2Onec.cts');require('./v2CustomersDelta.cts')"
 USER node
 CMD ["node","checks/compareSnapshot.mts"]

@@ -11,41 +11,22 @@ try{
   if(mode==='links'){
     if(process.env.CARD_REVIEW==='fields')try{
       const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
-      for(const tag of ['V1','V2']){
-        const rows=await reader.readOnly(process.env[tag+'_COMPARE_URL']!,process.env[tag+'_COMPARE_CA'],async db=>
-          (await db.query(`select o.id=113 example, o.total in (7042,6247.5) expected_total, o.created_by is not null staffed,
-            c.state='paid' summary_paid, c.state='review' summary_review, c.amount_kopecks=l.total_kopecks check_total,
-            c.bank_id=l.bank_id and c.bank_number=l.bank_number same_attempt, l.edit_revision=c.edit_revision same_revision,
-            p.settled_revision=o.edit_revision settled,p.ut_ref=l.ut_ref and p.ut_ref::text=lower(u.job->>'ref') bound,
-            not (l.invalidated_at is not null or l.refused or l.failed_at is not null or l.method_changed) valid,
-            l.refunded_kopecks=0 no_return, l.paid_at is not null paid_at, l.credit_kopecks=0 uncredited,
-            o.details->>'payment_review'='true' review, u.state='error' exchange_error, u.state='pending' exchange_pending,
-            l.total_kopecks=(o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0))*100 same_total,
-            sp.state='paid' ut_paid,sp.due=0 ut_no_due, sp.due>0 ut_due,sp.total=l.total_kopecks ut_total,
-            o.onec_manager_ref is not null assigned, o.onec_manager_id is not null local_owner,
-            coalesce(trim(o.comment),'')<>'' customer_comment,coalesce(trim(o.manager_note),'')<>'' staff_note,
-            coalesce(trim(o.details->>'orderNote'),'')<>'' customer_note,coalesce(trim(o.details->>'addr_note'),'')<>'' addr_note,
-            coalesce(trim(o.details#>>'{onecNotes,order}'),'')<>'' order_note,
-            coalesce(trim(o.details#>>'{onecNotes,delivery}'),'')<>'' courier_note,
-            coalesce(trim(o.details->>'comment'),'')<>'' other_note,
-            o.details->>'payment'='online' online, o.payment_choice is not null changing,
-            o.status in ('confirmed','new','shipped') open_status, u.state='synced' synced,
-            o.cancel_request_id is not null cancelling, p.order_id is not null as has_page,
-            p.ut_ambiguous, l.managed, l.bank_id is not null registered, l.expires_at>now()+interval '1 minute' remaining,
-            l.closed_at is null unsettled, l.bank_state='pending' pending, l.bank_state='paid' paid, l.bank_state='expired' expired,
-            l.bank_checked_at>now()-interval '10 minutes' recent,l.edit_revision=o.edit_revision unchanged,c.state='pending' waiting,
-            l.amount_kopecks=704200 exact
-            ${tag==='V1'?`, p.by_number, o.details->>'sberNumberLink'='true' by_num, o.details->>'sberLink'='true' sber,
-                l.form_url is not null has_form, coalesce(nullif(u.job->'prior','null'::jsonb),u.job->'doc')->>'Комментарий' is not null remote_note,
-                (coalesce(nullif(u.job->'prior','null'::jsonb),u.job->'doc')->>'Комментарий') is distinct from (o.details#>>'{onecNotes,order}') differing,
-                (select count(*) from public.order_payment_sms sms where sms.code=l.code and accepted) sent`:''}
-          from public.orders o left join public.ut_orders u on u.order_id=o.id left join public.order_payment_pages p on p.order_id=o.id
-          left join public.order_payment_links l on l.order_id=o.id left join public.order_payment_checks c on c.order_id=o.id
-          left join public.ut_payment_snapshots sp on sp.ref=l.ut_ref
-          where o.id=113 or (l.bank_state='pending' and l.closed_at is null and l.managed) order by o.id`)).rows);
-        console.log('Card fields '+tag+' '+JSON.stringify(rows));
-      }
-    }catch(e){console.log('Card review incomplete '+String((e as {code?:unknown}).code??'error').slice(0,6))}
+      const {confirmedCapture,existingAttempt}=await import('../legacyBank.mts');
+      await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>{
+        const rows=(await db.query<import('../legacyBank.mts').LegacyOrder&{total:number}>(`SELECT o.id,
+          ((o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0))*100)::int AS total,
+          jsonb_build_object('edit_revision',o.edit_revision,'details',o.details,'payment_choice',o.payment_choice) AS "order",
+          jsonb_build_object('payment',to_jsonb(c),'ut',jsonb_build_object('ref',u.job->>'ref'),'page',to_jsonb(p),
+            'ut_payment',to_jsonb(sp),'payments',(select jsonb_agg(to_jsonb(l)) from public.order_payment_links l where l.order_id=o.id)) as related
+          FROM public.orders o JOIN public.ut_orders u ON o.id=u.order_id JOIN public.order_payment_checks c ON c.order_id=o.id
+          LEFT JOIN public.ut_payment_snapshots sp ON sp.ref::text=lower(u.job->>'ref')
+          LEFT JOIN public.order_payment_pages p ON p.order_id=o.id WHERE o.details->>'payment'='online'`)).rows;
+        const example=rows.find(x=>x.id===113);
+        console.log('Card settlement '+JSON.stringify({checked:rows.length,confirmed:rows.filter(x=>confirmedCapture(x,x.total)).length,
+          found:!!example,payment:!!example&&!!existingAttempt(example,example.total),confirmed113:!!example&&confirmedCapture(example,example.total),
+          flag:!!example?.related?.ut_payment?.reason}));
+      });
+    }catch{console.log('Card check incomplete')}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));
     await import("./releaseSites.mts").then(m=>m.checkSites()).catch(()=>console.log("Cutover incomplete sites"));

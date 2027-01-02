@@ -72,6 +72,11 @@ export function productUrl(kind: unknown, id: unknown) {
   return '/catalog?kind=' + (kind === 'owner' ? 'owner' : 'breeder') + '&id=' + id;
 }
 
+export function paymentThumb(p: Images, eager: boolean) {
+  const id = media.paymentKey(cover(p));
+  return { src: id ? '/payment-photo/' + id + '.webp' : null, eager };
+}
+
 export function thumbProps(p: Images, originalOnly = false) {
   const original = cover(p);
   const src = originalOnly ? original : media.variant(original)?.thumb || original;

@@ -39,6 +39,13 @@ export function key(src: unknown): string | null {
   return photo && createHash('sha256').update(photo.src).digest('hex').slice(0, 32);
 }
 
+// Match the same cover in both feeds even when the CDN host or size differs.
+// The public payment page can only address these 160px covers.
+export function paymentKey(src: unknown): string | null {
+  const photo = image(src);
+  return photo && createHash('sha256').update('cover:' + photo.key).digest('hex').slice(0, 32);
+}
+
 export function variant(src: unknown, detail = false) {
   if (typeof src !== 'string') return null;
   const id = key(src);

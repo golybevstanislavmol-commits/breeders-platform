@@ -18,7 +18,7 @@ type Card = {
 // authorised handler, never fetched by the renderer or inferred from the URL.
 const {html,rub,time,reactScreen}=require('./view.cts').helpers;
 const {base}: import('./v2Checkout.cts').Module=require('./v2Checkout.cts');
-const {productUrl,thumbProps}: typeof import('./catalogView.mts')=require('./catalogView.mts');
+const {productUrl,thumbProps,paymentThumb}: typeof import('./catalogView.mts')=require('./catalogView.mts');
 const present=(v: unknown)=>v!=null&&v!==''&&v!==false;
 const slot=(value: unknown)=>present(value)?html`${value}`:null;
 const details=(entries: Field[])=>entries.filter(([,value])=>present(value)).map(([label,value])=>[label,String(value)]);
@@ -28,6 +28,7 @@ function pairs(entries: Field[]){
 }
 function productRows(lines: Row[],staff=false,{snapshot,entry,kind=entry?.row?.order?.details?.kind,publicPage=false}: Products={}){
   const match=require('./catalog.cts').ready(snapshot)&&require('./deskRepeat.cts').matcher(snapshot);
+  let firstPhoto=true;
   return lines.map((l: Row,i: number)=>{
     const raw=entry?.lines?.[i]||l;
     const product=!staff&&!entry&&!publicPage?l.product:match&&match.product(raw,entry?.origin==='archive',staff);
@@ -35,7 +36,9 @@ function productRows(lines: Row[],staff=false,{snapshot,entry,kind=entry?.row?.o
     const name=[l.brand&&!String(l.name).startsWith(l.brand)&&l.brand,l.name||l.sku||'Товар'].filter(Boolean).join(' · ');
     const qty=l.qty==null?'—':l.qty;
     const sum=Object.hasOwn(l,'sum')?l.sum:l.cash??(l.unit!=null&&l.qty!=null?l.unit*l.qty:null);
-    return {link:link||null,thumb:thumbProps(product||{},publicPage||!!product?.original),title:name,
+    const thumb=publicPage?paymentThumb(product||{},firstPhoto):thumbProps(product||{},!!product?.original);
+    if(thumb.src)firstPhoto=false;
+    return {link:link||null,thumb,title:name,
       sub:[l.sku&&'Арт. '+l.sku,l.pack,l.cancelled&&'Отменено'].filter(Boolean).join(' · '),
       details:[l.supply>0&&'Под обеспечение · '+l.supply+' шт.',
         staff&&l.seriesChoice?.length>0&&'Выбрано по сериям · '+l.seriesChoice.reduce((s: number,p: {packs: number})=>s+p.packs,0)+' шт.',

@@ -6,7 +6,7 @@ import { statfsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import sharp from 'sharp';
-import { key, widths } from './catalogPhotos.mts';
+import { key, paymentKey, widths } from './catalogPhotos.mts';
 import { gallery, cover } from './catalogView.mts';
 
 const require = createRequire(import.meta.url);
@@ -72,7 +72,7 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
   try { cache = disk(file); } catch { console.warn('Photo cache unavailable, using public originals'); }
   const pending = new Map<string, Promise<Reply>>();
   const failures = new Map<string, number>();
-  let closed = false;
+  let closed = false, queued = 0;
   // Warming priced goods and serving the orderable list can overlap.
   // Cache each allow-list until its product snapshot is discarded.
   const indexes = new WeakMap<Snapshot['products'], Map<string, Source>>();
@@ -91,6 +91,29 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
     }
     indexes.set(snapshot.products, sources);
     return sources;
+  }
+
+  const paymentCovers = new WeakMap<Snapshot['products'], Map<string, string>>();
+  async function thumbnail(snapshot: Snapshot | null | undefined, id: string) {
+    if (closed || !snapshot?.readOnly) return null;
+    let covers = paymentCovers.get(snapshot.products);
+    if (!covers) {
+      covers = new Map();
+      for (const product of snapshot.products) {
+        const small = cover(product);
+        const token = paymentKey(small);
+        if (!token || !small) continue;
+        // A confirmed alternative size is used only if the small feed photo fails.
+        const full = gallery(product)[0];
+        covers.set(token, full && paymentKey(full) === token ? full : small);
+      }
+      paymentCovers.set(snapshot.products, covers);
+    }
+    const src = covers.get(id);
+    if (!src) return null;
+    // The same disk entry and pending request are used by authenticated carts.
+    const result = await get(snapshot, key(src), 160);
+    return result && 'bytes' in result ? result : null;
   }
 
   const downloads = new Map<string, Promise<Buffer>>();
@@ -116,9 +139,9 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
     const source = width <= 360 ? entry.small : entry.full;
     const name = (width <= 360 ? key(source) : id) + '/' + width;
     const fallback = { redirect: width <= 500 ? entry.small : entry.full };
-    if (!cache) return fallback;
+    if (!cache && width !== 160) return fallback;
     let saved: Saved | undefined;
-    try { saved = cache.get(name); } catch { return fallback; }
+    try { saved = cache?.get(name); } catch { if (width !== 160) return fallback; }
     if (saved && clock() - saved.at < 7 * day) return { ...saved, hit: true };
     // A known image stays usable while one background job refreshes it.
     // Never fall back to an image absent from this catalog's allow-list.
@@ -126,12 +149,23 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
     const stale = saved ? { ...saved, hit: true } : fallback;
     const running = pending.get(name);
     if (running) return usable ? stale : running;
-    if (pending.size >= 8 || (failures.get(name) ?? -Infinity) > clock()) return stale;
+    if ((failures.get(name) ?? -Infinity) > clock()) return stale;
+    if (pending.size >= 8) {
+      // A busy catalogue can redirect to the original. Guest payment pages
+      // only display local thumbnails, so let a bounded batch wait its turn.
+      if (width !== 160 || saved || queued >= 24) return stale;
+      queued++;
+      try { await Promise.race(pending.values()); } finally { queued--; }
+      return get(snapshot, id, width);
+    }
     const job = (async () => {
       try {
-        const result = await encode(source, width);
+        const result = await encode(source, width).catch(error => {
+          if (width !== 160 || source === entry.full || paymentKey(entry.full) !== paymentKey(source)) throw error;
+          return encode(entry.full, width);
+        });
         failures.delete(name);
-        if (!closed) try { cache.save(name, clock(), result); } catch { /* disk is optional */ }
+        if (!closed) try { cache?.save(name, clock(), result); } catch { /* disk is optional */ }
         return { ...result, hit: false };
       } catch {
         if (failures.size >= 512) {
@@ -153,7 +187,7 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
     for (const product of list.slice(0, 12)) {
       if (closed || pending.size >= 6) return;
       const src = gallery(product)[0];
-      if (src) await Promise.all([360, 500].map(width => get(snapshot, key(src), width)));
+      if (src) await Promise.all([160, 360, 500].map(width => get(snapshot, key(src), width)));
     }
   }
 
@@ -178,5 +212,5 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
     }
     return stats;
   }
-  return { get, warm, probe, close() { closed = true; cache?.close(); } };
+  return { get, thumbnail, warm, probe, close() { closed = true; cache?.close(); } };
 }

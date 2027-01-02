@@ -317,25 +317,36 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       return principal.live===true?liveAccess?.current(principal):
         principal.customerId?members?.current(principal):accounts.current(principal);
     };
-    if(!post&&path.startsWith('/catalog-photo/')){
-      if(!session||!roles.staff(session.role)&&!roles.shopper(session.role))return send(403);
-      const match=path.match(/^\/catalog-photo\/([0-9a-f]{32})\/(\d{3})\.webp$/);
-      // Static traffic never renews a session. A restored cookie needs a
-      // current access check even if the first request is a catalogue photo.
-      if(!(session.verifiedUntil>now)){
-        try{
-          if(!await authorized()||session!==sessions.get(sid)||session.expires<=clock())return send(403);
-          session.verifiedUntil=clock()+60000;
-        }catch{return send(503)}
+    if(!post&&(path.startsWith('/catalog-photo/')||path.startsWith('/payment-photo/'))){
+      const payment=path.startsWith('/payment-photo/');
+      const match=payment?path.match(/^\/payment-photo\/([0-9a-f]{32})\.webp$/):
+        path.match(/^\/catalog-photo\/([0-9a-f]{32})\/(\d{3})\.webp$/);
+      if(!payment){
+        if(!session||!roles.staff(session.role)&&!roles.shopper(session.role))return send(403);
+        // Static traffic never renews a session. A restored cookie needs a
+        // current access check even if the first request is a catalogue photo.
+        if(!(session.verifiedUntil>now)){
+          try{
+            if(!await authorized()||session!==sessions.get(sid)||session.expires<=clock())return send(403);
+            session.verifiedUntil=clock()+60000;
+          }catch{return send(503)}
+        }
       }
-      const result=match&&await photos?.get(require('./catalog.cts').orderable(catalog()),match[1],Number(match[2]));
+      if(!match)return send(404);
+      const snapshot=require('./catalog.cts').orderable(catalog());
+      const result=payment?await photos?.thumbnail?.(snapshot,match[1]):await photos?.get(snapshot,match[1],Number(match[2]));
       if(!result)return send(404);
       if(result.redirect){
         res.setHeader('Referrer-Policy','no-referrer');
         res.setHeader('Location',result.redirect);return send(302);
       }
-      res.setHeader('Cache-Control','private, max-age=86400, stale-if-error=604800');
+      res.setHeader('Cache-Control',(payment?'public':'private')+', max-age=86400, stale-if-error=604800');
       res.setHeader('Server-Timing','photo;desc="'+(result.hit?'cache':'resize')+'"');
+      if(payment){
+        const tag='"'+crypto.createHash('sha256').update(result.bytes).digest('hex').slice(0,32)+'"';
+        res.setHeader('ETag',tag);
+        if(req.headers['if-none-match']===tag){res.writeHead(304);return res.end()}
+      }
       res.writeHead(200,{'Content-Type':'image/webp','Content-Length':result.bytes.length});
       return res.end(result.bytes);
     }

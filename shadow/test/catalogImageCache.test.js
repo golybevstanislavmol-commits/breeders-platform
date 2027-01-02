@@ -105,3 +105,68 @@ test('Фото требуют входа и отдаются с кэширова
     assert.equal(meta.width,500);assert.equal(meta.format,'webp');
   }
 });
+
+test('Оплата 230360 · одна обложка для обоих магазинов, без доступа к остальным фото и полным размерам',async t=>{
+  const {paymentKey}=require('../catalogPhotos.mts');
+  const p=require('../../data/test-catalog.json').find(p=>p.sku==='230360');
+  const id=paymentKey(p.image);
+  assert.equal(id,'8306504722cc23ba0dffdc29da29a1db');
+  assert.equal(paymentKey(p.images[0].replace('cdn.','trade.')),id);
+  const calls=[],input=await jpeg();
+  const photos=create({request:async url=>{calls.push(url);return new Response(input)}});
+  const catalog={readOnly:true,products:[{cover:p.image,photos:p.images}]};
+  const server=require('../http.cts').web({catalog:()=>catalog,store:{},photos,status:()=>({}),
+    access:{login:async()=>null,current:async()=>false}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{server.close();server.closeAllConnections();photos.close()});
+  const host='http://127.0.0.1:'+server.address().port;
+  const path=host+'/payment-photo/',url=path+id+'.webp';
+  for(const bad of [url+'?size=970',path+id+'/970.webp',path+paymentKey(p.images[1])+'.webp',path+key(p.image)+'.webp'])
+    assert.equal((await fetch(bad)).status,404);
+  assert.equal((await fetch(host+variant(p.image).thumb)).status,403);
+  assert.deepEqual(calls,[]);
+  const [one,two]=await Promise.all([fetch(url),fetch(url)]);
+  assert.equal(one.status,200);
+  assert.equal(one.headers.get('content-type'),'image/webp');
+  assert.match(one.headers.get('cache-control'),/^public, max-age=86400/);
+  assert.equal(one.headers.get('set-cookie'),null);
+  const bytes=Buffer.from(await one.arrayBuffer());
+  assert.deepEqual(Buffer.from(await two.arrayBuffer()),bytes);
+  const meta=await sharp(bytes).metadata();
+  assert.equal(meta.width,160);assert.equal(meta.format,'webp');
+  assert.equal((await fetch(url,{headers:{'If-None-Match':one.headers.get('etag')}})).status,304);
+  assert.ok((await photos.get(catalog,key(p.image),160)).hit);
+  assert.deepEqual(calls,[p.image]);
+  assert.equal(await photos.thumbnail({readOnly:true,products:[]},id),null);
+});
+
+test('Обложки при оплате · при ошибке маленького фото используем только другую версию того же кадра',async t=>{
+  const {paymentKey}=require('../catalogPhotos.mts');
+  const requests=[],input=await jpeg();
+  const cache=create({request:async url=>{
+    requests.push(url);return url===src?new Response(input):new Response('',{status:404});
+  }});
+  t.after(()=>cache.close());
+  const id=paymentKey(small);
+  assert.ok((await cache.thumbnail(snapshot,id)).bytes);
+  assert.equal((await cache.thumbnail(snapshot,id)).hit,true);
+  assert.deepEqual(requests,[small,src]);
+});
+
+test('Обложки одного большого заказа · параллельные запросы ограничены, не теряют фотографии',async t=>{
+  const {paymentKey}=require('../catalogPhotos.mts');
+  const input=await jpeg();
+  let active=0,peak=0,total=0;
+  const cache=create({request:async()=>{
+    active++;total++;peak=Math.max(peak,active);
+    await new Promise(resolve=>setTimeout(resolve,10));
+    active--;return new Response(input);
+  }});
+  t.after(()=>cache.close());
+  const rows=Array.from({length:16},(_,i)=>({cover:small.replace('13/13.',(i+1)+'/'+(i+1)+'.')}));
+  const view={readOnly:true,products:rows};
+  const results=await Promise.all(rows.map(row=>cache.thumbnail(view,paymentKey(row.cover))));
+  assert.equal(total,16);
+  assert.ok(peak<=8);
+  assert.ok(results.every(x=>x?.bytes));
+});

@@ -91,21 +91,6 @@ async function start(env: NodeJS.ProcessEnv){
     if(transfer)require('./v2Import.cts').run(env,transfer)
       .then((ok: unknown)=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     stop=require('./background.cts').start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access});
-    // Temporary release diagnostic. Only public examples, never an address from a customer.
-    if(production(env))void (async()=>{
-      for(const [kind,city,street] of [
-        ['avenue','Москва','Проспект мира '],['house','Москва','Проспект мира 16'],
-        ['selected','','Москва, проспект Мира, 16'],['building','Москва','проспект Мира, 16с1']
-      ] as const){
-        const result=await suggest({city,street},{interactive:true,diagnostics:true,session:{}});
-        const rows=result.choices.filter((r:{source:string})=>r.source==='Яндекс Геосаджест');
-        const examples=rows.map((r:{street:string;city:string;hasHouse:boolean})=>{
-          const match=/^проспект мира(?:,? ([0-9а-яё .\/-]{1,30}))?$/iu.exec(r.street);
-          return /москва/iu.test(r.city)&&match?(match[1]||'street'):'other';
-        });
-        console.log('Address verification '+JSON.stringify({kind,status:result.providerStatus,count:rows.length,examples}));
-      }
-    })().catch(()=>console.warn('Address verification unavailable'));
     if(production(env)&&/^\d{13}$/.test(env.LL_VERIFY_UNTIL||'')&&Date.now()<Number(env.LL_VERIFY_UNTIL)){
       for(const kind of ['village','control','paste'] as const){
         require('./desk.cts').geoCheck(suggest,kind)

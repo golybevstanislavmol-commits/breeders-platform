@@ -13,7 +13,15 @@ try{
       const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
       for(const tag of ['V1','V2']){
         const rows=await reader.readOnly(process.env[tag+'_COMPARE_URL']!,process.env[tag+'_COMPARE_CA'],async db=>
-          (await db.query(`select o.id, o.total in (7042,6247.5) expected_total, o.created_by is not null staffed,
+          (await db.query(`select o.id=113 example, o.total in (7042,6247.5) expected_total, o.created_by is not null staffed,
+            c.state='paid' summary_paid, c.state='review' summary_review, c.amount_kopecks=l.total_kopecks check_total,
+            c.bank_id=l.bank_id and c.bank_number=l.bank_number same_attempt, l.edit_revision=c.edit_revision same_revision,
+            p.settled_revision=o.edit_revision settled,p.ut_ref=l.ut_ref and p.ut_ref::text=lower(u.job->>'ref') bound,
+            not (l.invalidated_at is not null or l.refused or l.failed_at is not null or l.method_changed) valid,
+            l.refunded_kopecks=0 no_return, l.paid_at is not null paid_at, l.credit_kopecks=0 uncredited,
+            o.details->>'payment_review'='true' review, u.state='error' exchange_error, u.state='pending' exchange_pending,
+            l.total_kopecks=(o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0))*100 same_total,
+            sp.state='paid' ut_paid,sp.due=0 ut_no_due, sp.due>0 ut_due,sp.total=l.total_kopecks ut_total,
             o.onec_manager_ref is not null assigned, o.onec_manager_id is not null local_owner,
             coalesce(trim(o.comment),'')<>'' customer_comment,coalesce(trim(o.manager_note),'')<>'' staff_note,
             coalesce(trim(o.details->>'orderNote'),'')<>'' customer_note,coalesce(trim(o.details->>'addr_note'),'')<>'' addr_note,
@@ -33,7 +41,8 @@ try{
                 (select count(*) from public.order_payment_sms sms where sms.code=l.code and accepted) sent`:''}
           from public.orders o left join public.ut_orders u on u.order_id=o.id left join public.order_payment_pages p on p.order_id=o.id
           left join public.order_payment_links l on l.order_id=o.id left join public.order_payment_checks c on c.order_id=o.id
-          where o.id in (113,119) order by o.id`)).rows);
+          left join public.ut_payment_snapshots sp on sp.ref=l.ut_ref
+          where o.id=113 or (l.bank_state='pending' and l.closed_at is null and l.managed) order by o.id`)).rows);
         console.log('Card fields '+tag+' '+JSON.stringify(rows));
       }
     }catch(e){console.log('Card review incomplete '+String((e as {code?:unknown}).code??'error').slice(0,6))}

@@ -6,7 +6,7 @@ import type { ClientConnection, Manifest } from './v2Database.cts';
 type Spec=typeof layout[number];
 type StateRow=Record<string,SQLOutputValue>;
 type Review={roleKeys:number;customerKeys:number;roleSessions:number;customerSessions:number};
-type Config={file:string;secret:string;origin:string;destination:string};
+type Config={live?:boolean;file:string;secret:string;origin:string;destination:string};
 type Watermark={migration:string;batch:number};
 type Saved=Watermark&{binding:string;counts:Record<string,number>};
 type Change={save:StateRow[];remove:SQLInputValue[][];count:number};
@@ -123,7 +123,49 @@ async function hydrate(db:Db,cache:LocalDb,legacy:LocalDb|undefined,spec:Spec,op
   return count;
 }
 
-async function bootstrap(db:Db,cache:LocalDb,{file,secret,origin,destination}:Config){
+// Run once under the sole projection writer lock, in the restore transaction.
+// Move the original tables intact. Later reboots must keep all live sessions,
+// price requests and changes, even when a maintenance release is redeployed.
+async function archivePreview(db:Db,saved:Saved,secret:string){
+  const {rows:[marker]}=await db.query("SELECT to_regclass('ll_prelaunch.state_trials') IS NOT NULL AS done");
+  if(marker?.done)return;
+  const state=await db.query("SELECT FROM v2.order_cutover WHERE singleton AND confirmed_at IS NULL FOR UPDATE");
+  requireState(state.rowCount===1,'V2_STATE_ALREADY_LIVE');
+  await db.query('CREATE SCHEMA ll_prelaunch');
+  for(const spec of layout.filter(x=>['desk_trials','desk_changes','shadow_sessions'].includes(x.name))){
+    await db.query('ALTER TABLE '+spec.table+' SET SCHEMA ll_prelaunch');
+    const old=spec.table.replace('v2.','ll_prelaunch.');
+    const {rows:[total]}=await db.query('SELECT count(*)::int AS n FROM '+old);
+    requireState(total?.n===saved.counts[spec.name],'V2_STATE_INCOMPLETE');
+    await db.query('CREATE TABLE '+spec.table+' (LIKE '+old+' INCLUDING ALL)');
+    saved.counts[spec.name]=0;
+  }
+  const {open,seal}=cipher(secret),key='catalog/discounts/v1',label='shadow-profile/'+key;
+  const {rows:[data]}=await db.query<{data:Buffer}>('SELECT data FROM v2.state_profiles WHERE name=$1 FOR UPDATE',[key]);
+  if(data){
+    type Offer={name:string;end:number;stoppedAt?:number|null;history?:unknown[]};
+    const book=open<{revision:number;campaigns:Offer[]}>(label,data.data);
+    const now=Date.now();
+    let changed=false;
+    for(const offer of book.campaigns){
+      if(offer.stoppedAt!=null||offer.end<=now||!/^(пробная скидка|тестовая скидка)$/iu.test(offer.name.trim()))continue;
+      offer.stoppedAt=now;
+      offer.history=[{at:now,event:'Скидка остановлена',author:'ЛигаЛап',changes:['Завершение проверки перед запуском']},...offer.history||[]];
+      changed=true;
+    }
+    if(changed){
+      book.revision++;
+      await db.query('CREATE TABLE ll_prelaunch.discounts AS SELECT * FROM v2.state_profiles WHERE name=$1',[key]);
+      await db.query('UPDATE v2.state_profiles SET data=$1 WHERE name=$2',[seal(label,book),key]);
+    }
+  }
+  const result=await db.query('UPDATE v2.state_manifest SET counts=$1,batch=batch+1,updated_at=now() WHERE singleton AND migration=$2 RETURNING batch',
+    [saved.counts,saved.migration]);
+  requireState(result.rows.length===1);
+  saved.batch=Number(result.rows[0]!.batch);
+}
+
+async function bootstrap(db:Db,cache:LocalDb,{file,secret,origin,destination,live}:Config){
   const {hash,open}=cipher(secret);
   const stamp=hash(['state/v1',origin,destination]);
   const marker=file+'.pg-v1';
@@ -147,6 +189,10 @@ async function bootstrap(db:Db,cache:LocalDb,{file,secret,origin,destination}:Co
         legacy.exec('PRAGMA trusted_schema=OFF; BEGIN');
         requireState(legacy.prepare('PRAGMA quick_check').get()!.quick_check==='ok','V2_STATE_INTEGRITY');
         checkSource(legacy,hash,origin);
+      }
+      if(live){
+        requireState(saved,'V2_STATE_MISSING');
+        await archivePreview(db,saved,secret);
       }
       const counts:Record<string,number>={},review={roleKeys:0,customerKeys:0,roleSessions:0,customerSessions:0};
       cache.exec('BEGIN; DELETE FROM meta');
@@ -221,7 +267,7 @@ async function persist(db:Db,batch:Batch,migration:string){
   requireState(result.rowCount===1);
 }
 
-async function attach(db:ClientConnection,{file,secret,origin,destination,onFatal}:Config&{onFatal?:()=>void}){
+async function attach(db:ClientConnection,{file,secret,origin,destination,live=false,onFatal}:Config&{onFatal?:()=>void}){
   let cache!:LocalDb,store:ReturnType<typeof openStore>|undefined,failed=false,closed=false,timer: NodeJS.Timeout | undefined;
   const fatal=()=>{
     if(failed||closed)return;
@@ -235,7 +281,7 @@ async function attach(db:ClientConnection,{file,secret,origin,destination,onFata
     const lock=await db.query<{ok:boolean}>('SELECT pg_try_advisory_lock(17492673,217) AS ok');
     requireState(lock.rows[0]!.ok,'V2_STATE_BUSY');
     store=openStore(':memory:',secret,{onProjection:database=>{cache=database}});
-    const {summary,marker,migration,bound}=await bootstrap(db,cache,{file,secret,origin,destination});
+    const {summary,marker,migration,bound}=await bootstrap(db,cache,{file,secret,origin,destination,live});
     if(!bound||bound.batch!==summary.batch)mark(marker,migration,summary.batch);
     const queue=tracking(cache);
     let tail:Promise<void>|null=null,atomic:Promise<void>|null=null;
@@ -297,7 +343,7 @@ async function attach(db:ClientConnection,{file,secret,origin,destination,onFata
 async function create(env: NodeJS.ProcessEnv,snapshot: Manifest,file: string,onFatal: () => void){
   requireState(target.mode(env)==='v2'&&snapshot?.destination===require('./source.cts').sourceId(env.SHADOW_LIVE_URL));
   return attach(await target.openClient(env),{file,secret:env.SHADOW_KEY!,origin:snapshot.origin,
-    destination:snapshot.destination,onFatal});
+    destination:snapshot.destination,onFatal,live:env.V2_ORDER_MODE==='live'&&require('./publicHost.mts').production(env)});
 }
 const api={create,attach};
 export type Summary=Awaited<ReturnType<typeof bootstrap>>['summary'];

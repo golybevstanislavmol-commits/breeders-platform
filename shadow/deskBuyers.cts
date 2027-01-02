@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Row, Db, Connect } from './serverTypes.cts';
 
 // Search, policy and address checks share a snapshot. Only the independent
@@ -40,7 +41,7 @@ const directory=(intake: boolean)=>`${latest}, ${qualify(labels.buyers)}, import
   SELECT c.*,a.match_subject FROM v2.client_accounts c JOIN v2.client_applications a
     ON a.user_id=c.id AND a.phone=c.phone AND a.epoch=c.epoch AND a.kind=c.kind
     AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
-    AND a.verified_at IS NOT NULL AND a.subject='u'||c.id
+    AND a.verified_at IS NOT NULL AND a.subject='u'||c.id AND ${trials.eligible('c.id')}
 )`:''}, active AS (
   SELECT b.subject,b.phone,b.guest,b.site_titles,b.profile,b.cid,b.uid,false AS local,
     ${intake?`coalesce(a.name,b.name) AS name,coalesce(a.city,b.city) AS city,
@@ -56,7 +57,7 @@ const directory=(intake: boolean)=>`${latest}, ${qualify(labels.buyers)}, import
     WHERE l.result IS DISTINCT FROM 'stop'
   UNION ALL SELECT 'u'||c.id,c.phone,true,NULL,c.id,NULL,c.id,true,c.name,c.city,c.kennel,c.kind
     FROM v2.desk_clients c LEFT JOIN latest l ON l.subject='u'||c.id
-    WHERE l.result IS DISTINCT FROM 'stop'
+    WHERE l.result IS DISTINCT FROM 'stop' AND ${trials.eligible('c.id')}
       AND NOT EXISTS(SELECT FROM activated x WHERE x.id=c.id)
       AND NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id OR u.phone IN (c.phone,substr(c.phone,2)))
       AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=c.phone)

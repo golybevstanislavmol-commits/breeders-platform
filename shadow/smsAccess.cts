@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Row, Db, Connect } from './serverTypes.cts';
 
 const {randomUUID}: typeof import('node:crypto')=require('node:crypto');
@@ -25,6 +26,7 @@ async function install(db: Db){
 async function resolve(db: Db,phone: string,env: NodeJS.ProcessEnv,archiveService: Row,lock: boolean){
   const review: {state: string; identity?: never}={state:'review'};
   if(!mobile(phone)||phone===normalize(env.SHADOW_PHONE))return review;
+  if(await trials.disabled(db,phone))throw changed();
   const record=await access.lookup(db,{phone},{lock});
   if(!record)return {state:'unregistered'};
   const {identity,user}=record;

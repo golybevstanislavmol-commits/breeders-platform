@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 export type Manager = {id:number; name:string; ref:string | null; revision?:number | undefined};
 export type Contact = {id:number; phone:string; name:string; kennel:string; city:string; street:string; disposition:string; suspect:boolean};
 type People = {
@@ -306,13 +307,13 @@ async function readHistory(read: Connect){
     if(mode.applications||mode.desk){
       const positions=new Map(customers.map((c,i)=>[c.id,i]));
       if(mode.desk)await scan(db,`SELECT id,phone,kind,name,city,kennel,manager FROM v2.desk_clients c
-        WHERE NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id)`,(r: Row)=>clientAdded(people,r,positions));
+        WHERE ${trials.eligible('c.id')} AND NOT EXISTS(SELECT FROM public.users u WHERE u.id=c.id)`,(r: Row)=>clientAdded(people,r,positions));
       if(mode.applications)await scan(db,`SELECT user_id,phone,kind,epoch,identity_version,name,city,
         coalesce((SELECT nullif(trim(c.kennel),'') FROM v2.client_accounts c
           WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind
             AND a.identity_version='signup/'||c.id||'/'||c.epoch),a.kennel,'') AS kennel,status,reviewer_id,
         manager,subject,match_subject,verified_at,a.breeds${mode.mapped_breeds?',a.kennel_breeds':''} FROM v2.client_applications a
-        WHERE user_id IS NOT NULL AND status='approved' AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
+        WHERE user_id IS NOT NULL AND status='approved' AND ${trials.eligible('a.user_id')} AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
           SELECT FROM v2.client_accounts c WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind))
         ORDER BY decided_at DESC`,(r: Row)=>applicationApproved(people,r,positions));
       if(mode.assignments)await scan(db,'SELECT subject,manager FROM v2.client_assignments',(r: Row)=>{

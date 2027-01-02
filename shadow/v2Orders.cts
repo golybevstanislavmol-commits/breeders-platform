@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Point } from './checkoutTypes.mts';
 import type { ShopperRole } from './roles.mts';
 import type {
@@ -57,6 +58,7 @@ async function authorize(db:Db,{session,channel,buyer,record,archiveService}:Aut
   const contact=desk&&buyer?.id===null&&buyer.kind==='breeder'&&positive(buyer.contactId)&&
     record?.buyerSubject==='c'+buyer.contactId;
   check((positive(buyer?.id)||contact)&&roles.shopper(buyer.kind)&&buyer.kind===record?.details?.kind,wrongBuyer);
+  check(!await trials.disabled(db,buyer.phone,buyer.id),wrongBuyer);
   if(desk){
     check(!customer,denied);
   }else{

@@ -100,6 +100,8 @@ try{
       console.log('Cutover trials '+JSON.stringify(flags.rows[0]));
       const candidates=await dst.query(`SELECT count(*)::int AS all_v2,
         count(*) FILTER (WHERE a.name ~* '(тест|test|проверка)')::int AS marker_name,
+        count(*) FILTER (WHERE a.name ~* '(^|[[:space:]])(тест|тестовый|тестовая|test|проверка)([[:space:]]|$)')::int AS exact_marker,
+        count(*) FILTER (WHERE EXISTS(SELECT FROM public.archive_contacts h WHERE h.phone=a.phone))::int AS archive_matches,
         count(*) FILTER (WHERE a.phone LIKE '+700000%')::int AS marker_phone,
         count(*) FILTER (WHERE EXISTS(SELECT FROM v2.desk_clients d WHERE d.id=a.id AND d.phone=a.phone))::int AS linked_desk,
         count(*) FILTER (WHERE EXISTS(SELECT FROM public.users u WHERE u.id=a.id OR u.phone IN (a.phone,substr(a.phone,2))) OR

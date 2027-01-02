@@ -8,7 +8,9 @@ try{
   if(process.argv.length!==2)throw Error('arguments');
   const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
   const mode=privateJob&&process.env.CUTOVER_RUN;
-  if(mode==='ready'){
+  if(mode==='links'){
+    await import('./legacyPayments.mts');
+  }else if(mode==='ready'){
     await import('./releaseReady.mts');
   }else{
     const result=await compare(process.env);

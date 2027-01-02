@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Row, Db, Connect, Session } from './serverTypes.cts';
 
 // The V2 directory extends the imported snapshot without writing to it.
@@ -17,10 +18,12 @@ const conflict='Телефон уже используется. Найдите �
 const changed='Данные заявки изменились. Обновите страницу.';
 const renew='Вернитесь к анкете и подтвердите согласие на обработку персональных данных в текущей редакции.';
 const clean=(v: unknown,n: number)=>typeof v==='string'&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v)?v.trim():'';
-const pendingCount="SELECT count(*)::int AS n FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL";
+const pending=`FROM v2.client_applications a WHERE a.status='pending' AND a.verified_at IS NOT NULL AND ${trials.eligible('a.user_id')}`;
+const pendingCount=`SELECT count(*)::int AS n ${pending}`;
 const fields='id,phone,name,city,kennel,kind,pet,breeds,kennel_breeds AS "kennelBreeds",status,reason,comment,question,reviewer,created_at,due_at,manager,verified_at';
 
 async function install(db: Db){
+  await trials.install(db);
   await db.query(`CREATE TABLE IF NOT EXISTS v2.desk_clients(
     id integer PRIMARY KEY CHECK(id>0), phone text UNIQUE NOT NULL CHECK(phone ~ '^[+]7[0-9]{10}$'),
     name text NOT NULL, city text NOT NULL, kennel text NOT NULL,
@@ -103,6 +106,7 @@ async function insertGuest(db: Db,{phone,name,city,kennel,kind,manager,actor,key
   check(normalize(phone)===phone&&phone&&name&&clean(name,120)===name&&shopper(kind)&&ref(key),
     'Проверьте имя и телефон клиента.');
   await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
+  check(!await trials.disabled(db,phone),conflict,{phoneConflict:true});
   const prior=await one(db,'SELECT * FROM v2.desk_clients WHERE creation_key=$1',[key]);
   if(prior){
     check(prior.actor===actor&&prior.manager===manager&&prior.name===name&&prior.phone===phone&&
@@ -284,7 +288,7 @@ function create({connect,env,archiveService,sms}: { connect: Connect; env: NodeJ
     return run(async (db: Db)=>{
       const who=await staff(db,session,env,true);
       const {rows}=await db.query(`SELECT ${fields},user_id,count(*) OVER()::int AS total
-        FROM v2.client_applications WHERE status='pending' AND verified_at IS NOT NULL
+        ${pending}
         ORDER BY created_at,id LIMIT $1 OFFSET $2`,[size,(page-1)*size]);
       const total=rows[0]?.total||0;
       const managers=total?await employees(db,who):[];
@@ -296,7 +300,7 @@ function create({connect,env,archiveService,sms}: { connect: Connect; env: NodeJ
     const result=await run(async (db: Db)=>{
       const who=await staff(db,session,env,true);
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
-      const row=await one(db,"SELECT * FROM v2.client_applications WHERE id=$1 AND status='pending' AND verified_at IS NOT NULL FOR UPDATE",[id]);
+      const row=await one(db,`SELECT * ${pending} AND id=$1 FOR UPDATE`,[id]);
       check(row,changed);
       if(action!=='approve'){
         const answer=clean(comment,500);

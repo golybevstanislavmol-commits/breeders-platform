@@ -1,4 +1,5 @@
 'use strict';
+const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Row, Db, Connect } from './serverTypes.cts';
 // Authenticate against the new database, using the V1 credential format.
 // This adapter neither connects to V1 nor runs a migration or storefront jobs.
@@ -73,7 +74,7 @@ async function signup(db: Db,key: Row,mode: Row,lock: boolean){
     LEFT JOIN v2.client_applications a ON a.user_id=c.id AND a.epoch=c.epoch AND a.phone=c.phone
       AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
       AND a.kind=c.kind AND a.verified_at IS NOT NULL AND a.subject='u'||c.id
-    WHERE ${key.phone?'c.phone':'c.id'}=$1 AND NOT EXISTS(SELECT FROM public.users u
+    WHERE ${key.phone?'c.phone':'c.id'}=$1 AND ${trials.eligible('c.id')} AND NOT EXISTS(SELECT FROM public.users u
       WHERE (u.id=c.id OR u.phone IN (c.phone,substr(c.phone,2))) AND NOT (u.desk_guest AND
         u.id=c.id AND u.phone=substr(c.phone,2) AND u.role='breeder' AND NOT u.is_admin))
       AND NOT EXISTS(SELECT FROM public.verified_phones v WHERE v.phone=c.phone)

@@ -309,3 +309,32 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
     finally{await reopened.close()}
   });
 }
+if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Запуск отделяет проверки от рабочих заказов один раз, сохраняя архив и историю скидки',async t=>{
+  const {db,open,sid}=await setup(t);
+  await db.query('CREATE TABLE v2.order_cutover(singleton boolean,confirmed_at timestamptz); INSERT INTO v2.order_cutover VALUES(true,now())');
+  const before=await open();
+  const end=Date.now()+86400000;
+  before.profiles.set('catalog/discounts/v1',{revision:2,campaigns:[{name:'Пробная скидка',end},{name:'Январь',end}]});
+  await before.drain();
+  await before.close();
+  await assert.rejects(open({live:true}),/V2_STATE_ALREADY_LIVE/);
+  await db.query('UPDATE v2.order_cutover SET confirmed_at=null');
+  const live=await open({live:true});
+  assert.equal(live.trial('one'),null);
+  assert.equal(live.sessions.load(sid,Date.now()),null);
+  assert.equal(live.summary.counts.desk_changes,0);
+  assert.equal((await db.query('SELECT * FROM ll_prelaunch.state_trials')).rowCount,1);
+  assert.equal((await db.query('SELECT * FROM ll_prelaunch.discounts')).rowCount,1);
+  const book=live.profiles.get('catalog/discounts/v1');
+  assert.equal(book.revision,3);
+  assert.ok(book.campaigns[0].stoppedAt);
+  assert.equal(book.campaigns[1].stoppedAt,undefined);
+  live.saveTrial({id:'after',buyerSubject:'u3'});
+  await live.drain();
+  await live.close();
+  await db.query('UPDATE v2.order_cutover SET confirmed_at=now()');
+  const again=await open({live:true});
+  assert.equal(again.trial('after').buyerSubject,'u3');
+  assert.equal(again.profiles.get('catalog/discounts/v1').revision,3);
+  await again.close();
+});

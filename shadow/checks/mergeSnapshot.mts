@@ -108,6 +108,14 @@ async function run(){
           }
           checkedOther++;
         }
+        stage='links';
+        const {inspectOpen}=await import('./legacyPayments.mts');
+        const links=await inspectOpen(dst);
+        stage='prelaunch';
+        const trials:import('../disabledTrials.cts').Module=require('../disabledTrials.cts');
+        const disabled=await trials.ignorePrelaunch(dst);
+        if(disabled!==2)throw Error();
+        console.log('Cutover isolated '+JSON.stringify({disabled,links}));
         stage='verification';
         const final=await checkDestination(dst);
         if(people.conflicts||orders.lastKM!==initial.lastKM||final.importedNumber!==initial.lastKM||

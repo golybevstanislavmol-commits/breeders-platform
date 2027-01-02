@@ -9,6 +9,16 @@ const bill={number:'00УТ-012345',state:'pending',total:50075,amount:50075,paid
   overpaid:0,canPay:true,expires:'2099-01-01T19:40:00Z',ticket:'approved-amount'};
 const redirect='https://bank.example/pay';
 
+test('После возврата или отмены на публичной странице нет остатка к оплате',async()=>{
+ for(const state of ['partial','refunded','reversed']){
+  const request=routes({preview:async()=>({...bill,state,canPay:false})});
+  const response=await request('/p/:number',{},false,{number:'70'});
+  assert.equal(response.code,200);
+  assert.match(response.html,/Частичный возврат|Оплата возвращена|Платёж отменён/);
+  assert.doesNotMatch(response.html,/Остаток|К оплате|К доплате|name="ticket"/);
+ }
+});
+
 function routes(service) {
   const handlers={};
   publicRoutes({get:(path,f)=>{handlers[path]=f;},post:(path,f)=>{handlers[path]=f;}},service);

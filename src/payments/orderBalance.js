@@ -68,11 +68,18 @@ function reflected(credits,rows,utPaid) {
   }
   return sum===utPaid;
 }
+// A read-only bank verification may be newer than the imported capture.
+// Apply a reversal only to the exact attempt, never to a replacement link.
+function bankReturn(o,l) {
+  const reading=o.bankOnly&&o.bankReading;
+  return l?.bank_id && reading?.id===l.bank_id && ['pending','paid'].includes(l.state) &&
+    ['partial','refunded','reversed'].includes(reading.state) && reading.state;
+}
 function balance(o,rows,fresh) {
   const l=rows.at(-1);
   const total=amount(o);
   const reading=o.bankOnly&&o.bankReading;
-  const bank=rows.map(r=>reading&&r.state==='pending'&&r.bank_id===reading.id?
+  const bank=rows.map(r=>reading&&r.bank_id===reading.id&&(r.state==='pending'||bankReturn(o,r))?
     received({...r,state:reading.state,refunded_kopecks:reading.refunded||0}):received(r)).filter(Boolean);
   const bankPaid=bank.reduce((sum,n)=>sum+n,0);
   const cache=!o.bankOnly&&o.ut_payment;
@@ -86,7 +93,7 @@ function balance(o,rows,fresh) {
       utPaid>bankPaid || utPaid!==Number(l?.ut_paid) && utPaid!==bankPaid));
   const paid=bankPaid || utPaid;
   const unsafe=!!(ambiguous || !Number.isSafeInteger(total) || total<=0 ||
-    rows.some(r=>!r.managed || !r.page_ref || r.ut_ref!==ref(o.job?.ref) || r.page_ref!==r.ut_ref ||
+    rows.some(r=>bankReturn(o,r) || !r.managed || !r.page_ref || r.ut_ref!==ref(o.job?.ref) || r.page_ref!==r.ut_ref ||
       r.state==='partial' || r.state==='refunded' || r.state==='reversed' && (!r.decline_attempted_at || r.paid_at) ||
       r!==l && !closed.includes(r.state)) ||
     !bankPaid && utPaid>0 && utPaid<total);
@@ -108,12 +115,14 @@ function canRenew(o,l,b,env) {
 function stateFor(o,l,b,env,{report=false}={}) {
   if (o.status==='cancelled' || o.details?.payment!=='online' && !l?.method_changed) return 'cancelled';
   if (b.ambiguous || o.cancel_request_id || o.details.payment_review) return 'review';
+  const returned=bankReturn(o,l);
+  if (returned) return returned;
   if (l && ['partial','refunded','reversed'].includes(l.state) && b.unsafe) return l.state;
   if (b.unsafe || l?.refused) return 'review';
   if (b.overpaid) return 'overpaid';
   if (!b.due) return 'paid';
   if (o.bankOnly && o.linkClosed) return 'closed';
-  if (o.bankOnly && o.bankReading?.id===l?.bank_id && ['expired','partial','refunded','reversed'].includes(o.bankReading?.state))
+  if (o.bankOnly && o.bankReading?.id===l?.bank_id && o.bankReading?.state==='expired')
     return o.bankReading.state;
   if (o.payment_choice!=null || o.onec_review || o.exchange==='error' || (l?.method_changed || l?.failed_at) && !l.closed_at) return 'review';
   if (o.observed_version || o.job?.shipment?.paymentConflict) return 'updating';

@@ -52,7 +52,8 @@ function amounts(link,view) {
     ${line('Сумма заказа',link.total)}
     ${line(view.state==='closed'?'Оплачено по ссылке':'Оплачено',link.paid)}
     ${link.overpaid>0 ? line('Переплата',link.overpaid) :
-      !['cancelled','closed'].includes(view.state) && line(view.canPay ? link.paid>0?'К доплате':'К оплате':'Остаток',link.due)}
+      !['cancelled','closed','partial','refunded','reversed'].includes(view.state) &&
+        line(view.canPay ? link.paid>0?'К доплате':'К оплате':'Остаток',link.due)}
   </dl>`;
 }
 

@@ -54,6 +54,43 @@ test('Истёкшая ссылка, возврат, сторно и сверк�
   assert.equal(stateFor(x,l,b,env),expected);assert.ok(!usable(x,l,b,env));
  }
 });
+test('После списания возвраты и сторно из эквайринга меняют публичную сводку без новой оплаты',async()=>{
+ const {o,l,total}=sample(70,6247.5);
+ Object.assign(l,{state:'paid',closed_at:new Date(),paid_at:new Date(),form_url:null});
+ o.job.closed=true;
+ const db={query:async sql=>{
+  assert.match(sql,/^SELECT/);
+  if(sql.includes('FROM orders o LEFT JOIN'))return {rows:[{code:l.public_code}]};
+  return {rows:[sql.includes('FROM orders o JOIN')?o:l]};
+ }};
+ let calls=0,reply;
+ const service=require('../src/payments/orderLinks').service({
+  db,env:{...env,LL_PAYMENT_BRIDGE:'x'.repeat(48)},existingOnly:true,tx:assert.fail,
+  readPayments:assert.fail,verify:assert.fail,bank:{call:async(method,{orderId})=>{
+   calls++;assert.equal(method,'getOrderStatusExtended');assert.equal(orderId,l.bank_id);
+   return {orderNumber:l.bank_number,orderId,amount:total,currency:'643',actionCode:0,errorCode:0,...reply};
+  }}
+ });
+ for(const [state,orderStatus,paymentState,refunded] of [
+  ['paid',2,'DEPOSITED',0],['partial',4,'PARTIALLY_REFUNDED',100],
+  ['refunded',4,'REFUNDED',total],['reversed',3,'REVERSED',total]
+ ]){
+  reply={orderStatus,paymentAmountInfo:orderStatus===3?{paymentState}:
+   {paymentState,depositedAmount:total,refundedAmount:refunded}};
+  const reading=await service.settlement(o.id,true);
+  assert.equal(reading.bank,state);
+  assert.equal(reading.url,undefined);
+  const view=await service.preview(String(o.id));
+  assert.equal(view.state,state);
+  assert.equal(view.paid,total-refunded);
+  assert.equal(view.canPay,false);
+  assert.equal(view.ticket,undefined);
+ }
+ assert.equal(calls,4);
+ l.bank_id=randomUUID();
+ assert.equal((await service.preview(String(o.id))).state,'paid');
+ assert.equal((await service.settlement(o.id,true,{id:randomUUID(),state:'refunded'})),undefined);
+});
 test('Служебная проверка требует внутренний адрес, свежую подпись и не выдаёт банковские реквизиты',async()=>{
  const url='/internal/settlement/112/check/'+Date.now(),key='x'.repeat(48);
  const headers={host:'web.railway.internal:8080',authorization:'Bearer '+createHmac('sha256',key).update(url).digest('hex')};

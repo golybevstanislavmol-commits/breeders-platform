@@ -1,6 +1,6 @@
 // Historic orders never create a new bank attempt. Only a single verified
 // binding can be checked. No URL, phone, or form data comes from this record.
-type Money=string|number|null;
+type Money=string|number|null|undefined;
 type Link={
   order_id?:number;bank_number?:string;bank_id?:string;bank_state?:string;
   amount_kopecks?:Money;total_kopecks?:Money;credit_kopecks?:Money;refunded_kopecks?:Money;
@@ -35,10 +35,18 @@ export function existingAttempt(r:LegacyOrder,total:number|null|undefined){
   return {orderNumber:l.bank_number,orderId:l.bank_id,amount:total,paid};
 }
 
-// A stale imported balance normally requires review. Full bank capture can
-// still establish settlement if both ledgers agree on this exact revision.
-export function confirmedCapture(row:LegacyOrder,total:number|null|undefined){
+// Only matching amounts for the same linked document count as reflection.
+export function reflected(row:LegacyOrder,total:number|null|undefined){
   const p=row.related?.ut_payment;
   return !!(p&&p.state==='paid'&&!p.reason&&p.ref&&p.ref===row.related?.ut?.ref?.toLowerCase()&&
-    Number(p.total)===total&&Number(p.paid)===total&&String(p.due)==='0'&&existingAttempt(row,total)?.paid);
+    Number(p.total)===total&&Number(p.paid)===total&&String(p.due)==='0');
+}
+// A bank capture on the current revision can precede the first 1C posting.
+// Partial, conflicting, or ambiguous postings still require reconciliation.
+export function confirmedCapture(row:LegacyOrder,total:number|null|undefined){
+  if(!existingAttempt(row,total)?.paid)return false;
+  const p=row.related?.ut_payment;
+  return !p||reflected(row,total)||!!(p.state==='unpaid'&&!p.reason&&p.ref&&
+    p.ref===row.related?.ut?.ref?.toLowerCase()&&Number(p.total)===total&&
+    String(p.paid)==='0'&&Number(p.due)===total);
 }

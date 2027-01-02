@@ -72,6 +72,8 @@ const fields = (names: string, nested: Record<string,Shape> = {}):Record<string,
   ...Object.fromEntries(names.split(/\s+/).map(k => [k, true as const])), ...nested
 });
 const series = fields('id packs label expiry available');
+const noteShape=fields('order delivery');
+function projectNotes(value:unknown){return project(value,noteShape)}
 const shapes:Record<string,Shape> = {
   items: [fields('product_id id sku name brand pack qty price base_price offerPrice offerTotal offerGift offerGiftQty ref variantRef packRef packKey unit gross discount gift autoGift cash redeemed earned shortage stockLabel lineId', {
     seriesChoice: [series]
@@ -91,7 +93,7 @@ const shapes:Record<string,Shape> = {
     pickup_location: fields('id point city address hours note warehouse label'),
     delivery: fields('zoneId warehouse route price matched'),
     division: fields('id name'),
-    onecNotes: fields('order delivery'),
+    onecNotes: noteShape,
     offer: fields('id title version mode start end subtotal saving freeQty gift giftQty')
   }),
   shipment: fields('stage uncertain paymentConflict reason', {
@@ -128,7 +130,7 @@ const tables = {
   order_payment_checks: 'order_id bank_id bank_number edit_revision amount_kopecks state',
   order_payment_pages: 'order_id ut_ref ut_paid ut_total ut_ambiguous settled_revision',
   order_payment_links: `order_id bank_number edit_revision amount_kopecks actor created_at expires_at closed_at managed
-    invalidated_at failed_at refused paid_at ut_ref bank_id bank_state refunded_kopecks credit_kopecks total_kopecks`,
+    invalidated_at failed_at refused paid_at ut_ref bank_id bank_state refunded_kopecks credit_kopecks total_kopecks method_changed`,
   ord_events: 'id order_id actor revision event created_at',
   v2_events: 'id order_id kind created_at',
   pay_attempts: 'id order_id revision merchant_number amount status until_at renewed created_at',
@@ -480,6 +482,6 @@ async function readCatalog(url: string,{ca,search=false}: { ca?: string | undefi
     return {rows,excluded,...totals,readOnly:true,source:sourceId(url),...(search&&{search:options})};
   });
 }
-const api = { enableReadPool, scan, sourceId, readOwner, scanArchive, readCatalog, readOnly, connection };
+const api = { projectNotes, enableReadPool, scan, sourceId, readOwner, scanArchive, readCatalog, readOnly, connection };
 export type Module = typeof api;
 module.exports = api;

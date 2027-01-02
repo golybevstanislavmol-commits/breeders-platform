@@ -11,33 +11,20 @@ try{
   if(mode==='links'){
     try{
       const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
-      const hits=await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>
-        (await db.query(`WITH candidates AS (
-          SELECT a.ref::text ref,a.num,a.total doc_amount,a.total=7052 exact,a.ordered::date=DATE '2026-12-28' dated,false site,
-            false onsite, false bank FROM public.archive_orders a WHERE NOT a.data?'redacted'
-          UNION ALL
-          SELECT u.job->>'ref',u.job->>'number',o.total,o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0)=7052,
-            o.created_at::date=DATE '2026-12-28',true,o.details->>'payment' in ('qr_cash','qr'),
-            EXISTS(SELECT FROM public.order_payment_links l WHERE l.order_id=o.id)
-            FROM public.orders o JOIN public.ut_orders u ON u.order_id=o.id)
-        SELECT CASE WHEN a.num ~ '^(00)?УТ-[0-9]{2,10}$' THEN a.num END AS matched_no,
-          regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19759$' same_number,
-          doc_amount,sp.total,sp.paid as credited,sp.due,sp.checked_at,sp.closed,sp.due=705200 due_matches,exact,dated,site,onsite,bank, sp.ref IS NOT NULL AS recorded, sp.state='paid' AS paid, sp.due=0 AS no_due,
-          sp.total=705200 AS matched_total, sp.paid=705200 AS matched_paid,sp.stale,sp.reason IS NOT NULL AS review,
-          sp.checked_at::date>=DATE '2026-12-30' AS since_credit
-          FROM candidates a LEFT JOIN public.ut_payment_snapshots sp ON sp.ref::text=lower(a.ref)
-          WHERE (regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19759$')
-          LIMIT 15`)).rows);
-      const source1=await reader.readOnly(process.env.V1_COMPARE_URL!,process.env.V1_COMPARE_CA,async db=>
-        (await db.query(`SELECT a.total AS old_total,sp.paid,sp.due,sp.total,sp.closed FROM public.archive_orders a
-          LEFT JOIN public.ut_payment_snapshots sp ON sp.ref=a.ref
-          WHERE NOT a.data?'redacted' AND regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19759$' LIMIT 3`)).rows);
-      const cards=await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>
-        (await db.query(`SELECT o.id,o.status,o.warehouse_status, u.role,u.is_admin,u.home_closed_at is null as active,
-          length(o.details#>>'{onecNotes,order}')>0 noted,length(o.details#>>'{onecNotes,delivery}')>0 instructions,
-          o.created_by=o.onec_manager_id same_manager
-          FROM public.orders o JOIN public.users u ON o.user_id=u.id WHERE o.id IN (119,113)`)).rows).catch(()=>[]);
-      console.log("Card order reconciliation "+JSON.stringify({hits,source1,cards}));
+      const {existingAttempt,confirmedCapture}=await import('../legacyBank.mts');
+      await reader.scan(process.env.V2_COMPARE_URL!,rows=>{
+        for(const item of rows){
+          const {id,order:o,related:r}=item;
+          if(!['113','119'].includes(id)&&r.ut?.number!=='00УТ-019759')continue;
+          const d=o.details as {onecNotes?:{order?:string;delivery?:string};payment?:string};
+          const notes=d?.onecNotes;
+          console.log('Card read '+JSON.stringify({id,status:o.status,stage:o.warehouse_status,active:!r.buyer?.stopped&&!r.buyer?.unavailable,
+            paid:id==='113'&&confirmedCapture(item,704200),bound:id==='113'&&!!existingAttempt(item,704200),closed:r.ut?.closed,
+            noted:!!notes?.order,instructions:!!notes?.delivery,linked:o.created_by===o.onec_manager_id,
+            buyer:r.buyer?.id===o.user_id,attempts:r.payments?.length,mode:d.payment,settled:r.ut_payment?.state,
+            stale:r.ut_payment?.stale,verified:!!r.ut?.ref}));
+        }
+      },{ca:process.env.V2_COMPARE_CA,independent:true});
     }catch{console.log('Card check incomplete')}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));

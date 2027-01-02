@@ -3,7 +3,7 @@ WORKDIR /srv
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 # An inherited Railway start command may invoke npm start. It must not boot V1.
-RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm pkg set scripts.start="node routing.cts"
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY src ./src
 # Legacy payment validation imports shared JS and district data from public.
 # Only the fixed payment asset list in routing.cts can be served over HTTP.

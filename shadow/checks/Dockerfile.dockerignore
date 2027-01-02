@@ -1,0 +1,6 @@
+**
+!shadow
+!shadow/package*.json
+!shadow/*.cts
+!shadow/checks
+!shadow/checks/compareSnapshot.mts

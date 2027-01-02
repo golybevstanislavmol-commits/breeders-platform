@@ -33,7 +33,9 @@ function dataType({typname,ns}:Field){
   if(ns!=='pg_catalog'||!types.has(base))throw Error('type');
   return 'pg_catalog.'+quote(base)+(array?'[]':'');
 }
-async function table(src:Db,dst:Db,name:string,spec:Table,step:Step){
+// Shared by the initial copy and the read-only cutover comparison. The V2
+// side already contains the projected values, so do not redact or filter twice.
+async function projection(src:Db,name:string,spec:Table,step:Step,project=true){
   const path='public.'+quote(name);
   step(name+'.fields');
   const meta=await src.query<Field>(`SELECT a.attname AS name, t.typname, n.nspname AS ns
@@ -47,11 +49,17 @@ async function table(src:Db,dst:Db,name:string,spec:Table,step:Step){
   const fields=new Map(meta.rows.map(row=>[row.name,row]));
   const names=spec.columns.filter(k=>fields.has(k));
   if(!names.length||spec.required?.some(k=>!names.includes(k)))throw Error('fields');
-  step(name+'.create');
   const defs=names.map(k=>quote(k)+' '+dataType(fields.get(k)!));
+  const pick=names.map(k=>project&&spec.select?.[k]?`(${spec.select[k]}) AS ${quote(k)}`:quote(k));
+  const sql=`SELECT ${pick.join(',')} FROM ${path}${project&&spec.where?' WHERE '+spec.where:''}`;
+  return {path,names,defs,sql};
+}
+async function table(src:Db,dst:Db,name:string,spec:Table,step:Step){
+  const selected=await projection(src,name,spec,step);
+  if(!selected)return null;
+  const {path,names,defs,sql}=selected;
+  step(name+'.create');
   await dst.query(`CREATE TABLE ${path} (${defs.join(',')})`);
-  const pick=names.map(k=>spec.select?.[k]?`(${spec.select[k]}) AS ${quote(k)}`:quote(k));
-  const sql=`SELECT ${pick.join(',')} FROM ${path}${spec.where?' WHERE '+spec.where:''}`;
   step(name+'.select');
   await src.query(`DECLARE v2_batch NO SCROLL CURSOR FOR SELECT to_jsonb(chosen)::text AS row FROM (${sql}) chosen`);
   let count=0;
@@ -163,6 +171,6 @@ async function run(env:Env,transfer:Transfer={}){
     return false;
   }
 }
-const api={run,copyOnce};
+const api={run,copyOnce,projection};
 export type Module=typeof api;
 module.exports=api;

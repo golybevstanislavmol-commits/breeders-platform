@@ -3,6 +3,8 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {Client}=require('pg');
+const {spawnSync}=require('node:child_process');
+const {compare}=require('../v2Compare.cts');
 const {sourceId,readOnly,scan,readCatalog}=require('../source.cts');
 const {copyOnce}=require('../v2Import.cts');
 const {mode}=require('../v2Database.cts');
@@ -20,7 +22,7 @@ test('Import requires the isolated private database, standalone service never fa
     assert.throws(()=>mode({...conf,...mod}));
   }
 });
-if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full schema import is transactional, lossless and single-use',async()=>{
+if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full schema import is transactional, lossless and single-use',async t=>{
   const u=new URL(process.env.TEST_DATABASE_URL);
   assert.ok(u.protocol==='postgres:'&&u.hostname==='127.0.0.1'&&u.pathname==='/postgres'&&!u.search&&!u.hash);
   const setup=new Client({connectionString:u.href}),clients=[],names=[];
@@ -60,6 +62,52 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
     assert.equal((await copyOnce(dst,{...input,read:assert.fail})).skipped,true);
     await assert.rejects(copyOnce(dst,{...input,origin:'x'.repeat(64)}),/binding/);
     assert.equal((await src.query('SELECT items FROM orders LIMIT 1')).rows[0].items[0].token,'private');
+    await t.test('Сверка проекций читает обе БД без повторного импорта и считает изменения по ключам',async()=>{
+      const env={NODE_ENV:'test',V1_COMPARE_URL:from,V2_COMPARE_URL:to};
+      const cli=options=>spawnSync(process.execPath,[require.resolve('../checks/compareSnapshot.mts')],
+        {env:options,encoding:'utf8'});
+      const initial=cli(env);
+      assert.equal(initial.status,0,initial.stderr);
+      const report=JSON.parse(initial.stdout);
+      assert.equal(report.readOnly,true);
+      assert.equal(report.same,true);
+      assert.equal(report.numberMatches,true);
+      assert.equal(report.v1.lastKM,'KM-000202');
+      assert.equal(report.tables.orders.equal,202);
+      await src.query(`UPDATE orders SET total=700 WHERE id=2;
+        UPDATE orders SET total=900,status='confirmed' WHERE id=2;
+        UPDATE orders SET items=jsonb_set(items,'{0,token}','"other-secret"') WHERE id=3;
+        INSERT INTO orders(user_id,items,address,total) VALUES(1,'[]','Закрытый адрес',100);
+        INSERT INTO archive_exclusions(digest,removed_at)
+          VALUES('a','2026-04-03'),('b','2026-04-03');`);
+      await dst.query(`UPDATE public.orders SET total=800 WHERE id=2;
+        INSERT INTO public.orders SELECT * FROM public.orders WHERE id=1;
+        INSERT INTO public.archive_exclusions(removed_at) VALUES('2026-04-03');
+        ALTER TABLE public.litters RENAME TO absent_litters;`);
+      const result=cli(env);
+      assert.equal(result.status,2,result.stderr);
+      assert.doesNotMatch(result.stdout+result.stderr,/private|секрет|other-secret|Закрытый|Имя|79000000001|postgres:|localhost/);
+      const diff=JSON.parse(result.stdout);
+      assert.equal(diff.same,false);
+      assert.equal(diff.numberMatches,false);
+      assert.equal(diff.v1.lastKM,'KM-000203');
+      assert.equal(diff.v2.lastKM,'KM-000202');
+      assert.equal(diff.v1.statuses.confirmed,1);
+      assert.deepEqual(diff.tables.orders,
+        {method:'key',schemaChanged:false,sourceOnly:1,targetOnly:1,changed:1,equal:201});
+      assert.deepEqual(diff.tables.archive_exclusions,
+        {method:'multiset',schemaChanged:false,sourceOnly:1,targetOnly:0,changed:0,equal:1});
+      assert.equal(diff.tables.litters.schemaChanged,true);
+      assert.equal((await dst.query('SELECT total FROM public.orders WHERE id=2')).rows[0].total,'800');
+      assert.equal((await src.query('SELECT total FROM orders WHERE id=2')).rows[0].total,'900.00');
+      assert.equal((await ledger.status(dst)).activated,false);
+      await assert.rejects(compare({...env,V1_COMPARE_URL:to}),/binding/);
+      await dst.query("UPDATE v2.snapshot SET origin=repeat('0',64)");
+      const failed=cli(env);
+      assert.equal(failed.status,1);
+      assert.equal(failed.stdout,'');
+      assert.doesNotMatch(failed.stderr,/ll_import_|postgres:|127[.]0[.]0[.]1/);
+    });
   }finally{
     for(const db of clients)await db.end();
     for(const name of names)await setup.query('DROP DATABASE '+name);

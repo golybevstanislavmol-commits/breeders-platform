@@ -9,6 +9,34 @@ try{
   const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
   const mode=privateJob&&process.env.CUTOVER_RUN;
   if(mode==='links'){
+    if(process.env.CARD_REVIEW==='fields')try{
+      const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
+      for(const tag of ['V1','V2']){
+        const rows=await reader.readOnly(process.env[tag+'_COMPARE_URL']!,process.env[tag+'_COMPARE_CA'],async db=>
+          (await db.query(`select o.id, o.total in (7042,6247.5) expected_total, o.created_by is not null staffed,
+            o.onec_manager_ref is not null assigned, o.onec_manager_id is not null local_owner,
+            coalesce(trim(o.comment),'')<>'' customer_comment,coalesce(trim(o.manager_note),'')<>'' staff_note,
+            coalesce(trim(o.details->>'orderNote'),'')<>'' customer_note,coalesce(trim(o.details->>'addr_note'),'')<>'' addr_note,
+            coalesce(trim(o.details#>>'{onecNotes,order}'),'')<>'' order_note,
+            coalesce(trim(o.details#>>'{onecNotes,delivery}'),'')<>'' courier_note,
+            coalesce(trim(o.details->>'comment'),'')<>'' other_note,
+            o.details->>'payment'='online' online, o.payment_choice is not null changing,
+            o.status in ('confirmed','new','shipped') open_status, u.state='synced' synced,
+            o.cancel_request_id is not null cancelling, p.order_id is not null as has_page,
+            p.ut_ambiguous, l.managed, l.bank_id is not null registered, l.expires_at>now()+interval '1 minute' remaining,
+            l.closed_at is null unsettled, l.bank_state='pending' pending, l.bank_state='paid' paid, l.bank_state='expired' expired,
+            l.bank_checked_at>now()-interval '10 minutes' recent,l.edit_revision=o.edit_revision unchanged,c.state='pending' waiting,
+            l.amount_kopecks=704200 exact
+            ${tag==='V1'?`, p.by_number, o.details->>'sberNumberLink'='true' by_num, o.details->>'sberLink'='true' sber,
+                l.form_url is not null has_form, coalesce(nullif(u.job->'prior','null'::jsonb),u.job->'doc')->>'Комментарий' is not null remote_note,
+                (coalesce(nullif(u.job->'prior','null'::jsonb),u.job->'doc')->>'Комментарий') is distinct from (o.details#>>'{onecNotes,order}') differing,
+                (select count(*) from public.order_payment_sms sms where sms.code=l.code and accepted) sent`:''}
+          from public.orders o left join public.ut_orders u on u.order_id=o.id left join public.order_payment_pages p on p.order_id=o.id
+          left join public.order_payment_links l on l.order_id=o.id left join public.order_payment_checks c on c.order_id=o.id
+          where o.id in (113,119) order by o.id`)).rows);
+        console.log('Card fields '+tag+' '+JSON.stringify(rows));
+      }
+    }catch(e){console.log('Card review incomplete '+String((e as {code?:unknown}).code??'error').slice(0,6))}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));
     await import("./releaseSites.mts").then(m=>m.checkSites()).catch(()=>console.log("Cutover incomplete sites"));

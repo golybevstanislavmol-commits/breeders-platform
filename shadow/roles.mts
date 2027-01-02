@@ -19,6 +19,18 @@ const shopper = (role: unknown): role is ShopperRole => role==='breeder'||role==
 // purchasing context distinguishes an owner. This never activates an applicant.
 const legacyKindSQL="CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(details->>'kind') END";
 const legacyBuyerRole = (kind: unknown): ShopperRole => shopper(kind)?kind:'breeder';
+// A desk assignment gives the existing buyer a role. It is never evidence
+// of phone ownership. Only SMS verification can supply verified_at.
+export const accountConfirmedSQL=`(a.verified_at IS NOT NULL OR
+  (a.reviewer='desk_account' AND a.status='approved' AND a.subject='u'||a.user_id
+   AND a.identity_version='signup/'||a.user_id||'/'||a.epoch
+   AND (a.match_subject=a.subject OR a.match_subject ~ '^c[1-9][0-9]*$')))`;
+export function isPreparedAccount(a:Record<string,unknown>){
+  return a.reviewer==='desk_account'&&a.status==='approved'&&a.verified_at==null&&
+    Number.isSafeInteger(a.user_id)&&Number(a.user_id)>0&&Number.isSafeInteger(a.epoch)&&
+    a.identity_version==='signup/'+a.user_id+'/'+a.epoch&&a.subject==='u'+a.user_id&&
+    (a.match_subject===a.subject||typeof a.match_subject==='string'&&/^c[1-9]\d*$/.test(a.match_subject));
+}
 const manager = (role: unknown): role is ManagerRole => role==='manager'||role==='lead';
 const staff = (role: unknown): role is StaffRole => role==='admin'||manager(role);
 // A regular sign-in and the administrator's role preview share the same entry.

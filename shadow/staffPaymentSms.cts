@@ -94,14 +94,36 @@ async function guestCheck(db:Db,uid:number|null,d:Details,phone:string){
 
 // Called inside the receipt / send transaction. validateBuyer rechecks the
 // purchasing role, current epoch, pending identity cases and retired phones.
-// For V2 accounts its decision is a verified application bound to this phone.
+// A desk decision is not phone verification. Its separate authorization
+// depends on the unique active desk binding rechecked by validateBuyer.
 // For imported accounts insist on an explicit primary phone verification.
 async function buyerCheck(db:Db,uid:number|null,d:Details){
   const [to]=contacts(d);
   if(!to||uid!==null&&(!Number.isSafeInteger(uid)||uid<=0))return 'contact';
-  const buyer=uid&&shopper(d.kind)?await access.validateBuyer(db,uid,d.kind):null;
+  // Old archive orders can predate the buyer's permanent user id.
+  const archived=uid===null&&typeof d.buyerSubject==='string'&&/^c[1-9]\d{0,9}$/.test(d.buyerSubject);
+  if(archived){
+    const linked=await single<{id:number}>(db,`SELECT c.id FROM v2.client_accounts c
+      JOIN v2.client_applications a ON a.user_id=c.id AND a.phone=c.phone AND a.epoch=c.epoch
+      JOIN public.archive_contacts x ON x.phone=a.phone AND 'c'||x.id=a.match_subject
+      WHERE c.phone=$1 AND a.match_subject=$2 AND a.status='approved' AND a.reviewer='desk_account'
+        AND NOT x.suspect AND x.disposition IN ('pending','customer')
+        AND NOT EXISTS(SELECT FROM v2.access_reviews WHERE subject=$2)
+        AND (SELECT result FROM public.analytics_actions WHERE subject=$2 ORDER BY id DESC LIMIT 1)
+          IS DISTINCT FROM 'stop'`,
+      [to.phone,d.buyerSubject]);
+    if(linked)uid=linked.id;
+  }
+  type Buyer=NonNullable<Awaited<ReturnType<Access['validateBuyer']>>> & {prepared?:boolean;match_subject?:string};
+  const buyer:Buyer|null=uid&&shopper(d.kind)?await access.validateBuyer(db,uid,d.kind):null;
   if(!buyer&&d.buyerSubject&&await guestCheck(db,uid,d,to.phone))return 'ok';
   if(!buyer||buyer.id!==uid||buyer.phone!==to.phone)return 'account';
+  if(archived&&buyer.match_subject!==d.buyerSubject)return 'account';
+  if(buyer.prepared){
+    if(!buyer.decision||d.buyerSubject!=null&&d.buyerSubject!=='u'+uid&&d.buyerSubject!==buyer.match_subject)
+      return 'account';
+    return 'ok';
+  }
   const result=await single<{clear:boolean;verified:boolean}>(db,`SELECT
     NOT EXISTS(SELECT FROM v2.disabled_trial_clients WHERE user_id=$1 OR phone=$2)
     AND NOT EXISTS(SELECT FROM v2.access_reviews WHERE phone=$2 OR subject='u'||$1::integer)
@@ -167,7 +189,7 @@ async function send(db:Db,env:Env,input:Input,request:typeof fetch=globalThis.fe
   // a slot. Release the database lock before contacting SMSC.
   const id=await transaction(db,async()=>{
     await db.query('SELECT pg_advisory_xact_lock(915347)');
-    if(input.details.buyerSubject||to.key==='recipient')await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
+    await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
     check(input);
     if(!await eligibleBuyer(db,input.uid,input.details)||
       to.key==='recipient'&&!await eligibleRecipient(db,input.details))throw unavailable();

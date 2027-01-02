@@ -359,27 +359,41 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(conflict,true);
     assert.equal(items.length,1);
     assert.equal(items[0].subject,saved.details.buyerSubject);
+    assert.ok(!items[0].guest);
     assert.ok(!items[0].pending);
+    assert.equal((await access.validateBuyer(db,customer.id,'breeder')).phone,phone(20));
     assert.equal(await auth.login(phone(20),pass),null);
     await deskOrder({subject:items[0].subject,lines});
     assert.equal((await one('SELECT count(*)::int n FROM v2.desk_clients')).n,1);
     assert.equal(await count(),6);
   });
-  await t.test('Ответственный и защита от дублей при сохранении нового клиента до переключения',async()=>{
-    const intake=require('../clientIntake.cts').create({connect:read,env});
-    const buyer={id:null,fresh:true,name:'Покупатель',kind:'breeder',phone:phone(50)};
-    const input={session:staff.orderAccess,key:randomUUID(),buyer,
+  const deskClientInput=number=>{
+    const buyer={id:null,fresh:true,name:'Покупатель',kind:'breeder',phone:phone(number)};
+    return {session:staff.orderAccess,key:randomUUID(),buyer,
       record:{buyerSubject:'new',buyer:buyer.name,details:{buyer_phone:buyer.phone,kind:buyer.kind,
         onec_manager_id:manager.id,managerRevision:manager.revision}}};
+  };
+  await t.test('Ответственный и защита от дублей при сохранении нового клиента до переключения',async()=>{
+    const published=[];
+    const archiveService={applicationApproved:r=>published.push(r),clientAdded:()=>assert.fail('Ожидался кабинет клиента')};
+    const intake=require('../clientIntake.cts').create({connect:read,env,archiveService});
+    const input=deskClientInput(50),{buyer}=input;
     const before=await count();
     const saved=await intake.createGuest(input);
     assert.deepEqual(await intake.createGuest(input),saved);
+    assert.equal(published[0].subject,saved.subject);
+    assert.equal(published[0].manager,manager.id);
+    assert.equal(published[0].verified_at,null);
+    assert.ok(published.every(r=>r.id===published[0].id));
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.client_applications WHERE phone=$1',[buyer.phone])).n,1);
     await assert.rejects(intake.createGuest({...input,key:randomUUID()}),{phoneConflict:true});
     await assert.rejects(intake.createGuest({...input,session:client.orderAccess}),{public:true});
     assert.equal((await desk.buyers.client(saved.subject)).name,buyer.name);
     assert.equal(await count(),before);
   });
-  await t.test('Заявка на номер гостя сохраняет его карточку. Проверка, уточнение и решение однократны',async()=>{
+  await t.test('Заявка на номер старой карточки сохраняет её. Проверка, уточнение и решение однократны',async()=>{
+    await db.query(`INSERT INTO v2.desk_clients(id,phone,name,city,kennel,kind,manager,actor,creation_key)
+      VALUES (51,$1,'Покупатель','','','breeder',2,2,gen_random_uuid())`,[phone(51)]);
     await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
       VALUES(99,$1,'Главный','lead_manager',$2,'lead_case')`,[phone(99),hash]);
     const lead=(await identity(99)).session;
@@ -400,7 +414,7 @@ test('Формы магазина и отдела → штатный расчё�
     const intake=require('../clientIntake.cts').create({connect:read,env,archiveService:history,sms});
     const {versions}=require('../privacy.cts');
     const context={binding:randomUUID(),ip:'127.0.0.1'};
-    const data={name:'Покупатель',phone:phone(50),kind:'breeder',city:'Москва',pet:'dog',
+    const data={name:'Покупатель',phone:phone(51),kind:'breeder',city:'Москва',pet:'dog',
       breeds:'Бигль',kennel:'Тест',email:'',password:randomUUID(),consent:'yes',consentVersion:versions.club};
     const consent=id=>one('SELECT * FROM v2.application_consents WHERE application_id=$1',[id]);
     const countConsents=async()=> (await one('SELECT count(*)::int n FROM v2.application_consents')).n;
@@ -482,6 +496,23 @@ test('Формы магазина и отдела → штатный расчё�
     assert.equal(last.total,101);
     assert.equal(last.pages,2);
     assert.deepEqual(last.rows.map(r=>r.name),['Клиент 101']);
+  });
+  await t.test('Добавление покупателя с открытой заявкой сохраняет её данные, роль и идентификатор',async()=>{
+    const published=[];
+    const archiveService={clientAdded:r=>published.push(r),applicationApproved:()=>assert.fail('Заявка требует решения')};
+    const intake=require('../clientIntake.cts').create({connect:read,env,archiveService});
+    const input=deskClientInput(52),number=input.buyer.phone;
+    const {identity}=await intake.submit({phone:number,name:'Имя из заявки',kind:'owner',city:'Москва',pet:'dog',
+      breeds:'Бигль',email:'',consent:'yes',consentVersion:require('../privacy.cts').versions.club},null,{verifiedPhone:number});
+    const {subject}=await intake.createGuest(input);
+    assert.equal(subject,'u'+identity.id);
+    assert.equal(published.length,1);
+    assert.equal(String(published[0].id),identity.id);
+    const {application}=await intake.profile({role:'applicant',identity});
+    assert.equal(application.status,'pending');
+    assert.equal(application.kind,'owner');
+    assert.equal(application.name,'Имя из заявки');
+    assert.equal(await access.validateBuyer(db,Number(identity.id),'breeder'),null);
   });
   await t.test('Имитатор после переключения. Один номер и одна очередь после ручной цены, для обеих ролей',t=>priceJourney(t,true));
 });

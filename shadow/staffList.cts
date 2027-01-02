@@ -61,7 +61,7 @@ function project(e: Row,index: HistoryIndex,role: string){
 function person(u: Client,index: HistoryIndex){
  if(!clientStats.has(u)){
    const who=assignment.client(index,u),sales=stats(u.orders);
-   const role=u.role==='breeder'?'Заводчик':u.role==='owner'?'Владелец питомца':u.guest?'Гость':unknown;
+   const role=u.role==='breeder'?'Заводчик':u.role==='owner'?'Владелец питомца':u.guest?'Контакт':unknown;
    clientStats.set(u,{...u,role,owner:who?.key||noManager,manager:who?.name||'',sales,
      created:ms(u.orders[0]?.date),lastBuy:ms(sales.last),name:u.name||u.kennel||'Без имени'});
  }

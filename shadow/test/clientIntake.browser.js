@@ -298,7 +298,7 @@ test('Покупатели V2 в браузере',async t=>{
     assert.deepEqual(errors,[]);
   });
   for(const width of [390,1440])await t.test('Менеджер оформляет заказ с ценами новому покупателю · '+width,async()=>{
-    const manager=await page(width);
+    const manager=await page(width),sent=sms.length;
     await login(manager,phone(2),password);
     await navigate(manager,'a[href="'+base+'"]:visible');
     const customer=phone(width),name=width===390?'Клиент мобильный':'Клиент настольный';
@@ -342,14 +342,28 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(record.details.kind,kind);
     assert.equal(record.buyerSubject,'u'+card.id);
     assert.equal(history.current().cards.get(card.id).name,name);
-    assert.equal(history.current().users.has(card.id),false);
-    assert.equal(sms.length,0);
+    const account=history.current().users.get(card.id);
+    assert.equal(account.role,kind);
+    assert.equal(account.phone,customer);
+    assert.ok(!account.guest);
+    const decision=()=>one('SELECT id,verified_at FROM v2.client_applications WHERE user_id=$1',[card.id]);
+    const prepared=await decision();
+    assert.equal(prepared.verified_at,null);
+    assert.equal(sms.length,sent);
     await manager.goto(base+'/new');
     await by('#df-client').fill(customer);
     await by('#df-create').click();
     await by('#df-buyer-lookup .df-match').waitFor();
     assert.equal(await by('.df-submit').isVisible(),false);
     await manager.close();
+    const buyer=await page(width);
+    await smsLogin(buyer,customer,sms,'/catalog');
+    await openBuyerAccount(buyer);
+    assert.equal(await buyer.locator('.ll-home').getAttribute('data-home'),kind);
+    const verified=await decision();
+    assert.equal(verified.id,prepared.id);
+    assert.ok(verified.verified_at);
+    await buyer.close();
     assert.deepEqual(errors,[]);
   });
   for(const width of [390,1440])await t.test('Анкета на сайте, СМС, активация и первый звонок · '+width,async()=>{

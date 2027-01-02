@@ -249,7 +249,10 @@ async function create(env:Env,{archiveService,store,addressSync,smsRequest,conne
   const watchPayments=(history:import('./serverTypes.cts').HistoryService)=>
     configured&&production(env)&&env.LL_PAYMENT_BRIDGE?
       require('./legacySettlement.cts').watch(history,env,connect):undefined;
-  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,legacyBuyerPayment,watchPayments,addressSync,start,health:()=>({...last,inspection}),submit,confirm,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
+  const prepareBuyers=dispatch&&production(env)&&last.confirmed?
+    (history:import('./serverTypes.cts').HistoryService,status:()=>Record<string,unknown>)=>
+      (require('./deskAccounts.mts') as typeof import('./deskAccounts.mts')).start(connect,history,status):undefined;
+  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,legacyBuyerPayment,watchPayments,addressSync,prepareBuyers,start,health:()=>({...last,inspection}),submit,confirm,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
 }
 const api={create};
 export type Module=typeof api;

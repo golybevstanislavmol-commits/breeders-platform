@@ -105,6 +105,46 @@ test('Рабочие входы и просмотр администраторо
 });
 
 
+test('Войти как · номер сайта, номер 1С и пара номеров ищут реальный кабинет в истории и V2',async t=>{
+  const {merge}=require('../staffHistory.cts');
+  const {randomUUID}=require('node:crypto');
+  const seen=[];
+  const {ctx,call,login}=await setup(t,{
+    async staffHistory(scope,index){
+      seen.push(scope);
+      return merge(index,[{id:randomUUID(),number:'КМ-000121',doc_number:'УТ-0019839',doc_ref:randomUUID(),
+        details:{buyer_phone:ctx.other.phone,kind:'breeder',street:'Скрытая улица'},user_id:ctx.other.id,
+        kind:'breeder',lines:[],created_at:new Date(),status:'new'}],
+        row=>({total_cents:100,path:'/v2/orders/'+row.id,label:'Создан'}));
+    }
+  });
+  const session=await login('administrator');
+  const old=ctx.store.get(15),guest=ctx.store.get(18);
+  ctx.store.page([{id:'120',events:[],order:{...old.order,id:120},
+    related:{...old.related,ut:{number:'00УТ-0019838'}}},
+    {id:'18',events:[],order:guest.order,related:{...guest.related,ut:{number:'УТ-19837'}}}]);
+  ctx.store.publish({count:2,readOnly:true,source:'test'},new Date().toISOString());
+  const search=async(q,role='breeder',as=session)=>(await call('/preview',200,
+    {session:as,fields:{action:'search',role,q}})).body;
+  for(const [q,id] of [['120',15],['19838',15],['УТ-19838',15],['120 — 19838',15],
+    ['121',16],['19839',16],['№ 121 — УТ-19839',16]]){
+    const html=await search(q);
+    assert.deepEqual([...html.matchAll(/name="subject" value="u(\d+)"/g)].map(m=>Number(m[1])),[id]);
+    assert.doesNotMatch(html,/Скрытая улица|\+7900000001[56]/);
+  }
+  assert.doesNotMatch(await search('120 — 19839'),/name="subject"/);
+  assert.doesNotMatch(await search('19837'),/name="subject"/);
+  assert.match(await search('19837'),/Проверьте привязку покупателя/);
+  assert.match(await search('19838','owner'),/по всем ролям/);
+  assert.doesNotMatch(await search('19838','owner'),/name="subject"/);
+  assert.doesNotMatch(await search('121','owner'),/name="subject"/);
+  await call('/preview',303,{session,fields:{action:'start',role:'breeder',subject:'u15'}});
+  const switched=await call('/account',200,{session});
+  assert.match(await search('121','breeder',switched),/name="subject" value="u16"/);
+  assert.ok(seen.every(s=>s.role==='admin'&&s.identity.id==='1'));
+  assert.equal(ctx.history.current().visible.length,2);
+});
+
 test('Проверка платежа требует сеанса сотрудника и CSRF, возвращает к оплате в тот же заказ',async t=>{
   const calls=[];
   const {call,login,ctx}=await setup(t,{

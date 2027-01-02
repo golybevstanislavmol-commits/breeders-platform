@@ -10,7 +10,7 @@ const {normPhone}=require('../src/input');
 const {readOnly}=require('./source.cts');
 const {normalize}=require('./access.mts');
 const {normalize:loginPhone}=require('./phoneRules.mts');
-const {shopper,manager,legacyKindSQL,legacyBuyerRole}=require('./roles.mts');
+const {shopper,manager,legacyKindSQL,legacyBuyerRole,accountConfirmedSQL}=require('./roles.mts');
 const reserved=/^(?:shadow|customer)\./i;
 const validId=(id: unknown)=>(typeof id==='number'||typeof id==='string')&&/^[1-9]\d{0,9}$/.test(String(id))&&Number(id)<=2147483647;
 const validEpoch=(n: number)=>Number.isSafeInteger(n)&&n>=0;
@@ -65,15 +65,33 @@ async function buyerRole(db: Db,user: Row,mode: Row,lock: boolean){
 function applicantIdentity(id: number | string,epoch: number | string){
   return {live:true,id:String(id),epoch:String(epoch),staffEpoch:'0',role:'applicant',version:'signup/'+id+'/'+epoch};
 }
+// Until the buyer proves phone ownership, recheck the original desk binding.
+// This decision grants a shopping role, never a password or a verified number.
+async function preparedSource(db: Db,user: Row){
+  const source:import('./returningAccess.cts').GuestSource=require('./returningAccess.cts').guestSource;
+  const card=await source(db,user.phone,{id:user.id,decision:user.decision});
+  if(!card||card.pending||card.kind&&card.kind!==user.kind)return false;
+  if(card.id?card.id!==user.id||user.match_subject!=='u'+card.id:
+    !card.cid||user.match_subject!=='c'+card.cid)return false;
+  const subjects=['u'+user.id,...(card.cid?['c'+card.cid]:[])];
+  const {rows}=await db.query(`SELECT FROM v2.access_reviews WHERE subject=ANY($1::text[])
+    UNION ALL SELECT FROM v2.disabled_trial_clients WHERE phone=$2
+    UNION ALL SELECT FROM v2.client_credentials WHERE user_id=$3
+    UNION ALL SELECT FROM unnest($1::text[]) s(subject)
+      WHERE (SELECT result FROM public.analytics_actions WHERE subject=s.subject ORDER BY id DESC LIMIT 1)='stop'
+    LIMIT 1`,[subjects,user.phone,user.id]);
+  return !rows.length;
+}
 // Independently registered accounts are never staff. Their role comes from
-// a reviewed, verified application, never from a posted role or a guest card.
+// an approved application, never from a posted role or a guest card.
 async function signup(db: Db,key: Row,mode: Row,lock: boolean){
   const {rows:[u]}=await db.query(`SELECT c.id,c.phone,c.name,c.city,c.kind,c.epoch AS access_epoch,
-      ${key.phone?'c.password_hash AS hash,':''} a.id AS decision
+      ${key.phone?'c.password_hash AS hash,':''} a.id AS decision,a.match_subject,
+      a.id IS NOT NULL AND a.verified_at IS NULL AS prepared
     FROM v2.client_accounts c
     LEFT JOIN v2.client_applications a ON a.user_id=c.id AND a.epoch=c.epoch AND a.phone=c.phone
       AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
-      AND a.kind=c.kind AND a.verified_at IS NOT NULL AND a.subject='u'||c.id
+      AND a.kind=c.kind AND ${accountConfirmedSQL} AND a.subject='u'||c.id
     WHERE ${key.phone?'c.phone':'c.id'}=$1 AND ${trials.eligible('c.id')} AND NOT EXISTS(SELECT FROM public.users u
       WHERE (u.id=c.id OR u.phone IN (c.phone,substr(c.phone,2))) AND NOT (u.desk_guest AND
         u.id=c.id AND u.phone=substr(c.phone,2) AND u.role='breeder' AND NOT u.is_admin))
@@ -84,13 +102,17 @@ async function signup(db: Db,key: Row,mode: Row,lock: boolean){
       ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones x WHERE x.phone=c.phone)':''}
     ${lock?'FOR SHARE OF c':''}`,[key.phone||key.id]);
   if(!u)return null;
+  if(u.prepared){
+    if(!await preparedSource(db,u))return null;
+    delete u.hash;
+  }
   const identity=applicantIdentity(u.id,u.access_epoch);
   if(u.decision)Object.assign(identity,{customerId:u.id,role:u.kind,version:identity.version+'/approved/'+u.decision});
   return {identity,user:{...u,role:'breeder',is_admin:false,desk_guest:false,intended:u.kind,canApprove:!u.decision}};
 }
 // Never modify the imported password or bump the membership version on reset.
 async function withCredential(db: Db,mode: Row,record: Row | null,login: string | undefined,lock: boolean){
-  if(!record||!mode.credentials||manager(record.identity.role))return record;
+  if(!record||!mode.credentials||record.user.prepared||manager(record.identity.role))return record;
   const {identity,user}=record;
   const {rows:[entry]}=await db.query(`SELECT revision${login?',password_hash':''}
     FROM v2.client_credentials WHERE user_id=$1 AND phone=$2 AND epoch=$3 AND source=$4

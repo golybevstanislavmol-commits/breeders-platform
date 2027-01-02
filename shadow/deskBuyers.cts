@@ -6,7 +6,7 @@ import type { Row, Db, Connect } from './serverTypes.cts';
 // V2 database has a local extension of the imported customer directory.
 const {normalize}=require('./access.mts');
 const {phoneSearch}=require('./phoneRules.mts');
-const {legacyBuyerRole,legacyKindSQL}=require('./roles.mts');
+const {legacyBuyerRole,legacyKindSQL,accountConfirmedSQL}=require('./roles.mts');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
@@ -41,7 +41,7 @@ const directory=(intake: boolean)=>`${latest}, ${qualify(labels.buyers)}, import
   SELECT c.*,a.match_subject FROM v2.client_accounts c JOIN v2.client_applications a
     ON a.user_id=c.id AND a.phone=c.phone AND a.epoch=c.epoch AND a.kind=c.kind
     AND a.identity_version='signup/'||c.id||'/'||c.epoch AND a.status='approved'
-    AND a.verified_at IS NOT NULL AND a.subject='u'||c.id AND ${trials.eligible('c.id')}
+    AND ${accountConfirmedSQL} AND a.subject='u'||c.id AND ${trials.eligible('c.id')}
 )`:''}, active AS (
   SELECT b.subject,b.phone,b.guest,b.site_titles,b.profile,b.cid,b.uid,false AS local,
     ${intake?`coalesce(a.name,b.name) AS name,coalesce(a.city,b.city) AS city,
@@ -52,7 +52,9 @@ const directory=(intake: boolean)=>`${latest}, ${qualify(labels.buyers)}, import
     ORDER BY decided_at DESC LIMIT 1) a ON true
   WHERE NOT EXISTS(SELECT FROM activated x WHERE x.id=b.profile OR x.match_subject=b.subject)
   UNION ALL SELECT 'u'||c.id,c.phone,false,NULL,c.id,
-      CASE WHEN c.match_subject LIKE 'c%' THEN substr(c.match_subject,2)::int END,c.id,false,c.name,c.city,c.kennel,c.kind
+      CASE WHEN c.match_subject LIKE 'c%' THEN substr(c.match_subject,2)::int
+        WHEN c.match_subject='u'||c.id THEN (SELECT i.cid FROM imported i WHERE i.profile=c.id AND i.phone=c.phone AND i.guest)
+      END,c.id,false,c.name,c.city,c.kennel,c.kind
     FROM activated c LEFT JOIN latest l ON l.subject='u'||c.id
     WHERE l.result IS DISTINCT FROM 'stop'
   UNION ALL SELECT 'u'||c.id,c.phone,true,NULL,c.id,NULL,c.id,true,c.name,c.city,c.kennel,c.kind
@@ -65,6 +67,10 @@ const directory=(intake: boolean)=>`${latest}, ${qualify(labels.buyers)}, import
     'b.name,b.city,b.kennel,NULL::text AS local_kind FROM imported b'}
 )`;
 const buyerFields=`b.subject,b.name,b.phone,b.city,b.guest,b.kennel,b.site_titles,b.profile,b.local,
+  CASE WHEN NOT b.guest AND b.cid IS NOT NULL AND EXISTS(
+    SELECT FROM imported i JOIN public.archive_contacts c ON c.id=i.cid
+    WHERE i.cid=b.cid AND i.phone=b.phone AND (i.profile IS NULL OR i.profile=b.profile) AND NOT c.suspect
+  ) THEN 'c'||b.cid END AS address_contact,
   EXISTS(SELECT FROM public.orders o WHERE o.user_id=b.profile) AS has_orders,
   coalesce(b.local_kind,CASE WHEN b.guest THEN
     (SELECT o.details->>'kind' FROM public.orders o WHERE o.user_id=b.profile ORDER BY o.id DESC LIMIT 1)
@@ -133,11 +139,11 @@ const archiveOrder=`${latest} SELECT a.num,a.data->'lines' AS items
 function profile(row: Row,archiveService: Row){
   const phone=normalize(row.phone),name=clean(row.name);
   if(!phone||!subjectOK(row.subject))return null;
-  const guest=!!row.guest;
-  const contact=guest&&row.profile==null&&require('./clients.cts').returning(archiveService?.current(),row.subject,phone);
+  const guest=!!row.guest,index=archiveService?.current();
+  const contact=guest&&row.profile==null&&require('./clients.cts').returning(index,row.subject,phone);
   const pending=guest&&!row.local&&!row.has_orders&&!contact;
   if(!pending&&!contact&&(!Number.isSafeInteger(row.profile)||row.profile<1))return null;
-  const profile=row.profile&&archiveService?.current()?.users?.get(row.profile);
+  const profile=row.profile&&index?.users?.get(row.profile);
   const kind=legacyBuyerRole(profile?.phone===phone&&profile.role?profile.role:row.kind);
   const card=labels.display({subject:row.subject,name,phone,city:row.city,guest,kind,
     kennel:row.kennel,site_titles:row.site_titles,...(pending&&{pending:true}),
@@ -146,7 +152,14 @@ function profile(row: Row,archiveService: Row){
   if(contact)Object.assign(buyer,{id:null,contactId:contact.contactId});
   else if(row.profile)buyer.id=row.profile;
   if(row.local)buyer.deskCreated=true;
-  return {card,buyer};
+  // Keep the legacy subject private to this lookup. Both the current
+  // directory and the history index must confirm the same c… → u… pair.
+  const linked=row.address_contact&&index?.contactAccount?.(phone);
+  const matches=linked&&linked.id===buyer.id&&linked.matchedContact===row.address_contact;
+  const original=profile?.convertedGuest&&profile.phone===phone&&profile.contactId&&
+    'c'+profile.contactId===row.address_contact;
+  const addressContact:string|undefined=matches||original?row.address_contact:undefined;
+  return {card,buyer,addressContact};
 }
 async function select(db: Db,subject: string,archiveService: Row,prefix: string){
   if(!subjectOK(subject))return null;
@@ -203,10 +216,15 @@ function eligibleDeliveries(){
   )`;
 }
 type Selection = NonNullable<ReturnType<typeof profile>>;
+function addressSubjects({card,addressContact}:Selection):string[]{
+  return addressContact?[card.subject,addressContact]:[card.subject];
+}
 async function orderAddresses(db: Db,profiles: Selection[],saved?: Row){
   if(!profiles.length)return [];
   const preview=saved===undefined;
-  const people=profiles.map(({buyer,card}: { buyer: Row; card: Row })=>({subject:card.subject,uid:buyer.id,phone:buyer.phone,guest:card.guest}));
+  const people=profiles.flatMap(p=>addressSubjects(p).map(subject=>subject===p.card.subject
+    ?{subject,uid:p.buyer.id,phone:p.buyer.phone,guest:p.card.guest}
+    :{subject,uid:null,phone:p.buyer.phone,guest:true}));
   const {rows:[{present}={}]}=await db.query("SELECT to_regclass('v2.orders') IS NOT NULL AS present");
   // A lookup returns only a presence flag. No codes, comments or order JSON
   // leave Postgres until a single authorized buyer has been selected.
@@ -260,12 +278,12 @@ async function personalAddresses(db: Db,uid: number,phone: string){
   return uniqueAddresses(rows);
 }
 async function cards(db: Db,profiles: Selection[],phone?: string){
-  const visible=profiles.map((p: Row)=>p.card);
-  const available=await book.available(addressesDB(db),visible.filter((c: Row)=>!c.pending).map((c: Row)=>c.subject));
-  const missing=profiles.filter(({card}: { card: Row })=>!card.pending&&!available.has(card.subject));
-  for(const row of await orderAddresses(db,missing))available.add(row.subject);
-  return visible.map((c: Row)=>({...c,hasAddresses:available.has(c.subject),
-    ...(phone&&phone!==c.phone&&{alternatePhone:true})}));
+  const active=profiles.filter(p=>!p.card.pending);
+  const available=await book.available(addressesDB(db),active.flatMap(addressSubjects));
+  const hasAddresses=(p:Selection)=>addressSubjects(p).some(subject=>available.has(subject));
+  for(const row of await orderAddresses(db,active.filter(p=>!hasAddresses(p))))available.add(row.subject);
+  return profiles.map(p=>({...p.card,hasAddresses:hasAddresses(p),
+    ...(phone&&phone!==p.card.phone&&{alternatePhone:true})}));
 }
 function create(source: Connect,archiveService: Row,intake=false){
   const prefix=directory(intake);
@@ -338,9 +356,12 @@ function create(source: Connect,archiveService: Row,intake=false){
       const selected=await lookup(db,subject);
       if(!selected||selected.card.pending)return {items:[]};
       const recent=await local?.(selected.card)||[];
-      const saved=await book.list(addressesDB(db),selected.card.subject);
+      const books=addressesDB(db);
+      const saved=await book.list(books,selected.card.subject);
       const orders=await orderAddresses(db,[selected],saved);
-      const prior=[...orders,...saved].sort((a,b)=>dayKey(b).localeCompare(dayKey(a)));
+      // An archive address cannot unlock a deleted personal V1 entry.
+      const archived=selected.addressContact?await book.list(books,selected.addressContact):[];
+      const prior=[...orders,...saved,...archived].sort((a,b)=>dayKey(b).localeCompare(dayKey(a)));
       return {items:deskAddresses([...recent,...prior])};
     }),
     personalAddresses:(uid: number,phone: string)=>source((db: Db)=>personalAddresses(db,uid,phone)),

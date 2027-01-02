@@ -14,7 +14,7 @@ import type { Row, Db, Connect, Client } from './serverTypes.cts';
 // The caller passes the existing source.readOnly wrapper. A complete generation
 // comes from one MVCC snapshot. Nothing here opens a connection or stores a cache.
 const {normalize}: typeof import('./access.mts')=require('./access.mts');
-const {legacyKindSQL,legacyBuyerRole}: typeof import('./roles.mts')=require('./roles.mts');
+const {legacyKindSQL,legacyBuyerRole,isPreparedAccount}: typeof import('./roles.mts')=require('./roles.mts');
 const {guid}=require('../src/onec/identity');
 const {labels}=require('../src/onec/commentStats');
 const {staleSql,status:paymentStatus}=require('../src/utPaymentView');
@@ -214,13 +214,14 @@ function applicationApproved(data: People,r: Row,positions?: Map<number,number>)
   if(r.identity_version==='signup/'+r.user_id+'/'+r.epoch){
     const subject='u'+r.user_id,match=r.match_subject;
     const contact=data.contacts instanceof Map?data.contacts.get(r.phone):data.contacts?.find((c: Row)=>c.phone===r.phone);
-    if(!r.verified_at||r.subject!==subject||normalize(r.phone)!==r.phone||data.stopped?.has(subject)||
+    if(!r.verified_at&&!isPreparedAccount(r)||r.subject!==subject||normalize(r.phone)!==r.phone||data.stopped?.has(subject)||
        u&&(!u.guest||u.phone!==r.phone||match!==subject)||
        match&&match!==subject&&(!contact||match!=='c'+contact.id||contact.suspect||
          !['pending','customer'].includes(contact.disposition)||data.stopped?.has(match)))return false;
     const card={id:r.user_id,...breederFields(r),name:clean(r.name),phone:r.phone,city:clean(r.city),kennel:clean(r.kennel),
       membership:'approved',approved:true,role:r.kind,epoch:r.epoch,verified:[],guest:false,blocked:false,
       applicationApproved:true,convertedGuest:match===subject,confirmedMatch:!!match,
+      ...(match===subject&&u?.contactId&&u.contactId===contact?.id&&{contactId:u.contactId}),
       ...(match&&match!==subject&&{matchedContact:match})};
     if(u)data.customers[position!]=card;
     else{
@@ -316,7 +317,7 @@ async function readHistory(read: Connect){
         coalesce((SELECT nullif(trim(c.kennel),'') FROM v2.client_accounts c
           WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind
             AND a.identity_version='signup/'||c.id||'/'||c.epoch),a.kennel,'') AS kennel,status,reviewer_id,
-        manager,subject,match_subject,verified_at,a.breeds${mode.mapped_breeds?',a.kennel_breeds':''} FROM v2.client_applications a
+        manager,subject,match_subject,verified_at,reviewer,a.breeds${mode.mapped_breeds?',a.kennel_breeds':''} FROM v2.client_applications a
         WHERE user_id IS NOT NULL AND status='approved' AND ${trials.eligible('a.user_id')} AND (identity_version NOT LIKE 'signup/%' OR EXISTS(
           SELECT FROM v2.client_accounts c WHERE c.id=a.user_id AND c.epoch=a.epoch AND c.phone=a.phone AND c.kind=a.kind))
         ORDER BY decided_at DESC`,(r: Row)=>applicationApproved(people,r,positions));

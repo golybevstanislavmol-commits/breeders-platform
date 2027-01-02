@@ -9,13 +9,68 @@ const {chromium}=require('playwright');
 const {setup}=require('./actingFixture');
 const roles=require('../roles.mts');
 
-test('Шесть кабинетов через «Войти как» и возврат к администратору',async t=>{
-  const {origin,creds}=await setup(t);
+async function launch(t){
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']
   });
   t.after(()=>browser.close());
+  return browser;
+}
+
+test('Войти как · поиск заводчика по номеру сайта и номеру 1С с открытием кабинета',async t=>{
+  const {productionHost}=require('../publicHost.mts');
+  const {store,history,access,liveAccess,snapshot,buyer}=await require('./liveAccessFixture').fixture(t);
+  const old=store.get(buyer.id);
+  store.page([{id:'120',events:[],order:{...old.order,id:120},
+    related:{...old.related,ut:{number:'00УТ-0019838'}}}]);
+  store.publish({count:1,readOnly:true,source:'test'},new Date().toISOString());
+  // The live role picker requires a real account identity. Exercise that
+  // route with a synthetic buyer and loopback requests only.
+  const server=require('../http.cts').web({store,history,access,liveAccess,desk:{},
+    publicHost:productionHost,catalog:()=>snapshot,status:()=>({...store.status(),owner:true,matched:true,readOnly:true})});
+  server.prependListener('request',req=>{
+    req.headers.host=productionHost;
+    req.headers['x-forwarded-proto']='https';
+    if(req.headers.origin===origin)req.headers.origin='https://'+productionHost;
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin='http://127.0.0.1:'+server.address().port;
+  t.after(()=>{server.close();server.closeAllConnections()});
+  const browser=await launch(t);
+  for(const width of [390,1440])await t.test(width+' px',async t=>{
+    const mobile=width===390;
+    const page=await browser.newPage({baseURL:origin,viewport:{width,height:844},locale:'ru-RU',
+      isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'});
+    t.after(()=>page.close());
+    page.setDefaultTimeout(8000);
+    await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    const login=await page.request.post('/login',{headers:{origin},form:{phone:'administrator',password:'test'},maxRedirects:0});
+    assert.equal(login.status(),303);
+    const press=selector=>mobile?page.locator(selector).tap():page.locator(selector).click();
+    await page.goto('/account');
+    for(const q of ['120','19838','УТ-19838','120 — 19838']){
+      await press('.ll-preview-roles button[value=breeder]');
+      await page.locator('#ll-preview-q').fill(q);
+      await press('.ll-preview-search button');
+      await page.locator('.ll-preview-customer').waitFor();
+      assert.equal(await page.locator('.ll-preview-customer input[name=subject]').getAttribute('value'),'u'+buyer.id,q);
+      assert.ok(!(await page.locator('.ll-preview-customer').innerText()).includes(buyer.phone));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      await press('.ll-preview-customer button[value=breeder]');
+      await page.waitForURL('**/catalog');
+      assert.ok((await page.locator('.ll-preview-bar span').innerText()).includes(buyer.name));
+      await press('.ll-nav a[href="/account"]');
+      await page.locator('[data-home=breeder]').waitFor();
+      await press('.ll-preview-bar button[value=exit]');
+      await page.locator('[data-home=admin]').waitFor();
+    }
+  });
+});
+
+test('Шесть кабинетов через «Войти как» и возврат к администратору',async t=>{
+  const {origin,creds}=await setup(t);
+  const browser=await launch(t);
   for(const width of [390,1440])await t.test(width+' px',async t=>{
     const mobile=width===390;
     const page=await browser.newPage({baseURL:origin,viewport:{width,height:844},locale:'ru-RU',

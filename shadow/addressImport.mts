@@ -5,7 +5,7 @@ import { archiveAddress } from './archiveAddress.mts';
 import { mergeAddresses, type BookAddress } from './addressMerge.mts';
 import { read, replace, type AddressBook } from './shopAddresses.mts';
 
-type Buyer = { id: number; name?: string; kennel?: string; deskCreated?: boolean; applicationApproved?: boolean; roleConflict?: boolean; phone: string; role?: string; guest?: boolean; matchedContact?: string; epoch: number | string };
+type Buyer = { id: number; name?: string; kennel?: string; deskCreated?: boolean; applicationApproved?: boolean; roleConflict?: boolean; phone: string; role?: string; guest?: boolean; convertedGuest?: boolean; matchedContact?: string; epoch: number | string };
 type Archive = { kennelLabels?: string[]; id: number; primary: string; shared: boolean; phones: string[]; city: string; street: string };
 type Entry = { uid: number; date: string; duplicate?: string; needsReview?: boolean } & (
   { origin: 'archive'; order: Archive; sale: boolean } |
@@ -181,8 +181,8 @@ export async function orderRows(db: Db, index: Index, original: Index,
 
 type Existing = { version: string; book: Pending };
 type Plan = { pending: Map<number, Pending>; saved: Map<string, Existing>; counts: Record<string, number> };
-async function plan(db: Db, store: Store, index: Index, original: Index): Promise<Plan> {
-  const { people, archive, direct } = scope(index);
+async function plan(db: Db, store: Store, index: Index, original: Index, buyers?: Buyer[]): Promise<Plan> {
+  const { people, archive, direct } = scope(index, buyers);
   const purchases = [...direct];
   const counts = { site: 0, v2: 0, archive: 0, fromComments: 0, direct: direct.length,
     archiveOrders: archive.length, clients: 0, unique: 0, saved: 0, initial: 0, combined: 0 };
@@ -234,6 +234,41 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
 }
 
 type History = { current(): Index | null };
+// The one-off import may have run before the desk customer had an account.
+// Rebuild only this buyer's initial book from current source records. The
+// old guest stamp is never accepted and an existing empty book is final.
+export async function prepareInitialBook(store: Store, history: History, buyer: Buyer) {
+  if (!buyer.applicationApproved || buyer.guest || !(buyer.convertedGuest || buyer.matchedContact)) return;
+  const key = pendingKey(buyer.id), owner = stamp(buyer);
+  const needed = () => !(store.profiles.get(liveKey(buyer)) as Profile | null)?.data.addresses &&
+    (store.profiles.get(key) as Pending | null)?.stamp !== owner;
+  if (!needed()) return;
+  await store.withProfile(async db => {
+    const index = history.current(), current = index?.cards.get(buyer.id);
+    if (!index || !current || !needed() || stamp(current) !== owner ||
+        current.convertedGuest !== buyer.convertedGuest || current.matchedContact !== buyer.matchedContact) return;
+    const match = current.matchedContact ?? 'u' + current.id;
+    if (current.matchedContact && index.contactAccount?.(current.phone)?.id !== current.id) return;
+    const active = await require('./liveAccess.cts').lookup(db, { id: current.id });
+    if (!active?.user.decision || active.identity.role !== current.role ||
+        active.identity.epoch !== String(current.epoch) || active.user.phone !== current.phone ||
+        active.user.match_subject !== match) return;
+    const { rows } = await db.query(`SELECT FROM v2.client_applications a
+      WHERE a.id=$1 AND a.reviewer='desk_account' AND a.match_subject=$2 AND a.status='approved'
+        AND (a.match_subject=a.subject OR EXISTS (SELECT FROM public.archive_contacts c
+          WHERE 'c'||c.id=a.match_subject AND c.phone=a.phone AND NOT c.suspect
+            AND c.disposition IN ('pending','customer')))
+        AND (SELECT result FROM public.analytics_actions WHERE subject=a.match_subject ORDER BY id DESC LIMIT 1)
+          IS DISTINCT FROM 'stop'`, [active.user.decision, match]);
+    if (!rows.length) return;
+    const projected = require('./orderChanges.cts').project(index, store);
+    const { pending } = await plan(db, store, projected, index, [current]);
+    if (history.current() === index) return pending.get(current.id);
+  }, book => {
+    if (book && needed()) store.profiles.set(key, book);
+  });
+}
+
 export async function backfill(store: Store, history: History) {
   if (store.profiles.get(marker)) return;
   const result = await store.withProfile(async db => {

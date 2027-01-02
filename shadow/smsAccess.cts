@@ -4,7 +4,7 @@ import type { Row, Db, Connect } from './serverTypes.cts';
 
 const {randomUUID}: typeof import('node:crypto')=require('node:crypto');
 const {mobile}=require('../src/phones');
-const {shopper}: typeof import('./roles.mts')=require('./roles.mts');
+const {shopper,isPreparedAccount}: typeof import('./roles.mts')=require('./roles.mts');
 const {normalize}: typeof import('./phoneRules.mts')=require('./phoneRules.mts');
 const access=require('./liveAccess.cts');
 const one=async(db: Db,sql: string,params?: unknown[])=>(await db.query(sql,params)).rows[0];
@@ -34,9 +34,15 @@ async function resolve(db: Db,phone: string,env: NodeJS.ProcessEnv,archiveServic
   const stopped=await one(db,'SELECT result FROM public.analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+user.id]);
   if(stopped?.result==='stop')return review;
   if(identity.version.startsWith('signup/')){
-    const proof=await one(db,`SELECT verified_at FROM v2.client_applications
-      WHERE user_id=$1 AND phone=$2 AND epoch=$3 AND identity_version=$4 ORDER BY created_at DESC LIMIT 1`,
+    const proof=await one(db,`SELECT id,user_id,epoch,identity_version,kind,reviewer,status,subject,match_subject,verified_at
+      FROM v2.client_applications WHERE user_id=$1 AND phone=$2 AND epoch=$3 AND identity_version=$4
+      ORDER BY created_at DESC LIMIT 1${lock?' FOR UPDATE':''}`,
       [user.id,phone,user.access_epoch,access.applicantIdentity(user.id,user.access_epoch).version]);
+    if(user.prepared){
+      if(!proof||proof.id!==user.decision||proof.kind!==identity.role||
+        proof.match_subject!==user.match_subject||!isPreparedAccount(proof))return review;
+      return {state:'prepared',identity,decisionId:proof.id,subject:proof.match_subject};
+    }
     if(!proof?.verified_at)return review;
   }else{
     const {rows:bindings}=await db.query(`SELECT uid,phone,main FROM public.verified_phones
@@ -72,6 +78,17 @@ function create({connect,env,sms,archiveService}: { connect: Connect; env: NodeJ
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
       const now=await resolve(db,phone,env,archiveService,true);
       if(form.state!==now.state||now.identity&&!access.same(form.identity,now))return changed();
+      if('decisionId' in now){
+        if(form.decisionId!==now.decisionId||form.subject!==now.subject)return changed();
+        // The SMS is consumed and the exact locked decision verified together.
+        // Keep the customer id and decision so orders and the profile stay linked.
+        const verified=await one(db,`UPDATE v2.client_applications SET verified_at=clock_timestamp()
+          WHERE id=$1 AND user_id=$2 AND phone=$3 AND epoch=$4 AND status='approved'
+            AND reviewer='desk_account' AND verified_at IS NULL RETURNING id`,
+          [now.decisionId,now.identity.id,phone,now.identity.epoch]);
+        if(!verified)throw changed();
+        return {state:'active',identity:now.identity,phone};
+      }
       if(now.state!=='unregistered')return {...now,phone};
       const claim=await require('./returningAccess.cts').claim(db,phone,archiveService);
       if(claim.state!=='active')return {state:claim.state,phone,subject:claim.candidate?.subject};
@@ -90,7 +107,8 @@ function create({connect,env,sms,archiveService}: { connect: Connect; env: NodeJ
     return run(async (db: Db)=>{
       await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
       const user=await access.validate(db,identity,env);
-      if(!user||!mobile(user.phone)||!access.same(identity,await resolve(db,user.phone,env,archiveService,true)))throw changed();
+      if(!user||user.prepared||!mobile(user.phone)||
+        !access.same(identity,await resolve(db,user.phone,env,archiveService,true)))throw changed();
       const revision=randomUUID();
       await db.query(`INSERT INTO v2.client_credentials(user_id,source,phone,epoch,password_hash,revision)
         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (user_id) DO UPDATE SET

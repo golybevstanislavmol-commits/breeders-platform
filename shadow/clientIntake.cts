@@ -1,9 +1,9 @@
 'use strict';
 const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Row, Db, Connect, Session } from './serverTypes.cts';
+import type { Buyer } from './v2Types.cts';
 
 // The V2 directory extends the imported snapshot without writing to it.
-// Staff customers have no credentials and cannot sign in with a phone.
 const {randomUUID}: typeof import('node:crypto')=require('node:crypto');
 const {normalize}: typeof import('./phoneRules.mts')=require('./phoneRules.mts');
 const access=require('./liveAccess.cts');
@@ -102,7 +102,7 @@ async function applicant(db: Db,session: Session){
 // approvals. A retry may only reuse its own customer.
 const nextId=`greatest(coalesce((SELECT max(id) FROM public.users),0),
   coalesce((SELECT max(id) FROM v2.desk_clients),0),coalesce((SELECT max(id) FROM v2.client_accounts),0))+1`;
-async function insertGuest(db: Db,{phone,name,city,kennel,kind,manager,actor,key}: { phone: string; name: string; city: string; kennel: string; kind: string; manager: number; actor: number; key: string }){
+async function insertDeskClient(db: Db,{phone,name,city,kennel,kind,manager,actor,key}: { phone: string; name: string; city: string; kennel: string; kind: string; manager: number; actor: number; key: string }){
   check(normalize(phone)===phone&&phone&&name&&clean(name,120)===name&&shopper(kind)&&ref(key),
     'Проверьте имя и телефон клиента.');
   await db.query('SELECT pg_advisory_xact_lock(915345, 2)');
@@ -125,16 +125,25 @@ async function fromOrder(db: Db,{session,buyer,record,key}: { session: Session; 
     record.details.buyer_phone===buyer.phone,changed);
   const d=record.details;
   await require('./v2Orders.cts').managerFor(db,d,{...who,id:who.employeeId??who.id,is_admin:!!session.admin&&!who.employeeId});
-  return insertGuest(db,{phone:buyer.phone,name:buyer.name,kind:buyer.kind,kennel:clean(d.kennel,150),
+  const row=await insertDeskClient(db,{phone:buyer.phone,name:buyer.name,kind:buyer.kind,kennel:clean(d.kennel,150),
     city:d.method==='delivery'&&!d.recipientOther?clean(d.city,120):'',manager:d.onec_manager_id,actor:who.id,key});
+  const decision:Row|null=await require('./returningAccess.cts').prepareDeskAccount(db,row);
+  const customer:Buyer={id:row.id,phone:row.phone,name:row.name,kind:row.kind};
+  // Both checkout paths publish to the shared directory only after commit.
+  // A conflicting application keeps its own access and review state.
+  return {customer,publish(archiveService?:Row){
+    if(decision)archiveService?.applicationApproved?.(decision);
+    else archiveService?.clientAdded?.(row);
+  }};
 }
+export type DeskIntake=Awaited<ReturnType<typeof fromOrder>>;
 
 function create({connect,env,archiveService,sms}: { connect: Connect; env: NodeJS.ProcessEnv; archiveService: Row; sms: Row }){
   const run: Connect=(work)=>connect((db: Db)=>require('./v2Ledger.cts').transaction(db,()=>work(db)));
   async function createGuest(ctx: Parameters<typeof fromOrder>[1]){
-    const row=await run((db: Db)=>fromOrder(db,ctx,env));
-    archiveService?.clientAdded?.(row);
-    return {subject:'u'+row.id};
+    const added=await run((db: Db)=>fromOrder(db,ctx,env));
+    added.publish(archiveService);
+    return {subject:'u'+added.customer.id};
   }
   async function profile(session: Session){
     return run(async (db: Db)=>{

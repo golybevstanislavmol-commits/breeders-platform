@@ -323,6 +323,79 @@ test('Повторный выбор клиента показывает его �
   }
 });
 
+test('После привязки архивного контакта менеджер видит прежние адреса только в подтверждённой карточке',async t=>{
+  const db=await openMemory();
+  t.after(()=>db.close());
+  const phone='+79000000013',read=source(db);
+  await db.exec('CREATE SCHEMA v2');
+  const ledger=require('../v2Ledger.cts');
+  await ledger.install(db);
+  await db.exec(`
+    INSERT INTO users(id,name,phone,role,password_hash,referral_code)
+      VALUES (31,'Другой покупатель','+79000000031','breeder','!','u31');
+    INSERT INTO orders(id,user_id,items,address,total,details) VALUES(100,31,'[]','',100,'{}');
+    INSERT INTO archive_contacts(id,phone,display_name,disposition) VALUES (13,'${phone}','Покупатель','customer');
+    INSERT INTO archive_orders(id,ref,num,ordered,posted,status,total,currency,phones,data)
+      VALUES(13,gen_random_uuid(),'00УТ-001313','2026-09-01',true,'Закрыт',500,'RUB',ARRAY['${phone}'],
+        '{"lines":[{"qty":1}],"address":"Тула, Садовая, 5"}');
+    INSERT INTO archive_contact_addresses(contact_id,source_order_id,source_hash,city,street)
+      SELECT 13,id,md5(jsonb_build_array(data->>'address',data->>'note',data->>'delivery',data->>'extra')::text),
+        'Тула','Садовая, 5' FROM archive_orders WHERE id=13;
+    INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
+      VALUES (30,'${phone}','!','Покупатель','Тула','','breeder');
+    INSERT INTO v2.client_applications(id,user_id,epoch,identity_version,phone,name,city,kennel,kind,
+      breeds,pet,email,status,reviewer,subject,match_subject)
+      VALUES (gen_random_uuid(),30,0,'signup/30/0','${phone}','Покупатель','Тула','','breeder',
+        '','','','approved','desk_account','u30','c13')`);
+  for(const target of ['onec','bank'])await ledger.heartbeat(db,target,true);
+  await ledger.activate(db,{confirmedStopped:true,finalNumber:ledger.number(100)});
+  const history=require('../historySync.cts').create({profiles:new Map(),currentOrders:()=>[]},{},
+    {read,direct:{refresh:async r=>r}});
+  await history.refresh();
+  assert.equal(history.current().contactAccount(phone).id,30);
+  const live=create(read,history,true),rows=async()=> (await live.addresses('u30')).items;
+  const summary=async expected=>{
+    const card=await live.client('u30');
+    assert.equal(card.hasAddresses,expected);
+    assert.doesNotMatch(JSON.stringify(card),/Садовая|Мира|домофон|c13/);
+  };
+  await summary(true);
+  assert.deepEqual((await rows()).map(a=>a.street),['Садовая, 5']);
+  assert.deepEqual(await live.addresses('c13'),{items:[]});
+  await db.exec("UPDATE archive_contact_addresses SET source_hash='expired'");
+  await summary(false);
+  const add=(id,uid,details)=>db.query(`INSERT INTO v2.orders
+    (id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,user_id,kind,
+      items,details,goods_cents,total_cents,status,created_at)
+    VALUES ($1,$2,gen_random_uuid(),repeat('a',64),'desk',2,'manager',false,$3,'breeder',
+      '[{}]',$4,100,100,'confirmed','2026-10-01')`,[100+id,ledger.number(100+id),uid,
+      {method:'delivery',city:'Тула',street:'Мира, 7',buyer_phone:phone,buyerSubject:'c13',...details}]);
+  await add(1,null,{recipientOther:true});
+  await add(2,null,{buyer_phone:'+79000000014'});
+  await add(3,null,{buyerSubject:'c14'});
+  await add(4,31,{buyerSubject:'c13'});
+  await summary(false);
+  await add(5,null,{addr_label:'Питомник'});
+  await summary(true);
+  assert.equal((await rows())[0].addr_label,'Питомник');
+  assert.deepEqual(await create(read,{current:()=>null},true).addresses('u30'),{items:[]});
+  const index=history.current();
+  const ambiguous=create(read,{current:()=>({...index,contactAccount:()=>({id:31,matchedContact:'c13'})})},true);
+  assert.deepEqual(await ambiguous.addresses('u30'),{items:[]});
+  await add(6,30,{buyerSubject:'u30',intercom:'домофон'});
+  await add(7,30,{buyerSubject:'u30',street:'Новая, 1'});
+  assert.deepEqual((await rows()).map(a=>[a.street,a.addr_label,a.intercom]),
+    [['Новая, 1',undefined,''],['Мира, 7','Питомник','домофон']]);
+  // A stale in-memory link must not grant access after the contact changed.
+  await db.exec("UPDATE archive_contacts SET phone='+79000000014' WHERE id=13");
+  assert.ok((await rows()).every(a=>!a.addr_label));
+  await db.exec(`UPDATE archive_contacts SET phone='${phone}',suspect=true WHERE id=13`);
+  assert.ok((await rows()).every(a=>!a.addr_label));
+  await db.exec(`UPDATE archive_contacts SET suspect=false WHERE id=13;
+    INSERT INTO analytics_actions(subject,result,note) VALUES ('c13','stop','restricted')`);
+  assert.ok((await rows()).every(a=>!a.addr_label));
+});
+
 test('Личная книга после переноса V1 в V2 сохраняет только адреса этого профиля и сверенные домофоны',async t=>{
   const src=await openMemory();
   t.after(()=>src.close());

@@ -663,6 +663,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     if(!training){
       if(session.admin)preview=session;
       if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,trialAccess:!production,liveAccess,current:openSession,
+        staffHistory:orders?.staffHistory,
         replace:(next: () => void)=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');

@@ -295,8 +295,8 @@ test('Карточки гостей доступны для сверки и по
   assert.equal(v.users.has(guest.id),false);
   assert.equal(v.cards.has(guest.id),true);
   assert.deepEqual(v.candidates(v.byId.get('a1')),[guest]);
-  assert.match((await visit('/history/a1/compare',200,admin)).body,/Гостевая карточка/);
-  assert.match((await visit('/history/a1/compare',200,admin,{q:u.phone})).body,/Зарегистрированный клиент/);
+  assert.match((await visit('/history/a1/compare',200,admin)).body,/уточнить привязку к кабинету/);
+  assert.match((await visit('/history/a1/compare',200,admin,{q:u.phone})).body,/Клиент с кабинетом/);
   const guestCard=async()=>(await visit('/history/u61',200,admin)).body;
   const orderLink='/manager/v2-orders/new?subject=u61';
   assert.doesNotMatch(await guestCard(),/Выдать пароль|\?subject=u61/);

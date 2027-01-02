@@ -60,7 +60,7 @@ export function historyCompare({ token, q, order: o, choice, products, related, 
   const action = o.href + '/compare';
   return renderToStaticMarkup(<>
     <a href="/history/review">← К проверке</a><h1>Связать или разделить</h1>
-    <p>В зарегистрированном кабинете клиент увидит выбранные вами заказы. Гостевые карточки видны только сотрудникам. Решение можно изменить здесь же.</p>
+    <p>Клиент увидит выбранные заказы в своём кабинете. Контакты без подтверждённой привязки видны только сотрудникам. Решение можно изменить здесь же.</p>
     <div className="ll-h-pair"><div>
       <section className="panel"><small>{o.label}</small>
         <h2><a href={o.href}>№ {o.number}</a> · {o.amount}</h2><p>{o.date} · {o.status}</p>

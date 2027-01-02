@@ -14,7 +14,7 @@ function masked(phone: string){
 }
 
 function customer({subject,name,phone,city,role,count,guest}: { subject: string; name: string; phone: string; city: string; role: string; count: number; guest: boolean }){
-  const info=[guest&&'Гостевая карточка',masked(phone),city,'Заказов · '+count].filter(Boolean).join(' · ');
+  const info=[guest&&'Нужно уточнить привязку',masked(phone),city,'Заказов · '+count].filter(Boolean).join(' · ');
   return {subject,name,info,...roles.shopper(role)&&{role,title:roles.title(role)}};
 }
 

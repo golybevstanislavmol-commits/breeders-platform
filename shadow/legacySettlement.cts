@@ -129,7 +129,7 @@ async function recipient(db:Db,row:Row,env:Env,data:Data){
  if(!data.url||!sms.enabled(env))return {details,smsStatus:'off',canSendRecipient:false};
  // Early orders did not record the purchasing role. Use the active
  // approved account and revalidate that same role again at send time.
- if(!details.kind&&details.buyer_phone&&!details.buyerSubject){
+ if(!details.kind&&details.buyer_phone){
   const record=await require('./liveAccess.cts').lookup(db,{id:row.order.user_id},{lock:true});
   details.kind=record?.identity?.role;
  }

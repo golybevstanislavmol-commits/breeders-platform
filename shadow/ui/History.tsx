@@ -19,7 +19,7 @@ type Profile = Table & {
 
 export function Identity({ person }: { person: Person }) {
   return <div className="ll-h-id"><b>{person.name}{person.id ? ' · № ' + person.id : ''}</b>
-    <small>{person.guest ? 'Гостевая карточка · личный вход закрыт' : 'Зарегистрированный клиент'}</small>
+    <small>{person.guest ? 'Контакт · нужно уточнить привязку к кабинету' : 'Клиент с кабинетом'}</small>
     <span>{person.phone}</span><span>{person.details}</span>
     {person.verified && <small>Подтверждённые номера · {person.verified}</small>}
   </div>;
@@ -75,7 +75,7 @@ export function historyProfile({ partial, person, create, conflict, manager, adm
         <input type="hidden" name="subject" value={admin.subject}/>
         {admin.roles.map(({ role, title }) => <button key={role} className="quiet" name="role" value={role}>Посмотреть кабинет · {title}</button>)}
       </form>
-      {person.guest ? <p>Пароль гостю выдать нельзя. После регистрации сравните карточки и перенесите заказы в подтверждённый профиль.</p> :
+      {person.guest ? <p>Проверьте совпадения по телефону и заказам перед привязкой к кабинету.</p> :
         admin.access && <div dangerouslySetInnerHTML={{ __html: admin.access.content }}/>}
       {!!admin.hints.length && <details className="panel"><summary>Проверить совпадения · {admin.hints.length}</summary>
         <Timeline rows={admin.hints}/></details>}

@@ -30,7 +30,7 @@ function AccessLost({ login, base }: { login: boolean; base: string }) {
 
 function describe(c: Buyer) {
   const names = c.kennelNames?.length ? c.kennelNames : (c.kennel || '').split(';').map(n => n.trim()).filter(Boolean);
-  const account = c.guest || c.subject.startsWith('c') ? 'Без кабинета' : 'Есть кабинет';
+  const account = c.guest || c.subject.startsWith('c') ? 'Уточните привязку к кабинету' : 'Есть кабинет';
   return {
     name: c.name?.trim() || 'Контакт № ' + c.subject.slice(1),
     summary: [!c.stopped && c.phone, c.city, c.subject !== 'new' && account,

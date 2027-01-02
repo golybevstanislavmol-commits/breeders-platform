@@ -100,7 +100,7 @@ function archive(e: HistoryEntry,index: HistoryIndex,session: Session,q: string,
   return card.render(receipt,{
     staff:true,snapshot,items:project(e).items,actions,amount:total(e),processing:accounting,
     notices:admin&&e.duplicate&&extra({duplicate:e.duplicate}),
-    extra:extra({label:admin&&(subject?.startsWith('c')?'Гостевая карточка':label(e)),shared:!!o.shared}),
+    extra:extra({label:admin&&(subject?.startsWith('c')?'Архивный контакт':label(e)),shared:!!o.shared}),
     customer:[['Другие телефоны',join(o.phones.filter((p: string)=>p!==receipt.phone))]],
     below:admin&&group.length>1&&extra({related:timeline(group,false,true)})
   });
@@ -145,7 +145,7 @@ function review(index: HistoryIndex,token: string,filter: string,page: number,q:
   return reactScreen('historyReview',{
     token,q,conflicts:conflicts.map(u=>({id:u.id,name:u.name||u.phone,role:roles.title(u.role)})),
     results:q?index.search(q).map((u: Client)=>({href:'/history/u'+u.id,text:(u.name||'')+' · '+(u.phone||'')+' · '+
-      (u.guest?'Гостевая карточка':'Зарегистрирован')})):[],
+      (u.guest?'Контакт':'Есть кабинет')})):[],
     orders:q?timeline(index.list(q,1,'archive').rows,true):[],
     tabs:Object.entries({matches:'На проверке · '+matches.length,documents:'Похожие заказы · '+pendingPairs,
       linked:'Связанные',separate:'Отдельные',all:'Все'}).map(([k,name])=>tab(k,name)),

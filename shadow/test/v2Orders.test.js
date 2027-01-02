@@ -300,10 +300,24 @@ test('Отдельная БД V2. Нумерация, доступы и атом
       details:{...ctx.record.details,payment:'online'}}};
     await update(edit);
     assert.equal(Number((await one('SELECT total_cents FROM v2.orders WHERE id=$1',[id])).total_cents),4008000);
+    await local.query(`INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
+      VALUES(39,$1,'!',$2,'','','breeder')`,[c.phone,c.name]);
+    await local.query(`INSERT INTO v2.client_applications(id,user_id,epoch,identity_version,phone,name,city,kennel,kind,
+        breeds,pet,email,status,subject,match_subject,reviewer,decided_at)
+      SELECT gen_random_uuid(),id,epoch,'signup/'||id||'/'||epoch,phone,name,city,kennel,kind,
+        '','','','approved','u39','c31','desk_account',now() FROM v2.client_accounts WHERE id=39`);
+    const converted=await changes.load(db,session,key,env);
+    assert.equal(converted.buyerId,39);
+    assert.equal(converted.record.buyerSubject,'u39');
+    await error(()=>update({...edit,version:3}),/покупателя/);
+    await update({payment:'qr_cash',version:3});
+    const restored=await one('SELECT user_id, details FROM v2.orders WHERE id=$1',[id]);
+    assert.equal(restored.user_id,null);
+    assert.equal(restored.details.buyerSubject,'c31');
     await local.query('UPDATE archive_contacts SET phone=$1 WHERE id=31',[phone(32)]);
     await error(()=>save(ctx),/покупателя/);
-    await error(()=>update({...edit,version:3}),/покупателя/);
-    await error(()=>update({payment:'qr_cash',version:3}),/покупателя/);
+    await error(()=>update({...edit,version:4}),/покупателя/);
+    await error(()=>update({payment:'online',version:4}),/покупателя/);
   });
   await t.test('Сотрудник может изменить только название адреса без записи его значения в журнал',async()=>{
     const ctx=order(true);
@@ -337,6 +351,36 @@ test('Отдельная БД V2. Нумерация, доступы и атом
       FROM v2.orders o JOIN v2.order_changes c ON c.order_id=o.id WHERE o.id=$1`,[id]),{actor_id:1,editor:1,employee:'3'});
     const receipt=await require('../v2Receipts.cts').receipt(db,session(client),key,env);
     assert.doesNotMatch(JSON.stringify(receipt),/deskEmployee|Покупатель [123]|actor_id|Комментарий к \{номер\}/);
+  });
+  await t.test('Первый заказ и кабинет создаются вместе. Откат не меняет справочник, повтор сохраняет роль и номер',async()=>{
+    const ctx=order(true),published=[];
+    const buyer={fresh:true,id:null,kind:'owner',phone:phone(80),name:'Новый владелец'};
+    ctx.buyer=buyer;
+    Object.assign(ctx.record,{buyerSubject:'new',buyer:buyer.name});
+    Object.assign(ctx.record.details,{kind:buyer.kind,buyer_phone:buyer.phone});
+    ctx.archiveService={current:()=>null,clientAdded:()=>assert.fail('Кабинет должен быть доступен сразу'),
+      applicationApproved:decision=>{
+        assert.equal(queries.at(-1),'COMMIT');
+        published.push(decision);
+      }};
+    const failing={query(sql,values){
+      if(sql.includes('INSERT INTO v2.queue'))throw Error('simulated');
+      return db.query(sql,values);
+    }};
+    await assert.rejects(submit(failing,ctx,env),/simulated/);
+    assert.deepEqual(published,[]);
+    for(const table of ['desk_clients','client_accounts','client_applications'])
+      assert.equal(await one('SELECT 1 FROM v2.'+table+' WHERE phone=$1',[buyer.phone]),undefined);
+    const {id}=await save(ctx);
+    const {user_id:uid,details}=await one('SELECT user_id,details FROM v2.orders WHERE id=$1',[id]);
+    assert.equal(details.buyerSubject,'u'+uid);
+    assert.equal(published[0].user_id,uid);
+    assert.equal(published[0].kind,buyer.kind);
+    assert.equal(published[0].verified_at,null);
+    assert.equal((await save(ctx)).duplicate,true);
+    assert.equal((await one('SELECT count(*)::int AS n FROM v2.client_applications WHERE user_id=$1',[uid])).n,1);
+    assert.equal((await access.validateBuyer(db,uid,buyer.kind)).phone,buyer.phone);
+    assert.equal(await access.validateBuyer(db,uid,'breeder'),null);
   });
   await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
     const previous=(await ledger.status(db)).lastId;

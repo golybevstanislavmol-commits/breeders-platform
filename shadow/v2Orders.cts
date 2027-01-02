@@ -1,6 +1,7 @@
 'use strict';
 const trials:import('./disabledTrials.cts').Module=require('./disabledTrials.cts');
 import type { Point } from './checkoutTypes.mts';
+import type { DeskIntake } from './clientIntake.cts';
 import type { ShopperRole } from './roles.mts';
 import type {
   Access, Actor, AddressKey, Buyer, Channel, CheckoutLine, CheckoutPack, Connect, Db, Env,
@@ -87,6 +88,7 @@ async function authorize(db:Db,{session,channel,buyer,record,archiveService}:Aut
       // The guest must have an existing order and the same linked profile.
       const row=await single(db,`SELECT id FROM public.users WHERE id=$1 AND desk_guest AND NOT is_admin
         AND role='breeder' AND staff_login IS NULL AND phone=$2 AND source IS DISTINCT FROM 'iam'
+        AND NOT EXISTS(SELECT FROM v2.client_accounts WHERE id=$1 OR phone='+'||$2)
         FOR SHARE`,[buyer.id,buyer.phone.slice(1)]);
       check(row&&buyer.kind===selected.buyer.kind,wrongBuyer);
       user=selected.buyer;
@@ -286,14 +288,13 @@ async function holdBank(db:Db,id:number,km:string){
 async function submit(db:Db,ctx:Submission,env:Env=process.env){
   const {session,key,channel,packages}=ctx;
   check(ref(key),'Форма заказа устарела. Откройте её заново.');
-  let guest:Buyer|undefined;
+  let intake:DeskIntake|undefined;
   const result=await transaction(db,async()=>{
     if(ctx.buyer?.fresh){
       check(channel==='desk',denied);
-      const added:Buyer=await require('./clientIntake.cts').fromOrder(db,ctx,env);
-      guest=added;
-      ctx={...ctx,buyer:{id:guest.id,phone:guest.phone,name:guest.name,kind:guest.kind},
-        record:{...ctx.record,buyerSubject:'u'+guest.id}};
+      const added:DeskIntake=await require('./clientIntake.cts').fromOrder(db,ctx,env);
+      intake=added;
+      ctx={...ctx,buyer:added.customer,record:{...ctx.record,buyerSubject:'u'+added.customer.id}};
     }
     const {actor,employee,customer}=await authorize(db,ctx,env);
     const data=project(ctx);
@@ -347,7 +348,7 @@ async function submit(db:Db,ctx:Submission,env:Env=process.env){
     if(details.payment==='online')await holdBank(db,id,km);
     return {id,number:km,total_cents:total,duplicate:false};
   });
-  if(guest)ctx.archiveService?.clientAdded?.(guest);
+  intake?.publish(ctx.archiveService);
   return result;
 }
 const api={managerFor,install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,needsDeliveryReview,applyBuyer,holdBank};

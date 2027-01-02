@@ -151,6 +151,24 @@ async function read(db:Db,who:Viewer|null,key:string,write:boolean,{includeNumbe
   const {rows:events}=await db.query<Revision>(`SELECT version,after_hash,created_at AS at,actor_name AS actor,label
     FROM v2.order_changes WHERE order_id=$1 ORDER BY version DESC`,[o.id]);
   const version=events[0]?.version||1,record=asRecord(o,version);
+  // Old desk orders retain c… in the ledger. Resolve a current profile for
+  // repeat/edit only with the same explicit ownership proof as the receipt.
+  let buyerId=o.user_id;
+  if(buyerId===null&&o.details.buyerSubject?.startsWith('c')){
+    const phone=o.details.buyer_phone;
+    const {rows:[account]}=await db.query<{id:number}>('SELECT id FROM v2.client_accounts WHERE phone=$1',[phone]);
+    const access:import('./v2Types.cts').Access=require('./liveAccess.cts');
+    const user=account&&await access.validateBuyer(db,account.id,o.kind);
+    if(user?.decision&&user.phone===phone){
+      const owner=ownerSQL({staff:false,role:o.kind,id:user.id,decision:user.decision});
+      const result=await db.query(`SELECT FROM v2.orders o WHERE o.id=$6 AND ${owner}`,
+        [user.id,o.kind,user.decision,phone,o.details.buyerSubject,o.id]);
+      if(result.rows.length===1){
+        buyerId=user.id;
+        record.buyerSubject='u'+buyerId;
+      }
+    }
+  }
   const history=events.map(({at,actor,label})=>({at,actor,label}));
   const gate=!editable||includeNumber&&!documents?'Обработка заказов временно недоступна.':
     events.length&&events[0]!.after_hash!==o.request_hash?stale:await reason(db,o,write);
@@ -169,7 +187,7 @@ async function read(db:Db,who:Viewer|null,key:string,write:boolean,{includeNumbe
   // Editing a posted order is a request to change its contents only. Any
   // captured payments stay in the bank ledger for repricing on confirmation.
   const model={...actions,...(linked&&{paid:null,due:null}),record,version,linked,options,history,
-    number:o.number,buyerId:o.user_id,orderId:o.id,
+    number:o.number,buyerId,orderId:o.id,
     ...(o.doc_number&&{row:{ut:{number:o.doc_number}}})};
   return {o,model};
 }
@@ -214,9 +232,9 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
     const payment=Object.hasOwn(ctx,'payment');
     check(payment?model.canPay:model.canEdit,who.role==='admin'&&model.reason||'Изменение недоступно.');
     const record=payment?model.record:ctx.record;
-    const buyer=payment?{id:o.user_id,kind:o.kind,name:d.buyerName,phone:d.buyer_phone,
-      ...(o.user_id===null&&{contactId:Number(d.buyerSubject!.slice(1))})}:ctx.buyer;
-    check(record?.id===key&&buyer?.id===o.user_id&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&
+    const buyer=payment?{id:model.buyerId,kind:o.kind,name:d.buyerName,phone:d.buyer_phone,
+      ...(model.buyerId===null&&{contactId:Number(d.buyerSubject!.slice(1))})}:ctx.buyer;
+    check(record?.id===key&&buyer?.id===model.buyerId&&buyer.kind===o.kind&&record.buyerSubject===model.record.buyerSubject&&
       (o.user_id!==null||buyer.phone===d.buyer_phone)&&
       record.details?.payment===d.payment&&(!d.onec_manager_id&&o.channel==='shop'||
         record.details.onec_manager_id===d.onec_manager_id),
@@ -233,6 +251,7 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
       if(details.payment==='online')await orders.holdBank(db,o.id,o.number);
     }else{
       data=orders.project({record,channel:'desk'});
+      if(o.user_id===null&&d.buyerSubject)data.details.buyerSubject=d.buyerSubject;
       if(o.channel==='desk'&&o.acting&&d.deskEmployee)data.details.deskEmployee=d.deskEmployee;
       // Like desk.compose, keep the agreed terms on edits. Only a new or
       // repeated order is quoted against the currently running campaigns.

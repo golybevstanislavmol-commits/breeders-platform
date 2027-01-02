@@ -1,5 +1,5 @@
 'use strict';
-import type { Row, Fields, Session, Store, Snapshot, HistoryService, Handler } from './serverTypes.cts';
+import type { Row, Fields, Session, Store, Snapshot, HistoryIndex, HistoryService, Handler } from './serverTypes.cts';
 const {randomUUID,randomBytes}: typeof import('node:crypto')=require('node:crypto');
 const roles=require('./roles.mts');
 const customers=require('./actingCustomer.cts');
@@ -8,9 +8,10 @@ const view=require('./actingView.cts');
 // Owner authentication stays independent of the single role used to render
 // pages. Each change rotates the CSRF token and drops in-flight forms.
 // The HTTP layer owns session renewal. Switching roles never issues a password.
-function handle({session,store,history,post,b,send,redirect,replace,trialAccess=true,liveAccess,current=()=>true}: Handler & {
+function handle({session,store,history,post,b,send,redirect,replace,trialAccess=true,liveAccess,staffHistory,current=()=>true}: Handler & {
   store: Store; history: HistoryService; replace: (session: Session) => void; trialAccess?: boolean;
   liveAccess?: Row; current?: () => boolean;
+  staffHistory?: (scope: Row,index: HistoryIndex) => Promise<HistoryIndex>;
 }){
   const admin=session.admin||session.identity;
   if(admin.role!=='admin')return send(403);
@@ -40,11 +41,46 @@ function handle({session,store,history,post,b,send,redirect,replace,trialAccess=
     if(b.role!==undefined&&!roles.shopper(b.role))return send(400);
     const q=b.q?.trim();
     if(!q||q.length>120)return page('',undefined,'Укажите имя, телефон или номер заказа.',b.role);
-    const index=history?.current();
-    const matches=history?(index?.search(q,trialAccess?undefined:(u:Row)=>
-      index.users.has(u.id)&&(!b.role||u.role===b.role))||[])
-      .map((u: Row)=>({...u,subject:'u'+u.id,count:index!.forUser(u.id).length})):customers.search(store,q);
-    return page(q,matches,undefined,b.role);
+    if(!history)return page(q,customers.search(store,q),undefined,b.role);
+    const index=history.current();
+    if(!index)return page(q,[],undefined,b.role);
+    const eligible=(u: Row)=>index.users.has(u.id)&&(!b.role||u.role===b.role);
+    const show=(people: Row[],source=index)=>page(q,people.map(({id,name,phone,city,role,guest})=>
+      ({name,phone,city,role,guest,subject:'u'+id,count:source.forUser(id).length})),undefined,b.role);
+    const ordinary=()=>show(index.search(q,trialAccess?undefined:eligible));
+    if(trialAccess||!/\d/.test(q))return ordinary();
+    const {numberQuery,byNumber}=require('./staffOrder.mts');
+    const query=numberQuery(q);
+    if(!/^\d+$/.test(query.doc||query.site||'')||!query.pair&&require('./phoneRules.mts').normalize(q))return ordinary();
+    return (async()=>{
+      // The picker belongs to the authenticated administrator, including
+      // when opened from another role. Never add orders to the shared index.
+      let source=index;
+      if(staffHistory){
+        const scope=require('./liveAccess.cts').orderScope({role:admin.role,identity:admin});
+        if(!scope)return send(403);
+        try{source=await staffHistory(scope,index)}
+        catch{return send(503,'Источник данных временно недоступен.','text/plain')}
+        if(!current())return send(403);
+        if(history.current()!==index)return send(409,'Обновляем историю. Обновите страницу.','text/plain');
+      }
+      // An exact number belonging to a guest or another role must not
+      // fall through to an unrelated match by part of a phone number.
+      const people=new Map<number,Row>();
+      let found=false,otherRole=false;
+      for(const e of source.visible){
+        if(!byNumber(e,query))continue;
+        found=true;
+        const u=e.uid&&index.users.get(e.uid);
+        if(u&&eligible(u))people.set(u.id,u);
+        else if(u)otherRole=true;
+        if(people.size===20)break;
+      }
+      if(found&&!people.size)return page(q,[],otherRole?
+        'Заказ найден. Откройте поиск по всем ролям, чтобы выбрать кабинет покупателя.':
+        'Заказ найден. Проверьте привязку покупателя к кабинету в истории заказов.',b.role);
+      return found||query.pair?show([...people.values()],source):ordinary();
+    })();
   }
   if(b.action!=='start'||!fields('role','subject','employee')||!roles.loginName(b.role))return send(400);
   if(b.employee!==undefined&&(trialAccess||!roles.manager(b.role)||!liveAccess?.employees||

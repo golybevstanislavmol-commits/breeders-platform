@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { liveKey, normaliseSaved, orderRows, scope, type Buyer, type Db, type Index, type Store } from './addressImport.mts';
+import { liveKey, normaliseSaved, orderRows, prepareInitialBook, scope, type Buyer, type Db, type Index, type Store } from './addressImport.mts';
 import { parse } from './addressRules.mts';
 import { mergeDeskAddresses, type BookAddress } from './addressMerge.mts';
 import { read, readAddressLabel, replace, type AddressBook } from './shopAddresses.mts';
@@ -183,10 +183,11 @@ export function create(store: Store, history: History) {
   }
   // A guest may have become a verified buyer after the startup reconciliation.
   async function firstBook(buyer: Buyer) {
-    if (!buyer.guest && store.profiles.get(pendingKey(buyer)) == null) {
-      try { await sync(store, history, undefined, buyer.id); }
-      catch { schedule(10000); }
-    }
+    if (buyer.guest) return;
+    try {
+      await prepareInitialBook(store, history, buyer);
+      if (store.profiles.get(pendingKey(buyer)) == null) await sync(store, history, undefined, buyer.id);
+    } catch { schedule(10000); }
   }
   function start() {
     schedule(3000);

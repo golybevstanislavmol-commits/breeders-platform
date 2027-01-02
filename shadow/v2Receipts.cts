@@ -71,7 +71,7 @@ const contactOwner=`(o.user_id IS NULL AND o.channel='desk'
   AND EXISTS(SELECT FROM v2.client_applications a
     JOIN public.archive_contacts c ON 'c'||c.id=a.match_subject AND c.phone=a.phone
     WHERE a.id=$3 AND a.user_id=$1 AND a.kind=$2 AND a.phone=$4
-      AND a.status='approved' AND a.verified_at IS NOT NULL AND a.subject='u'||a.user_id
+      AND a.status='approved' AND ${require('./roles.mts').accountConfirmedSQL} AND a.subject='u'||a.user_id
       AND a.match_subject=o.details->>'buyerSubject' AND ($5::text IS NULL OR a.match_subject=$5)
       AND NOT c.suspect AND c.disposition IN ('pending','customer')
       AND NOT EXISTS(SELECT FROM v2.desk_clients d WHERE d.phone=a.phone)

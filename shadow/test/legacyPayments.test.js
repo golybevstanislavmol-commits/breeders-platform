@@ -81,10 +81,14 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Сверк
     UPDATE order_payment_checks SET state='expired' WHERE order_id=2`);
   assert.deepEqual(await sync(),{pending:0,closed:1,paid:0,review:0});
   assert.deepEqual(await inspect(),[[1,'Оплачен','Оплачен'],[2,'Срок оплаты истёк','Срок оплаты истёк'],[3,'Ожидается','Ожидается']]);
-  // Bank confirmation cannot erase a debt in an independent 1C snapshot.
+  // The full bank capture settles the customer-facing balance immediately.
+  // Do not change the actual 1C ledger, and keep conflicting payments under review.
   await dst.query(`INSERT INTO public.ut_payment_snapshots(ref,state,total,paid,due,closed,stale,source_version,checked_at,next_check)
     SELECT ut_ref,'unpaid',10000,0,10000,false,false,'s:1:confirmed:0',now(),now()+interval '5 minutes'
       FROM public.order_payment_links WHERE order_id=1`);
+  assert.deepEqual((await inspect())[0],[1,'Оплачен','Оплачен']);
+  assert.equal((await dst.query('SELECT due FROM public.ut_payment_snapshots')).rows[0].due,'10000');
+  await dst.query("UPDATE public.ut_payment_snapshots SET state='partial',paid=5,due=9995");
   assert.deepEqual((await inspect())[0],[1,'На проверке','На проверке']);
   await dst.query("UPDATE public.ut_payment_snapshots SET state='paid',paid=10000,due=0");
   assert.deepEqual((await inspect())[0],[1,'Оплачен','Оплачен']);

@@ -45,7 +45,7 @@ test('V2. Просмотр заказов отдела и персональны
   const row={id:2,base:0,sku:'34100028',name:'Корм <для кошек>',brand:'BOWL WOW',pack:'17 кг',
     qty:5,unit:801700,manual:true,seriesChoice:[{key:seriesKey,packs:2}],supply:3,packKey:randomUUID()};
   const privateNote='только для отдела <script>alert(1)</script>';
-  const details={buyer_phone:phone(4),recipientName:'Покупатель',recipientPhone:phone(4),
+  const details={kind:"breeder",buyer_phone:phone(4),recipientName:'Покупатель',recipientPhone:phone(4),
     managerName:'Менеджер отдела',managerRef:randomUUID(),onec_manager_id:3,orderWarehouse:'Варшавка',
     method:'pickup',pickup_location:{city:'Москва',address:'Тестовая, 1',hours:'10–18'},
     payment:'online',paymentLabel:'Оплата по ссылке',onecNotes:{order:privateNote}};
@@ -59,9 +59,9 @@ test('V2. Просмотр заказов отдела и персональны
       [id,'onec/'+id]);
   };
   await insert(101,key,2,4,details);
-  await insert(102,other,6,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),
+  await insert(102,other,6,5,{...details,kind:'owner',onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),
     method:'delivery',city:'Казань',street:'Пример 2'},null);
-  await insert(103,delegated,1,5,{...details,onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash',
+  await insert(103,delegated,1,5,{...details,kind:'owner',onec_manager_id:6,buyer_phone:phone(5),recipientPhone:phone(5),payment:'qr_cash',
     pickup_location:{city:'Казань',address:'Пункт выдачи 5'}});
   const token='p'.repeat(43),link='https://ll-shadow-production.up.railway.app/v2/pay/'+token;
   let calls=[];
@@ -128,6 +128,55 @@ test('V2. Просмотр заказов отдела и персональны
     }
   });
 
+  await t.test('Проверить платёж может автор или назначенный сотрудник, только из своего кабинета',async()=>{
+    let checks=0;
+    const service={ready:true,staffCheck:async(client,id)=>{
+      assert.equal(client,db);assert.equal(id,101);checks++;return 'pending';
+    }};
+    const api=require('../staffPayments.cts');
+    const sync=(scope,extra={})=>api.act(db,env,service,{scope,key,index,body:{action:'sync'},valid:()=>true,...extra});
+    for(const who of [buyer,stranger,act('manager')])assert.equal(await sync(who),undefined);
+    assert.equal(await sync(manager,{valid:()=>false}),undefined);
+    assert.equal(await sync(manager,{body:{action:'sync',amount:'10'}}),undefined);
+    assert.equal(await sync(manager,{body:{action:'sms',recipient:'recipient',proof:'a'.repeat(64)}}),undefined);
+    assert.equal(checks,0);
+    for(const who of [author,manager])assert.match(await sync(who),/не подтвердил/);
+    assert.equal(checks,2);
+  });
+
+  await t.test('СМС по действующему предложению проходит только после проверки покупателя, статуса и суммы',async()=>{
+    const api=require('../staffPayments.cts');
+    const config={...env,SHADOW_KEY:require('node:crypto').randomBytes(32).toString('base64url'),
+      RAILWAY_SERVICE_NAME:'ll-shadow',RAILWAY_ENVIRONMENT_NAME:'production',RAILWAY_PROJECT_NAME:'breeders-platform',
+      V2_SETTINGS:'local',RAILWAY_GIT_BRANCH:'release/ligalap-v2-cutover',V2_PUBLIC_HOST:'www.ligalap.ru',
+      SHADOW_PUBLIC_HOST:'ll-shadow-production.up.railway.app',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-production.up.railway.app',
+      SHADOW_IMPORT:'off',V2_SMSC_LOGIN:'fixture',V2_SMSC_PASSWORD:'fake'};
+    const current={...offer,url:'https://www.ligalap.ru/v2/pay/'+token};
+    let state='pending',sent=0;
+    const service={ready:true,offer:async()=>current,staffState:async()=>({state}),
+      open:async()=>({...current,number:'KM-000101',ticket:'test',state})};
+    await require('../staffPaymentSms.cts').install(db);
+    await require('../smsAccess.cts').install(db);
+    const show=async()=> (await receipt(db,manager,key,config,'csrf',service,'nonce',false,{index})).rendered;
+    assert.doesNotMatch(await show(),/Отправить СМС/);
+    await db.query('INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)',[phone(4)]);
+    const html=await show();
+    assert.match(html,/Отправить СМС/);
+    const proof=/name="proof" value="([a-f0-9]{64})"/.exec(html)[1];
+    const send=(extra={})=>api.act(db,config,service,{scope:manager,key,index,
+      valid:()=>true,body:{action:'sms',proof,recipient:'buyer',...extra}},async()=>{
+        sent++;return {ok:true,json:async()=>({cnt:1,id:34})};
+      });
+    assert.equal(await send({recipient:'recipient'}),undefined);
+    assert.match(await send({proof:'f'.repeat(64)}),/изменились/);
+    state='paid';
+    assert.match(await send(),/подтвердил оплату/);
+    assert.equal(sent,0);
+    state='pending';
+    assert.match(await send(),/СМСЦ принял/);
+    assert.equal(sent,1);
+  });
+
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
     assert.equal((await load(act('manager'))).order.id,101);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
@@ -180,7 +229,15 @@ test('V2. Просмотр заказов отдела и персональны
     const card=await load(buyer,key,null);
     assert.match(card.rendered,/В обработке/);
     assert.doesNotMatch(card.rendered,/Передан в 1С|Обмен с 1С|сверк/);
-    assert.match(card.rendered,/Подтверждена банком/);
+    assert.match(card.rendered,/Оплачено/);
+    assert.doesNotMatch(card.rendered,/ждём отражения|Проверить оплату/);
+    const staffBank={offer:async()=>null,staffState:async()=>({state:'paid'})};
+    const shown=await load(manager,key,staffBank);
+    assert.match(shown.rendered,/Банк подтвердил, ждём отражения в 1С/);
+    assert.match(shown.rendered,/Проверить оплату/);
+    assert.doesNotMatch(shown.rendered,/СМС со ссылкой|Открыть оплату/);
+    staffBank.staffState=async()=>({state:'paid',reflected:new Date()});
+    assert.doesNotMatch((await load(manager,key,staffBank)).rendered,/ждём отражения|Проверить оплату/);
     assert.doesNotMatch(card.rendered,/Перейти к оплате/);
   });
 

@@ -948,13 +948,41 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         snapshot,profile,role,token:t,id:b.id,detail:detailAction,
         availability:detailAction&&path==='/profile'?desk?.availability?.(snapshot):availability
       }).content):redirect(to);
+      const payAction=post&&/^\/(orders|v2\/orders)\/([a-f0-9-]+)\/payment$/.exec(path);
+      if(payAction){
+        if(!orderAccess||!roles.staff(role)||!orders?.staffPayment||session.admin||session.customer)return send(403);
+        const key=payAction[2]!,siteOrder=payAction[1]==='orders';
+        const index=history?.current(),entry=siteOrder&&index?.byId.get(key);
+        const legacy=entry&&entry.origin==='site'&&{entry,row:store.get(key),total:entry.total};
+        if(siteOrder&&(!legacy||!legacy.row)||!index)return send(404);
+        const back=path.slice(0,-8);
+        const valid=()=>current()&&index===history.current();
+        const previous=profile.paymentAttempt;
+        if(previous&&typeof previous==='number'&&clock()-previous<4000)
+          return send(429,'Повторите проверку через несколько секунд.','text/plain');
+        profile.paymentAttempt=clock();
+        let message;
+        try{
+          message=await orders.staffPayment({scope:orderAccess,key,body:b,index,valid,...(legacy?{legacy}:{})});
+        }catch(e){
+          const err=e as {public?:boolean;message?:string};
+          message=err.public===true&&err.message?err.message:'Не удалось подтвердить результат. Проверьте заказ перед повтором.';
+        }
+        if(!current())return send(403);
+        if(!message)return send(403,'Действие недоступно. Обновите заказ.','text/plain');
+        profile.paymentFlash={path:back,message};
+        return redirect(back+'#order-payment');
+      }
       if(!post&&path.startsWith('/v2/orders/')){
         if(!orderAccess||!orders)return send(404);
         res.setHeader('Referrer-Policy','no-referrer');
         const index=history?.current(),sessionView=roles.shopper(role)?profile:null;
         productPhotos=true;
         if(sessionView)res.setHeader('Content-Security-Policy',String(res.getHeader('Content-Security-Policy')||'')+"; connect-src 'self'");
+        const flash=profile.paymentFlash as {path:string;message:string}|undefined;
+        if(flash?.path===path)delete profile.paymentFlash;
         const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
+          paymentMessage:flash?.path===path?flash.message:undefined,
           index,session:sessionView,snapshot:pricedCatalog()});
         if(!current())return send(403);
         if(index!==history?.current())return send(409);
@@ -1227,7 +1255,15 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     row.training=training;
     const currentIndex=history?.current(),entry=currentIndex?.byId.get(id);
     const staffEntry=entry&&require('./staffOrder.mts').project(changes.projectEntry(entry,edit),currentIndex);
-    const card=(error?: string)=>views.detail({row,original,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
+    const canReadInstructions=!training&&!!orderAccess&&!!await orders?.legacyInstructions?.(orderAccess,original,entry);
+    const canCheckPayment=canReadInstructions||(!training&&!!orderAccess&&!!entry&&
+      !!require('./legacyBank.mts').existingAttempt(original,entry.total)?.paid&&
+      !!await orders?.legacyInstructions?.(orderAccess,original,entry,true));
+    if(session!==sessions.get(sid)||session.expires<=clock()||currentIndex!==history?.current())return send(403);
+    const flash=profile.paymentFlash as {path:string;message:string}|undefined;
+    const paymentMessage=flash?.path===path?flash.message:undefined;
+    if(paymentMessage)delete profile.paymentFlash;
+    const card=(error?: string)=>views.detail({row,original,paymentMessage,bankEnabled:!!orders?.health?.().enabled,snapshot:catalog(),edit,uid:entry?.uid,staffEntry,canReadInstructions,canCheckPayment,diagnostic:role==='admin'&&inspection(original),token:t,history:role==='admin'?store.history(id):[],error,role:training?null:role});
     if(!post)return send(200,card());
     const value=b.action==='clear'?null:b.action==='save'?parseDraft(b):false;
     if(!value&&b.action!=='clear')return send(422,card('Проверьте сумму, статус и примечание.'));

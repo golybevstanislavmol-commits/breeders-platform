@@ -181,7 +181,17 @@ test('Независимая оплата V2 и восстановление б�
     assert.equal(await bank.link(db,104),null);
     assert.equal((await bank.contents(db,token,'1234','localhost')).status,404);
     assert.equal((await bank.open(db,token)).state,'paid');
+    const payment=await row(104);
+    assert.equal(await bank.checkImported({orderId:payment.bank_id,orderNumber:payment.bank_number,amount:9030}),'paid');
+    assert.equal(await bank.checkImported({orderId:payment.bank_id,orderNumber:payment.bank_number,amount:100}),'review');
+    assert.equal((await bank.staffState(db,104)).state,'paid');
     const before=calls.length;
+    assert.equal(await bank.staffCheck(db,104),'paid');
+    assert.equal((await bank.staffState(db,104)).reflected,null);
+    patch={paid:10030,due:0};
+    assert.equal(await bank.staffCheck(db,104),'paid');
+    assert.ok((await bank.staffState(db,104)).reflected);
+    patch={};
     await bank.callback(db,hook);await bank.tick(db);
     assert.equal(calls.length,before);
   });

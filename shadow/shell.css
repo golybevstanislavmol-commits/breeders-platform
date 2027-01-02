@@ -126,6 +126,11 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .order-card .shop-thumb{flex:0 0 52px;width:52px;height:52px;display:grid;place-items:center}
 .order-card .shop-thumb img{height:100%;width:100%;object-fit:contain}
 .order-card .oc-total{font-size:19px;padding:12px 0;border-block:1px solid var(--line);margin-block:14px}
+.order-card #order-payment{scroll-margin-top:16px}
+.order-card #order-payment form{margin-top:10px}
+.order-card [data-tbank-link] .oc{margin-bottom:0}
+.order-card [data-tbank-link] .oc-payment form{grid-template-columns:minmax(0,1fr)}
+.order-card :is([data-tbank-link],#order-payment) :is(.primary,button){width:100%;white-space:normal}
 .order-card dl:empty,.order-card small:empty{display:none}
 .order-card .panel h3{margin:16px 0 6px}
 .order-card .panel dd{min-width:0;overflow-wrap:anywhere;white-space:pre-line}

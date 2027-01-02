@@ -6,7 +6,7 @@ import type { Balance, Bank, Offer } from './v2Bank.cts';
 import type { Access, Db, Env, Order, OrderLine, QueueState, Scope, Snapshot, Viewer } from './v2Types.cts';
 import type { Markup } from './uiAssets.mts';
 
-export type ReceiptContext={index?:Index;session?:Session;snapshot?:Snapshot};
+export type ReceiptContext={paymentMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
 type SummaryRow=Pick<Order,'id'|'number'|'channel'|'checkout_key'|'created_at'|'status'|'total_cents'|'fee_cents'>&{
   exchange_state:QueueState;exchange_reason:string|null;payment_reason:string|null;
   count?:number;doc_ref?:string;doc_number?:string;
@@ -17,7 +17,8 @@ type HistoryRow=SummaryRow&Pick<Order,'user_id'|'kind'>&{
 };
 type PublicItem=Pick<OrderLine,'name'|'sku'|'qty'|'pack'|'unit'>;
 type ChangeModel=Awaited<ReturnType<import('./v2Changes.cts').Module['inspect']>>;
-type PaymentBank=Pick<Bank,'offer'>|null|undefined;
+type PaymentBank=(Pick<Bank,'offer'>&Partial<Pick<Bank,'staffState'>>)|null|undefined;
+type PaymentStatus=Awaited<ReturnType<Bank['staffState']>>;
 
 
 const {frame,reactScreen,rub,time,statusNames}=require('./view.cts').helpers;
@@ -185,11 +186,11 @@ async function payment(db:Db,row:ReceiptRow,bank:PaymentBank,env:Env){
 function balance({paid,amount,expiresAt}:Balance){
   return {paid:paid>0?rub(paid):undefined,due:rub(amount),expires:time(new Date(expiresAt))};
 }
-function paymentPanel(offer:Offer,staff:boolean,nonce?:string):Markup{
-  return reactScreen('paymentPanel',{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt,staff,nonce});
+function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,controls?:object):Markup{
+  return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),staff,nonce,controls});
 }
 function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|false|null,nonce:string|undefined,
-  changes:ChangeModel|false,{index,session,snapshot}:ReceiptContext={}):string{
+  changes:ChangeModel|false,{index,session,snapshot}:ReceiptContext={},status?:PaymentStatus,controls?:object):string{
   const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;
   const entry:Entry=require('./staffHistory.cts').entry(index||{cards:new Map()},{
     ...row,details:{...d,version:2,feeCents:o.fee_cents},lines:row.items
@@ -213,6 +214,8 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
     actions=buyer.actions(session,order,snapshot);
     items=buyer.items(order,snapshot).map((item:PublicItem,i:number)=>({...item,supply:row.items[i]!.supply}));
   }
+  const awaiting=who.staff&&row.payment_reason==='bank_paid'&&status?.state==='paid'&&!status.reflected;
+  const settled=awaiting?require('./staffPayments.cts').waiting:who.role==='admin'&&status?.reflected?'Зачтена в 1С':null;
   const body=card.render({...p,address:address||p.address},{
     staff:who.staff,admin:who.role==='admin',kind:who.staff?row.kind:who.role,snapshot,title,items,actions,edit:!hidden&&row.can_act&&changes,token,unavailable:hidden,
     delivery:[['Часы работы',pickup&&point?.hours],['Время',!pickup&&d.interval],
@@ -225,9 +228,9 @@ function render(row:ReceiptRow,who:Viewer,token:string|undefined,offer:Offer|fal
         (holdReasons[row.exchange_reason]||'Нужна повторная проверка документов 1С.')],
       ['Маршрут',!pickup&&d.route]],instructions:who.staff&&row.can_act&&d.onecNotes,
     goods:Number(row.goods_cents),fee:o.fee_cents,
-    settlement:({bank_paid:'Подтверждена банком',settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
+    settlement:({bank_paid:settled,settled_in_onec:who.role==='admin'&&'Зачтена в 1С',
       awaiting_reconciliation:'Ссылка появится после согласования'} as Record<string,string|false>)[row.payment_reason??''],
-    payment:!hidden&&offer&&paymentPanel(offer,who.staff,nonce)
+    payment:!hidden&&(offer||controls)&&paymentPanel(offer,who.staff,nonce,controls)
   });
   return frame(title,body,token,false,who.role,session?require('./shop.cts').navigation(session,snapshot,o.path,nonce):0,who.staff?'orders':'purchases');
 }
@@ -250,9 +253,13 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
       WHERE ${readable(who)} AND o.checkout_key=$${bind.length}`,bind);
     if(!row)return null;
     const offer=row.can_act&&await payment(db,row,bank,env);
+    const canCheck=who.staff&&row.can_act&&!scope.admin&&row.details.payment==='online'&&token&&bank?.staffState;
+    const paymentStatus=canCheck?await canCheck(db,row.id):undefined;
+    const canSend=!!(canCheck&&offer&&await (require('./staffPaymentSms.cts') as import('./staffPaymentSms.cts').Module).eligibleBuyer(db,row.user_id,row.details));
+    const controls=canCheck&&require('./staffPayments.cts').controls(env,key,token,row.details,offer,paymentStatus,ctx?.paymentMessage,canSend);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx)};
+    return {order:summary(row),rendered:render(row,who,token,offer,nonce,changes,ctx,paymentStatus,controls)};
   });
 }
 const api={receipt,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};

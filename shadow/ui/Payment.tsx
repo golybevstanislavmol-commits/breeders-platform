@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Token } from './Login';
 
 type BalanceProps = { paid?: string; due: string; expires: string };
 function Balance({ paid, due, expires }: BalanceProps) {
@@ -9,22 +10,58 @@ function Balance({ paid, due, expires }: BalanceProps) {
   </>;
 }
 
-export function paymentPanel({ balance, staff, url, expiresAt, nonce }: {
-  balance: BalanceProps; staff: boolean; url: string; expiresAt: number; nonce?: string;
+type StaffControls = {
+  action: string; token: string; proof?: string; sync?: boolean; checked?: string; message?: string;
+  buyer?: string;
+};
+
+function PaymentFields({ token, proof }: StaffControls) {
+  return <>
+    <Token value={token} />
+    {proof && <input type="hidden" name="proof" value={proof} />}
+  </>;
+}
+
+function Sms({ controls }: { controls: StaffControls }) {
+  if (!controls.buyer || !controls.proof) return null;
+  return <details className="oc-payment">
+    <summary className="oc-button">СМС со ссылкой</summary>
+    <form method="post" action={controls.action} autoComplete="off">
+      <PaymentFields {...controls} />
+      <input type="hidden" name="recipient" value="buyer" />
+      <strong>{controls.buyer}</strong>
+      <button type="submit" name="action" value="sms">Отправить СМС</button>
+    </form>
+  </details>;
+}
+
+export function paymentPanel({ balance, staff, url, expiresAt, nonce, controls }: {
+  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; controls?: StaffControls;
 }) {
   return renderToStaticMarkup(<>
-    <Balance {...balance} />
-    <div className="entry" data-tbank-link="" data-expires-at={expiresAt}>
-      <a data-tbank-open="" className="primary" href={url} rel="noreferrer" referrerPolicy="no-referrer">
-        {staff ? 'Открыть оплату' : 'Перейти к оплате'}</a>
+    {staff && controls && <div id="order-payment">
+      {controls.checked && <small>{controls.checked}</small>}
+      {controls.message && <p role="status">{controls.message}</p>}
+      {controls.sync && <form method="post" action={controls.action}>
+        <PaymentFields {...controls} />
+        <button type="submit" className="quiet" name="action" value="sync">Проверить оплату</button>
+      </form>}
+    </div>}
+    {balance && url && expiresAt != null && <>
+      <Balance {...balance} />
+      <div className="entry" data-tbank-link="" data-expires-at={expiresAt}>
+        <a data-tbank-open="" className="primary" href={url} rel="noreferrer" referrerPolicy="no-referrer">
+          {staff ? 'Открыть оплату' : 'Перейти к оплате'}</a>
+        {staff && <>
+          <label>Ссылка для покупателя<input data-tbank-url="" readOnly value={url} /></label>
+          <div><button type="button" className="quiet" data-tbank-copy="">Копировать ссылку</button></div>
+          {controls?.buyer ? <div className="oc"><Sms controls={controls} /></div> : null}
+        </>}
+      </div>
       {staff && <>
-        <label>Ссылка для покупателя<input data-tbank-url="" readOnly value={url} /></label>
-        <div><button type="button" className="quiet" data-tbank-copy="">Копировать ссылку</button></div>
+        <small role="status" data-tbank-feedback="" />
+        {nonce && <script nonce={nonce} src="/paymentClient.js?v=2" defer />}
       </>}
-    </div>
-    {staff && <>
-      <small role="status" data-tbank-feedback="" />
-      {nonce && <script nonce={nonce} src="/paymentClient.js?v=1" defer />}
     </>}
   </>);
 }

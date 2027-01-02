@@ -30,6 +30,7 @@ const desk='/manager/v2-orders';
 const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/;
 function allowed(role: unknown, path: string, post: boolean, query?: URLSearchParams | null): boolean {
   if(!valid(role))return false;
+  if(post&&/^\/(?:orders\/[1-9]\d{0,9}|v2\/orders\/[0-9a-f-]{36})\/payment$/.test(path))return staff(role);
   if(/^\/v2\/orders\/[0-9a-f-]{36}$/.test(path))return !post&&(shopper(role)||staff(role));
   if(path.startsWith('/admin/staff')||path==='/roles'||path.startsWith('/admin/delivery')||path==='/admin/checkout'||path==='/admin/catalog-filters'||path==='/admin/breeds')return role==='admin';
   if(path==='/history/report'||path.startsWith('/history/report?'))return !post&&(role==='lead'||role==='admin');

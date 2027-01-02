@@ -68,6 +68,19 @@ function Payment({ panel }: { panel: HTMLElement }) {
     panel.querySelector('[data-tbank-open]')?.addEventListener('click', e => {
       if (!check()) e.preventDefault();
     }, { signal });
+    // The SMS confirmation is inside the expiring panel. Guard even if
+    // a suspended tab resumes before its timer has had a chance to fire.
+    let sending = false;
+    panel.addEventListener('submit', e => {
+      if (!check() || sending) return e.preventDefault();
+      sending = true;
+      setNote('Отправляем СМС…');
+    }, { signal });
+    window.addEventListener('pageshow', () => {
+      if (sending) setNote('');
+      sending = false;
+      check();
+    }, { signal });
     const field = panel.querySelector<HTMLInputElement>('[data-tbank-url]');
     panel.querySelector('[data-tbank-copy]')?.addEventListener('click', async () => {
       if (!field || !check()) return;

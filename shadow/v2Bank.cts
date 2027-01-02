@@ -13,6 +13,7 @@ type Payment={
   total_cents:number|string;credit_cents:number|string;amount_cents:number|string;
   page_hash:string;callback_hash:string;form_url:string|null;revision:number;expires_at:Date|string;
   checked_at:Date|string|null;
+  reflected_at?:Date|string|null;
 };
 type Found={o:Order;p:Payment;active:boolean};
 type Counts={daily:string|number;recent:string|number;shared:string|number};
@@ -79,6 +80,7 @@ async function install(db:Db){
     CHECK(total_cents=credit_cents+amount_cents),
     CHECK(state NOT IN ('paid','pending') OR bank_id IS NOT NULL)
   )`);
+  await db.query('ALTER TABLE v2.bank_payments ADD COLUMN IF NOT EXISTS reflected_at timestamptz');
   await db.query(`CREATE INDEX IF NOT EXISTS v2_bank_due ON v2.queue(due_at,order_id)
     WHERE target='bank' AND state IN ('held','processing')`);
   // No phone numbers, submitted digits or IP addresses in the attempts ledger.
@@ -370,7 +372,42 @@ function create(env:Env={}, {transport,verify,onDenied}:Options={}){
       WHERE target='bank' AND order_id=$1 AND state='processing' AND attempts=1`,[found.o.id]);
     return true;
   }
-  return {ready,tick,pollDue:(db:Db)=>tick(db,true),open,link,offer,contents,callback};
+  // A manual check cannot register, reopen or send a bank operation.
+  async function checkImported(expected:{orderId:string;orderNumber:string;amount:number}){
+    if(!ready||!guid(expected.orderId)||!live(expected.orderNumber)||!cents(expected.amount)||expected.amount<=0)return;
+    try{
+      const reply=await bank!.call('getOrderStatusExtended',{orderId:expected.orderId,language:'ru'});
+      return inspectStatus(reply,expected).state;
+    }catch(error){denied(error);return 'checking' as const}
+  }
+  async function staffState(db:Db,id:number){
+    const row=ready&&await find(db,'o.id',id);
+    if(!row)return;
+    const {p}=row;
+    return {state:p.state,checked:p.checked_at,reflected:p.reflected_at};
+  }
+  async function staffCheck(db:Db,id:number){
+    if(!ready)return;
+    const row=await find(db,'o.id',id);
+    if(!row)return;
+    const {o,p}=row;
+    if(p.state==='paid'){
+      // Registration and settlement are separate facts. Only a positive
+      // full settlement for this document and invoice ends the waiting hint.
+      if(!p.reflected_at){
+        let d;
+        try{d=await verify!(db,o)}catch{return 'paid' as const}
+        if(proof(o,d)&&d.paid===Number(p.total_cents)&&d.due===0&&d.ref.toLowerCase()===p.document_ref&&
+          d.invoice.ref.toLowerCase()===p.invoice_ref&&d.number===p.document_number)
+          await db.query(`UPDATE v2.bank_payments SET reflected_at=$3 WHERE order_id=$1 AND revision=$2
+            AND state='paid' AND reflected_at IS NULL`,[id,p.revision,d.checkedAt]);
+      }
+      return 'paid' as const;
+    }
+    if(!row.active||states.has(p.state))return p.state;
+    return (await poll(db,p))?.state||'checking';
+  }
+  return {ready,tick,pollDue:(db:Db)=>tick(db,true),open,link,offer,contents,callback,staffCheck,staffState,checkImported};
 }
 const api={install,create};
 export type Module=typeof api;

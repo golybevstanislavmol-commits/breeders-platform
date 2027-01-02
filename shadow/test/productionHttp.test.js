@@ -9,10 +9,10 @@ const {stamp}=require('../history.cts');
 const {web}=require('../http.cts');
 const {productionHost,rootHost}=require('../publicHost.mts');
 
-async function setup(t){
+async function setup(t,orders){
   const ctx=await fixture(t);
   const {store,history,access,liveAccess,snapshot}=ctx;
-  const server=web({store,history,access,liveAccess,publicHost:productionHost,desk:{},catalog:()=>snapshot,
+  const server=web({store,history,orders,access,liveAccess,publicHost:productionHost,desk:{},catalog:()=>snapshot,
     status:()=>({...store.status(),owner:true,matched:true,readOnly:true})});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{server.close();server.closeAllConnections()});
@@ -97,4 +97,31 @@ test('Рабочие входы и просмотр администраторо
   assert.match(view.body,/ll-preview-bar/);
   await call('/preview',303,{session:view,fields:{action:'exit'}});
   assert.match((await call('/account',200,{session:view})).body,/data-home="admin"/);
+});
+
+
+test('Проверка платежа требует сеанса сотрудника и CSRF, возвращает к оплате в тот же заказ',async t=>{
+  const calls=[];
+  const {call,login,ctx}=await setup(t,{
+    staffPayment:async({scope,key,body,valid,legacy})=>{
+      assert.equal(valid(),true);
+      calls.push([scope.role,key,body.action,legacy?.row?.id]);
+      return 'Проверено';
+    }
+  });
+  const manager=await login('sales.rep'),buyer=await login(ctx.buyer.phone);
+  const path='/orders/15/payment',fields={action:'sync'};
+  await call(path,403,{fields});
+  await call(path,403,{session:buyer,fields});
+  await call(path,403,{session:manager,fields:{...fields,token:'bad'}});
+  await call('/orders/9999/payment',404,{session:manager,fields});
+  assert.deepEqual(calls,[]);
+  const first=await call(path,303,{session:manager,fields});
+  assert.equal(first.to,'/orders/15#order-payment');
+  await call(path,429,{session:manager,fields});
+  const key=require('node:crypto').randomUUID();
+  const lead=await login('team.lead');
+  const second=await call('/v2/orders/'+key+'/payment',303,{session:lead,fields});
+  assert.equal(second.to,'/v2/orders/'+key+'#order-payment');
+  assert.deepEqual(calls,[['manager','15','sync','15'],['lead',key,'sync',undefined]]);
 });

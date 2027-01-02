@@ -6,6 +6,7 @@ import { order as assignedOrder, type AssignmentIndex, type Client } from './sta
 import { orderStatus, ORDER_STATUS } from '../src/orderStatus.js';
 import { paymentLabel } from '../src/paymentMethods.js';
 import { amounts } from './amount.mts';
+import { confirmedCapture } from './legacyBank.mts';
 import { validDay } from '../src/delivery/runs.js';
 import { toHouse } from '../src/delivery/geo.js';
 import warehouseLabel from '../src/warehouseLabel.js';
@@ -38,7 +39,7 @@ type Row = {
   ut?: { number?: string; deliveryDate?: string; deliveryAddress?: string } | null;
   related?: {
     buyer?: Client & { stopped?: boolean; unavailable?: boolean };
-    ut?: { number?: string; state?: string; shipment?: { warning?: boolean; uncertain?: boolean } };
+    ut?: { ref?: string; number?: string; state?: string; shipment?: { warning?: boolean; uncertain?: boolean } };
     payment?: { state?: string; edit_revision?: number | null; amount_kopecks?: StoredAmount };
     payments?: readonly { bank_state?: string }[];
     ut_payment?: { total?: StoredAmount; paid?: StoredAmount; due?: StoredAmount; state?: string };
@@ -173,6 +174,7 @@ function settlement(e: Entry, provisional: boolean) {
   const r = e.row, related = r?.related || {}, o = r?.order || {}, p = related.ut_payment, bank = related.payment;
   if (o.details?.payment_review) return paidStates.review;
   // A link, a posted invoice and a delivered order alone never prove payment.
+  if (!provisional && r && confirmedCapture(r,e.total)) return paidStates.paid;
   if (p) {
     const total = Number(p.total), paid = Number(p.paid), due = Number(p.due);
     const state = paid === 0 ? 'unpaid' : due === 0 ? 'paid' : due < 0 ? 'extra' : 'partial';

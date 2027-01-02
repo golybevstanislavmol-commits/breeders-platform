@@ -83,6 +83,7 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
     await ledger.transaction(db,async()=>{
       await onecApi.install(db);
       await bankApi.install(db);
+      await require('./staffPaymentSms.cts').install(db);
       await ledger.installChanges(db);
       await require('./staffRecords.cts').install(db);
       await registrationSms.prune(db);
@@ -188,7 +189,12 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const tasks=require('./staffTasks.cts').create({connect,env,archiveService,store});
   const smsAccess=sms.enabled&&require('./smsAccess.cts').create({connect,env,archiveService,sms});
   const employees=require('./staffAdmin.cts').create({connect,env,store,archiveService});
-  return {intake,sms,smsAccess,tasks,employees,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange};
+  const legacyInstructions=(scope:Scope,row:import('./serverTypes.cts').Row,entry?:import('./serverTypes.cts').Row,paymentOnly=false)=>
+    (require('./legacyInstructions.cts') as import('./legacyInstructions.cts').Module).allowed({scope,row,entry,connect,env,paymentOnly});
+  const actions:import('./staffPayments.cts').Module=require('./staffPayments.cts');
+  const staffPayment=(input:Parameters<typeof actions.act>[3])=>last.enabled&&bank?
+    connect(db=>actions.act(db,env,bank,input,smsRequest)):undefined;
+  return {intake,sms,smsAccess,tasks,employees,staffPayment,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
 }
 const api={create};
 export type Module=typeof api;

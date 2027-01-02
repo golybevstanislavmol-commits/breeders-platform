@@ -82,7 +82,7 @@ function render(p: Row,{title,kind,staff=false,admin=false,prior,snapshot,items=
     buyer:buyer||[],hasDelivery,unavailable,method:p.method,deliveryFields,deliveryNote,extra:slot(extra),
     handling:handling||[],price:details([['Товары',goods==null||p.pendingPrice?null:rub(goods)],[pickup?'Самовывоз':'Доставка',shipping],...price]),
     total:total+' · '+(p.pendingPrice&&!p.total?'Цена уточняется':amount??rub(p.total)),
-    paymentFields:details([['Способ оплаты',p.payLabel||p.payMethod||'Не указан'],['Статус оплаты',p.pay||'Нет данных']]),
+    paymentFields:details([['Способ оплаты',p.payLabel||p.payMethod||'Не указан'],['Статус оплаты',p.pay==='Оплачен'?'Оплачено':p.pay||'Нет данных']]),
     settlement:slot(settlement),payment:slot(payment),below:slot(below),
     timeline:staff?change.changes(edit,admin&&prior):null
   });

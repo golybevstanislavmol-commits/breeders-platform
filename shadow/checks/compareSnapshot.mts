@@ -10,22 +10,14 @@ try{
   const mode=privateJob&&process.env.CUTOVER_RUN;
   if(mode==='links'){
     if(process.env.CARD_REVIEW==='fields')try{
-      const reader:import('../source.cts').Module=createRequire(import.meta.url)('../source.cts');
-      const {confirmedCapture,existingAttempt}=await import('../legacyBank.mts');
-      await reader.readOnly(process.env.V2_COMPARE_URL!,process.env.V2_COMPARE_CA,async db=>{
-        const rows=(await db.query<import('../legacyBank.mts').LegacyOrder&{total:number}>(`SELECT o.id,
-          ((o.total-o.points_used+coalesce((o.details->>'delivery_price')::numeric,0))*100)::int AS total,
-          jsonb_build_object('edit_revision',o.edit_revision,'details',o.details,'payment_choice',o.payment_choice) AS "order",
-          jsonb_build_object('payment',to_jsonb(c),'ut',jsonb_build_object('ref',u.job->>'ref'),'page',to_jsonb(p),
-            'ut_payment',to_jsonb(sp),'payments',(select jsonb_agg(to_jsonb(l)) from public.order_payment_links l where l.order_id=o.id)) as related
-          FROM public.orders o JOIN public.ut_orders u ON o.id=u.order_id JOIN public.order_payment_checks c ON c.order_id=o.id
-          LEFT JOIN public.ut_payment_snapshots sp ON sp.ref::text=lower(u.job->>'ref')
-          LEFT JOIN public.order_payment_pages p ON p.order_id=o.id WHERE o.details->>'payment'='online'`)).rows;
-        const example=rows.find(x=>x.id===113);
-        console.log('Card settlement '+JSON.stringify({checked:rows.length,confirmed:rows.filter(x=>confirmedCapture(x,x.total)).length,
-          found:!!example,payment:!!example&&!!existingAttempt(example,example.total),confirmed113:!!example&&confirmedCapture(example,example.total),
-          flag:!!example?.related?.ut_payment?.reason}));
-      });
+      const {inspect}=createRequire(import.meta.url)('../../src/onec/metadata');
+      const result=await inspect({ONEC_ODATA_URL:process.env.V2_ONEC_ODATA_URL,ONEC_USER:process.env.V2_ONEC_USER,ONEC_PASSWORD:process.env.V2_ONEC_PASSWORD});
+      const match=/QR|СБП|ИдентификаторОперации|Штрихкод|УникальныйИдентификаторПлатежа|ИдентификаторПлатежа|Сбербанк|ЭквайринговыйТерминал|НомерТранзакции|ИдентификаторТранзакции/iu;
+      if(result.ok){
+        const fields=result.objects.map((o:{name:string;fields:string[]})=>[o.name,o.fields.filter(v=>match.test(v))])
+          .filter(([n,keys]:[string,string[]])=>match.test(n)||keys.length>0);
+        console.log("Card QR "+JSON.stringify({count:result.count,fields:fields.slice(0,25)}));
+      }else console.log('Card QR unavailable');
     }catch{console.log('Card check incomplete')}
     if(process.env.ARCHIVE_JOB)await import('./archiveStudy.mts');
     await import("./releaseReady.mts").catch(()=>console.log("Cutover incomplete readiness"));

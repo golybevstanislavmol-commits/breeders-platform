@@ -39,8 +39,6 @@ try{
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
   const stats={matched:0,conflict:0,address:0,ship:0,due:0,method:0,payment:0,unavailable:0};
-  const distribution:Record<string,number>={};
-  function count(k:string){distribution[k]=(distribution[k]||0)+1}
   stage='parse';
   for(const r of rows){
     const d=documents?.get(r.ref);
@@ -59,26 +57,6 @@ try{
       СпособДоставки:method,СпособДоставки25:carrier,ФормаОплаты:form,ТребуетсяДоставка:required,ДатаОтгрузки:ship});
     if(!r.single)result.city=result.street='';
     const {details,street,shipDate}=result;
-    if(mode==='report'){
-      if(!street&&r.single&&r.address&&method!=='Самовывоз'){
-        const note=[r.note,r.delivery,r.extra].join('\n');
-        const address=r.address;
-        const data={АдресДоставки:address,Комментарий:note};
-
-        const legacy=require('../../scripts/archive-addresses.js').orderAddress({address});
-        if(legacy&&!archiveFacts({АдресДоставки:address}).street){
-          const city=legacy.city.toLowerCase();
-          const parts=city.split(', ');
-          count('n'+Math.min(5,parts.length));
-          const line=parts.map((s:string)=>s.split(/\s+/).map(t=>/^([гдсхп]|город|дер|улица|снт|ул|край|деревня|ш|обл|область|р-н|район|пос|округ|мо|г\.о|ло|россия|мкр|поселок|пр-кт|село|станица|респ|республика|тер|муниципальный|городской)\.?$/u.test(t)?t:'*').join(' ')).join(', ');
-          count('city '+line);
-        }
-        if(archiveFacts({АдресДоставки:address}).street&&!archiveFacts(data).street){
-          if(note.includes(address))count('duplicate');
-          if(note.match(/адрес[ \t:]/iu))count('addr-in-note');
-        }
-      }
-    }
     if(street)stats.address++;
     if(shipDate)stats.ship++;
     if(details.method)stats.method++;
@@ -91,8 +69,7 @@ try{
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();
   stage='publish';
-  if(mode==='report')console.log('Cutover detail '+JSON.stringify(Object.entries(distribution).sort((a,b)=>b[1]-a[1]).slice(0,25)));
-  else await target.connect(config,async db=>{
+  if(mode!=='report')await target.connect(config,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
     await facts.save(db,out);

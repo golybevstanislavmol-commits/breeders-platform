@@ -117,3 +117,22 @@ test('СНТ сохраняет номер дома без ориентира, �
   }
   assert.deepEqual(archiveFacts({ АдресДоставки: 'МО, Северный г.о., СНТ Сад (рядом д. 88), 14' }), empty);
 });
+
+test('Старый способ «До клиента» при выключенном новом флаге проверяется по записи об отправке', () => {
+  const data = { СпособДоставки: 'ДоКлиента', ТребуетсяДоставка: false, АдресДоставки: address };
+  const note = 'Наша машина.\nКУАР';
+  assert.deepEqual(archiveFacts({ ...data, Комментарий: note }), { ...where, details: { method: 'courier', paymentLabel: 'QR' } });
+  for (const text of ['', 'Не наша машина', 'Наша машина?','Наша машина\nОтмена доставки',
+    'Наша машина\nСамовывоз', 'Комментарий: просьба\nНаша машина']) {
+    assert.deepEqual(archiveFacts({ ...data, Комментарий: text }), empty);
+  }
+});
+
+test('В истории одинаково читаются сокращения округа и СНТ в документе и повторе адреса', () => {
+  const value = 'Московская область, г.о. Северный, д Западная, тер. СНТ Луч, 7';
+  const row = { АдресДоставки: value, ДополнительнаяИнформацияПоДоставке: 'Адрес: ' + value };
+  assert.match(archiveFacts(row).city, /СНТ Луч$/u);
+  assert.equal(archiveFacts(row).street, '7');
+  assert.deepEqual(archiveFacts({ ...row, Комментарий: 'Адрес: ' + address }), empty);
+  assert.equal(archiveFacts({ АдресДоставки: 'МО Люберцы, ул. Лесная, д. 4' }).street, 'ул. Лесная, д. 4');
+});

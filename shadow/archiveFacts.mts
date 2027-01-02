@@ -40,7 +40,11 @@ function withoutLandmark(value: string) {
 // names, let its single-token validation inspect the two parts together.
 function compact(address: string) {
   return address.replace(/^Московская область,\s*/iu, 'МО, ')
+    .replace(/^(МО|ЛО|[а-яё-]+ (?:обл\.?|область|край|район)) (?=(?:г\.|город |пос\.|д\.|деревня |ст-ца |с\.)|[а-яё-]+,)/iu, '$1, ')
     .replace(/ городской округ,/giu, ' г.о.,')
+    .replace(/(^|, )(?:городской округ|г\.о\.?) ([а-яё-]+),/giu, '$1$2 г.о.,')
+    .replace(/(^|, )(?:муниципальный округ|м\.о\.?) ([а-яё-]+),/giu, '$1$2 м.о.,')
+    .replace(/(^|, )тер(?:ритория)?\.? (снт )/giu, '$1$2')
     .replace(/(^|, )((?:(?:город|г)\.?\s+)?[а-яё-]+) (посад|слобода|бор|поляна|городок)(?=,)/giu, '$1$2-$3');
 }
 
@@ -56,7 +60,11 @@ function destination(address: string, notes: string[], lines: string[]) {
   // a match by dropping the apartment or the second address.
   if (!found && address && !archiveAddress({ address })) {
     const short = compact(address);
-    if (short !== address) found = archiveAddress({ address: short, note, delivery, extra });
+    // A repeated destination in a dispatch field has to be normalised
+    // identically. Unrelated instructions and other addresses still veto it.
+    const repeated = (text: string) => text.replaceAll(address, () => short);
+    if (short !== address) found = archiveAddress({ address: short,
+      note: repeated(note), delivery: repeated(delivery), extra: repeated(extra) });
     if (!found && (short === address || !archiveAddress({ address: short }))) {
       const trimmed = prefix(short);
       if (trimmed) found = archiveAddress({ address: trimmed, note, delivery, extra });
@@ -156,7 +164,13 @@ export function archiveFacts(r: Document): Facts {
   }
   const due = unique(lines, receiptLine);
   if (due && (!ordered || due >= ordered)) details.date = due;
-  if (details.method !== 'pickup' && method !== 'Самовывоз' && required !== false)
+  // Older documents can carry the newer delivery flag's default false.
+  // Only reconcile it with an explicit legacy method AND the dispatch line.
+  if (method === 'ДоКлиента' && required === false && !r.СпособДоставки25 && address &&
+      lines.some(s => /^наша машина[.!]?$/iu.test(s)) &&
+      !notes.some(s => /само[ -]*вывоз|пвз|сд[эе]к|транспортн[а-яё]+ компан|отмен|не достав|не наша машина|забер[еёу]|вместо/iu.test(s)))
+    details.method = 'courier';
+  if (method !== 'Самовывоз' && (required !== false || details.method === 'courier'))
     Object.assign(result, destination(address, notes, lines));
   return result;
 }

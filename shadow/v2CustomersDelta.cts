@@ -5,6 +5,7 @@ const {projection,quote}:import('./v2Import.cts').Module=require('./v2Import.cts
 const ledger:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {tables}:import('./v2Tables.cts').Module=require('./v2Tables.cts');
 const {normalize}:typeof import('./phoneRules.mts')=require('./phoneRules.mts');
+type Options={mapGuests?:boolean};
 type Table='users'|'archive_contacts'|'archive_contact_addresses';
 type Row=Record<string,string|number|boolean|null>;
 type Stats={added:number;changed:number;local:number;fields:Record<string,number>;conflicts:number;reasons:Record<string,number>};
@@ -19,16 +20,66 @@ const empty=(v:unknown)=>v==null||typeof v==='string'&&!v.trim();
 const identity=(name:Table)=>name==='archive_contact_addresses'?'source_order_id':'id';
 const changed=(a:Row,b:Row)=>Object.keys(a).filter(k=>a[k]!==b[k]);
 
+// A guest is not a login. A mapping can never promote one, bind it to a
+// registered identity or consume another V1 user's key. Only orders.user_id
+// may be rewritten by the order import.
+const guest=(u:Row)=>u.role==='breeder'&&u.desk_guest===true&&u.is_admin===false&&!u.staff_login&&
+  /^7\d{10}$/.test(String(u.phone))&&u.source==='manager'&&u.password_hash==='!';
+async function guestIds(dst:Db):Promise<Map<number,number>>{
+  const ids=new Map<number,number>(),targets=new Set<number>();
+  const {rows:[mode]}=await dst.query("SELECT to_regclass('v2.legacy_guest_ids') IS NOT NULL AS present");
+  if(!mode?.present)return ids;
+  const saved=await dst.query<{legacy_id:number;user_id:number;valid:boolean}>(`SELECT m.*,
+    (SELECT count(*)=1 AND bool_and(u.desk_guest AND u.role='breeder' AND NOT u.is_admin
+      AND u.staff_login IS NULL AND u.password_hash='!' AND u.source='manager' AND u.phone ~ '^7[0-9]{10}$')
+      FROM public.users u WHERE u.id=m.user_id) AND NOT EXISTS(SELECT FROM public.users WHERE id=m.legacy_id)
+      AND NOT EXISTS(SELECT FROM v2.client_accounts WHERE id=m.user_id)
+      AND NOT EXISTS(SELECT FROM v2.desk_clients WHERE id=m.user_id) AS valid FROM v2.legacy_guest_ids m`);
+  for(const {legacy_id:id,user_id:target,valid} of saved.rows){
+    check(valid&&Number.isInteger(id)&&id>0&&Number.isInteger(target)&&target>id&&target<=2147483647&&
+      !ids.has(id)&&!targets.has(target));
+    ids.set(id,target);
+    targets.add(target);
+  }
+  return ids;
+}
+
+// Detect actual legacy FKs even outside the projected tables, plus older
+// schemas' unconstrained ids and CRM subjects. No customer data is returned.
+async function guestReferences(src:Db,ids:number[]){
+  const {rows}=await src.query<{tbl:string;col:string;kind:string}>(`SELECT c.relname AS tbl,a.attname AS col,
+    CASE WHEN a.attname='subject' THEN 'subject'
+      WHEN a.atttypid='jsonb'::regtype THEN 'actor' ELSE 'number' END AS kind
+    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+    WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','p') AND a.attnum>0 AND NOT a.attisdropped
+      AND NOT (c.relname='orders' AND a.attname='user_id')
+      AND (EXISTS(SELECT FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype='f'
+        AND k.confrelid='public.users'::regclass AND a.attnum=ANY(k.conkey))
+      OR (a.atttypid IN ('int2'::regtype,'int4'::regtype,'int8'::regtype)
+        AND a.attname ~ '(^|_)(uid|user_id|actor|actor_id|manager|manager_id|created_by|reviewed_by|owner_id|referred_by)$')
+      OR (a.attname='subject' AND a.atttypid IN ('text'::regtype,'varchar'::regtype))
+      OR (c.relname,a.attname) IN (('orders','series_alert'),('ret_units','manual')))`);
+  const sql=rows.map(({tbl,col,kind})=>{
+    const key=quote(col),table=quote(tbl);
+    const cond=kind==='subject'?`${key}=ANY(SELECT 'u'||n FROM unnest($1::int[]) n)`:
+      kind==='actor'?`${key}->>'actor'=ANY(SELECT n::text FROM unnest($1::int[]) n)`:`${key}=ANY($1::int[])`;
+    return `SELECT '${tbl}.${col}' AS field WHERE EXISTS(SELECT FROM public.${table} WHERE ${cond})`;
+  });
+  sql.push(`SELECT 'users.password_hash' AS field WHERE EXISTS(SELECT FROM public.users
+    WHERE id=ANY($1::int[]) AND password_hash IS DISTINCT FROM '!')`);
+  return (await src.query<{field:string}>(sql.join(' UNION ALL '),[ids])).rows.map(x=>x.field);
+}
+
 // Use the original import projection only on V1. V2 can contain local changes
 // and has ordinary indexes, so never assume that an id is unique there.
-async function compare(src:Db,dst:Db,name:Table,s:Stats,mask=false){
+async function compare(src:Db,dst:Db,name:Table,s:Stats,mask=false,mapped=new Map<number,number>()){
   const spec=tables[name],key=identity(name);
   const left=await projection(src,name,spec,()=>{});
   const right=await projection(dst,name,spec,()=>{},false);
   check(left&&right&&left.defs.join()===right.defs.join());
   async function read(db:Db,sql:string){
     const result=new Map<number,Row>();
-    const record=mask?`to_jsonb(r)||jsonb_build_object('password_hash',sha256(convert_to(password_hash,'UTF8')))`:'to_jsonb(r)';
+    const record=mask?`to_jsonb(r)||jsonb_build_object('password_hash',CASE WHEN password_hash='!' THEN '!' ELSE encode(sha256(convert_to(password_hash,'UTF8')),'hex') END)`:'to_jsonb(r)';
     for(const {value} of (await db.query<{value:Row}>(`SELECT ${record} AS value FROM (${sql}) r`)).rows){
       const id=value[key];
       check(typeof id==='number'&&Number.isSafeInteger(id)&&id>0);
@@ -38,6 +89,12 @@ async function compare(src:Db,dst:Db,name:Table,s:Stats,mask=false){
     return result;
   }
   const incoming=await read(src,left.sql),current=await read(dst,right.sql);
+  for(const [id,target] of mapped){
+    const guestRow=incoming.get(id);
+    check(guestRow&&guest(guestRow)&&current.has(target)&&!incoming.has(target));
+    incoming.delete(id);
+    incoming.set(target,{...guestRow,id:target});
+  }
   const changes:Change[]=[];
   for(const [id,after] of incoming){
     const before=current.get(id);
@@ -145,18 +202,21 @@ async function checkAddresses(src:Db,dst:Db,rows:Compared,contacts:Compared,s:St
   }
 }
 
-async function plan(src:Db,dst:Db,mask:boolean){
+async function plan(src:Db,dst:Db,mask:boolean,options:Options){
   check(src!==dst);
   const {rows:[mode]}=await src.query(`SELECT current_setting('transaction_read_only') AS ro,
     current_setting('transaction_isolation') AS isolation`);
   check(mode?.ro==='on'&&mode.isolation==='repeatable read');
   const iam=await optionalTables(src),copied=await optionalTables(dst);
   check(iam.retired===copied.retired&&iam.cases===copied.cases);
-  const users={...stats(),accounts:{} as Record<string,number>},archive_contacts=stats(),archive_contact_addresses=stats();
-  const people=await compare(src,dst,'users',users,mask);
+  const mapped=await guestIds(dst),pending=new Map<number,number>();
+  check(!mapped.size||options.mapGuests===true);
+  const users={...stats(),mapped:mapped.size,accounts:{} as Record<string,number>},archive_contacts=stats(),archive_contact_addresses=stats();
+  const people=await compare(src,dst,'users',users,mask,mapped);
   const contacts=await compare(src,dst,'archive_contacts',archive_contacts);
   const book=await compare(src,dst,'archive_contact_addresses',archive_contact_addresses);
   for(const row of people.local)if(row.source!=='staff-v2')conflict(users,'missing_source');
+  const candidates:Row[]=[];
   for(const {before,after} of people.changes){
     if(before){
       // Staff credentials, access epochs and privileges require explicit
@@ -170,13 +230,34 @@ async function plan(src:Db,dst:Db,mask:boolean){
       const flags=[...occupied(people.current,after).map(x=>'dst.users.'+x),
         ...occupied(people.incoming,after).map(x=>'src.users.'+x),...await checkUser(dst,after,iam)];
       if(flags.length){
-        conflict(users,'account');
+        const idsOnly=flags.every(key=>['v2.client_accounts.id','v2.client_applications.id','v2.desk_clients.id'].includes(key));
+        if(options.mapGuests===true&&idsOnly&&guest(after))candidates.push(after);
+        else conflict(users,'account');
         flags.push('new.'+role(after)+(after.desk_guest?'.guest':'.account'));
         for(const key of flags)users.accounts[key]=(users.accounts[key]||0)+1;
       }
       if(after.desk_contact_id&&contacts.incoming.get(Number(after.desk_contact_id))?.phone!==canonical(after))
         conflict(users,'contact_id');
     }
+  }
+  if(candidates.length){
+    const {rows:[high]}=await dst.query<{id:number}>(`SELECT greatest(
+      (SELECT max(id) FROM public.users),(SELECT max(id) FROM v2.client_accounts),
+      (SELECT max(id) FROM v2.desk_clients),(SELECT max(user_id) FROM v2.client_applications),
+      (SELECT max(user_id) FROM v2.client_credentials),0) AS id`);
+    check(high);
+    let next=high.id;
+    for(const id of people.incoming.keys())next=Math.max(id,next);
+    for(const user of candidates.sort((a,b)=>Number(a.id)-Number(b.id))){
+      check(++next<=2147483647);
+      pending.set(Number(user.id),next);
+      user.id=next;
+    }
+  }
+  if(pending.size||mapped.size){
+    const refs=await guestReferences(src,[...pending.keys(),...mapped.keys()]);
+    for(const field of refs)conflict(users,'reference.'+field);
+    if(!refs.length)users.mapped+=pending.size;
   }
   for(const _ of contacts.local)conflict(archive_contacts,'missing_source');
   for(const {before,after} of contacts.changes){
@@ -187,11 +268,11 @@ async function plan(src:Db,dst:Db,mask:boolean){
   }
   await checkAddresses(src,dst,book,contacts,archive_contact_addresses);
   const conflicts=users.conflicts+archive_contacts.conflicts+archive_contact_addresses.conflicts;
-  return {report:{users,archive_contacts,archive_contact_addresses,conflicts},
+  return {pending,report:{users,archive_contacts,archive_contact_addresses,conflicts},
     changes:[...contacts.changes,...people.changes,...book.changes].filter(c=>!c.before||changed(c.before,c.after).length)};
 }
-async function audit(src:Db,dst:Db){
-  try{return (await plan(src,dst,true)).report}
+async function audit(src:Db,dst:Db,options:Options={}){
+  try{return (await plan(src,dst,true,options)).report}
   catch(error){
     // Do not pass PostgreSQL detail, parameters or query text to diagnostics.
     const code=error instanceof Error&&'code' in error?error.code:null;
@@ -202,7 +283,7 @@ async function audit(src:Db,dst:Db){
 
 // Caller owns both transactions, checks the snapshot bindings, and stops
 // application writes beforehand. Never commit or update a V1 connection.
-async function apply(src:Db,dst:Db){
+async function apply(src:Db,dst:Db,options:Options={}){
   await dst.query('SAVEPOINT customers_delta');
   try{
     await ledger.lock(dst);
@@ -214,7 +295,10 @@ async function apply(src:Db,dst:Db){
       AND c.relname IN ('users','archive_contacts','archive_contact_addresses')
       AND (c.relkind<>'r' OR c.relhasrules OR c.relhastriggers OR c.relhassubclass)`);
     check(unsafe.rowCount===0);
-    const {report,changes}=await plan(src,dst,false);
+    if(options.mapGuests===true){
+      await dst.query('LOCK TABLE v2.client_accounts,v2.desk_clients,v2.client_applications,v2.client_credentials IN SHARE ROW EXCLUSIVE MODE');
+    }
+    const {report,changes,pending}=await plan(src,dst,false,options);
     if(report.conflicts)throw Error('V2_CUSTOMERS_CONFLICT');
     for(const {table,before,after} of changes){
       const path='public.'+table;
@@ -227,6 +311,15 @@ async function apply(src:Db,dst:Db){
         before?[JSON.stringify(after),JSON.stringify(before),before[identity(table)]]:[JSON.stringify(after)]);
       check(result.rowCount===1&&result.rows[0]?.same);
     }
+    if(pending.size){
+      await dst.query(`CREATE TABLE IF NOT EXISTS v2.legacy_guest_ids(
+        legacy_id integer PRIMARY KEY CHECK(legacy_id>0),
+        user_id integer UNIQUE NOT NULL CHECK(user_id>legacy_id))`);
+      for(const [id,target] of pending)await dst.query(
+        'INSERT INTO v2.legacy_guest_ids(legacy_id,user_id) VALUES($1,$2)',[id,target]);
+      const saved=await guestIds(dst);
+      check(saved.size===report.users.mapped&&[...pending].every(([id,target])=>saved.get(id)===target));
+    }
     await dst.query('RELEASE SAVEPOINT customers_delta');
     return report;
   }catch(e){
@@ -235,6 +328,6 @@ async function apply(src:Db,dst:Db){
     throw Error(e instanceof Error&&e.message==='V2_CUSTOMERS_CONFLICT'?e.message:'V2_CUSTOMERS_INVALID');
   }
 }
-const api={audit,apply};
+const api={audit,apply,guestIds};
 export type Module=typeof api;
 module.exports=api;

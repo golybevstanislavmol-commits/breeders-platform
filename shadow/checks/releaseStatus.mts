@@ -77,7 +77,7 @@ try{
       stage='customers';
       try{
         const clients:import('../v2CustomersDelta.cts').Module=require('../v2CustomersDelta.cts');
-        console.log('Cutover customers '+JSON.stringify(await clients.audit(src,dst)));
+        console.log('Cutover customers '+JSON.stringify(await clients.audit(src,dst,{mapGuests:true})));
       }catch(e){
         console.error('Cutover customer audit incomplete '+(e&&typeof e==='object'&&'code' in e&&/^[0-9A-Z]{5}$/.test(String(e.code))?e.code:'validation'));
         process.exitCode=1;

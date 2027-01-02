@@ -20,7 +20,11 @@ try{
             o.created_at::date=DATE '2026-12-22',true,o.details->>'payment' in ('qr_cash','qr'),
             EXISTS(SELECT FROM public.order_payment_links l WHERE l.order_id=o.id)
             FROM public.orders o JOIN public.ut_orders u ON u.order_id=o.id)
-        SELECT CASE WHEN a.num ~ '^(00)?УТ-0*19428$' THEN a.num END AS matched_no,
+        SELECT CASE WHEN a.num ~ '^(00)?УТ-[0-9]{2,10}$' THEN a.num END AS matched_no,
+          (SELECT bool_or(b.phones && t.phones) FROM public.archive_orders b JOIN public.archive_orders t
+            ON t.num='00УТ-019428' WHERE b.ref::text=a.ref) same_contact,
+          (SELECT bool_or(nullif(trim(b.data->>'name'),'')=trim(t.data->>'name')) FROM public.archive_orders b JOIN public.archive_orders t
+            ON t.num='00УТ-019428' WHERE b.ref::text=a.ref) same_name,
           regexp_replace(a.num,'^.*[^0-9]','') ~ '^0*19428$' same_number,
           doc_amount,sp.total,sp.paid as credited,sp.due,sp.checked_at,sp.closed,sp.due=712800 due_matches,exact,dated,site,onsite,bank, sp.ref IS NOT NULL AS recorded, sp.state='paid' AS paid, sp.due=0 AS no_due,
           sp.total=712800 AS matched_total, sp.paid=712800 AS matched_paid,sp.stale,sp.reason IS NOT NULL AS review,

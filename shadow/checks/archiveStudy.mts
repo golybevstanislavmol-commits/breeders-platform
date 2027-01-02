@@ -19,14 +19,14 @@ const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'othe
 const mode=env.ARCHIVE_JOB;
 let stage='binding';
 try{
-  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild'].includes(mode!))throw Error();
+  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report'].includes(mode!))throw Error();
   const config={SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to,SHADOW_LIVE_PG_CA:env.V2_COMPARE_CA};
   if(target.mode(config)!=='copy')throw Error();
   const rows=await source.readOnly(to,env.V2_COMPARE_CA,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
     stage='projection';
-    const reuse=mode==='rebuild';
+    const reuse=mode!=='collect';
     return (await db.query<Row>(`SELECT a.ref,a.num,a.total,${facts.stamp} AS signature,
       to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS') AS ordered,
       cardinality(a.phones)=1 AND a.group_id IS NULL AND NOT (a.data->'service' ? a.phones[1]) AS single,
@@ -39,6 +39,8 @@ try{
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
   const stats={matched:0,conflict:0,address:0,ship:0,due:0,method:0,payment:0,unavailable:0};
+  const distribution:Record<string,number>={};
+  function count(k:string){distribution[k]=(distribution[k]||0)+1}
   stage='parse';
   for(const r of rows){
     const d=documents?.get(r.ref);
@@ -57,6 +59,25 @@ try{
       СпособДоставки:method,СпособДоставки25:carrier,ФормаОплаты:form,ТребуетсяДоставка:required,ДатаОтгрузки:ship});
     if(!r.single)result.city=result.street='';
     const {details,street,shipDate}=result;
+    if(mode==='report'){
+      count([method,carrier,required,!!street].join('/'));
+      if(!street&&r.single&&r.address){
+        count('rejected');
+        if(required===false)count('no-delivery');
+        const note=[r.note,r.delivery,r.extra].join(' ');
+        if(/наша машина/iu.test(note))count('courier');
+        if(/получател|для связи|получит(?:\s|:)|забер[еёу]/iu.test(note))count('recipient');
+        if(/самовыв|сдэк|пвз|терминал|сдек|почта россии|транспортная компания/iu.test(note))count('pickup');
+        if(archiveFacts({АдресДоставки:r.address}).street)count('cleanDirect');
+        if(archiveFacts({АдресДоставки:r.address,Комментарий:note}).street)count('addressWithNote');
+        if(/кв[ .]|этаж|подъезд|домофон/iu.test(r.address))count('unit');
+        if(/\(|\)/.test(r.address))count('brackets');
+        if(/[\r\n]/.test(r.address))count('multiline');
+        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(r.address))count('street');
+        if(/\d+[а-яё]?\s*$/iu.test(r.address))count('houseEnd');
+        if(/(?:^|[ ,])(?:г|город)[. ]/iu.test(r.address))count('city');
+      }
+    }
     if(street)stats.address++;
     if(shipDate)stats.ship++;
     if(details.method)stats.method++;
@@ -69,16 +90,17 @@ try{
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*0.9||out.length!==rows.length)throw Error();
   stage='publish';
-  await target.connect(config,async db=>{
+  if(mode==='report')console.log('Cutover detail '+JSON.stringify(distribution));
+  else await target.connect(config,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
     await facts.save(db,out);
   });
   stage='check';
-  const {orders}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
+  const {orders,customers}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
   for(const r of orders)if(wanted.includes(number(r.num))){
     console.log('Cutover sample '+JSON.stringify({order:number(r.num),single:!!r.primary&&!r.shared,
-      address:!!r.city&&!!r.street,ship:!!r.shipDate,...r.details}));
+      accounts:customers.filter(c=>c.phone===r.primary&&!c.guest).length,address:!!r.city&&!!r.street,ship:!!r.shipDate,...r.details}));
   }
-  console.log('Cutover archive '+JSON.stringify({mode,saved:out.length}));
+  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='report'?0:out.length}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

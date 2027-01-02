@@ -208,6 +208,7 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     return {redirect:link.form_url};
   }
   return {...(!existingOnly && {execute}),customer,summary:managed.summary,confirm:managed.confirm,
+    ...(managed.reconciliation && {settlement:managed.reconciliation.check}),
     resolveNumber:managed.resolveNumber,returnNumber:managed.returnNumber,preview:managed.preview,contents:managed.contents,
     tick:async()=>{if (ready(env)) await managed.tick();}};
 }

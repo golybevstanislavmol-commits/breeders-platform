@@ -50,6 +50,12 @@ async function panel(db,order,env,customer=false) {
 }
 
 function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify=notifyManagers,existingOnly=false}) {
+  const reconciliation=existingOnly && env.LL_PAYMENT_BRIDGE &&
+    require('./legacyRead.cts').reader({db,env,readState,readPayments});
+  const readOrder=async(c,id,lock)=>{
+    const o=await snapshot(c,id,lock);
+    return reconciliation ? reconciliation.project(o) : o;
+  };
   async function inspect(o) {
     check(ready(o),error);
     if (!await verify(o,o.job)) return null;
@@ -204,12 +210,14 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       await wait(1500);
       r=await readState(link);
     }
-    const before=await snapshot(db,link.order_id);
+    if (reconciliation && !link.closed_at && link.state==='pending')
+      await reconciliation.check(link.order_id,true,r);
+    const before=await readOrder(db,link.order_id);
     const preflight=opening && enabled(env) && !link.closed_at && r.registered && ready(before) &&
       sameOrder(before,link) && !link.invalidated_at && !link.failed_at && link.expires_at>Date.now();
     const fresh=preflight ? await inspect(before) : undefined;
     const result=await tx(async c=>{
-      const o=await snapshot(c,link.order_id,true);
+      const o=await readOrder(c,link.order_id,true);
       const rows=await ledger(c,link.order_id);
       const l=rows.find(t=>t.code===link.code);
       check(o && l && !l.refused && l.bank_id===link.bank_id && l.state===link.state &&
@@ -296,7 +304,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
     return sync(l,{opening});
   }
   async function describe(id,code,{preview=false,confirmed}={}) {
-    const o=await snapshot(db,id);
+    const o=await readOrder(db,id);
     const rows=await ledger(db,id), l=rows.at(-1);
     check(o && l?.public_code===code && l.page_ref===ref(o.job?.ref));
     if (preview) check(l.by_number && o.details.sberNumberLink===true && o.details.payment==='online');
@@ -353,7 +361,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
     check(o && o.payment_choice==null && l?.public_code===code && !l.method_changed && ticket(env,l,{total:Number(l.total_kopecks),paid:Number(l.credit_kopecks),due:Number(l.amount_kopecks)})===proof,error);
     const result=await refresh(id,true);
     return tx(async c=>{
-      const currentOrder=await snapshot(c,id,true);
+      const currentOrder=await readOrder(c,id,true);
       const all=await ledger(c,id), active=all.at(-1);
       const b=balance(currentOrder,all);
       if (stateFor(currentOrder,active,b,env)==='paid') return {paid:true};
@@ -438,7 +446,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       catch { console.warn('sber orders awaiting verification',row.id); }
     }
   }
-  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,returnNumber,preview,contents};
+  return {sync,refresh,issue,tick,summary,confirm,resolveNumber,returnNumber,preview,contents,reconciliation};
 }
 
 async function callback(token,db,env=process.env) {

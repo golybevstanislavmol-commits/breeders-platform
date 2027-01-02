@@ -78,7 +78,7 @@ function paymentApp(payments = existingPayments()) {
   require('./src/payments/orderLinkView').publicRoutes(app,payments);
   app.use((_req: Request,res: Response) => finish(res,404));
   app.use((_err: unknown,_req: Request,res: Response,_next: Next) => finish(res,400));
-  return app as Handler;
+  return Object.assign(app as Handler,{settlement:payments.settlement});
 }
 
 function forward(req: Request,res: Response,host: string,health: boolean,dial: Dial) {
@@ -128,6 +128,11 @@ function gateway(mode: string | undefined, dial: Dial = http.request, legacy?: H
   return http.createServer({requireHostHeader:true}, (req,res)=>{
     const url = req.url || '';
     const host = req.headers.host?.toLowerCase() || '';
+    if(url.startsWith('/internal/settlement/')){
+      const check=(payments as Handler & {settlement?:unknown}).settlement;
+      if(mode!=='live'||!check)return finish(res,404);
+      return require('./src/payments/legacyRead.cts').handle(req,res,check,process.env.LL_PAYMENT_BRIDGE);
+    }
     const get = req.method==='GET', post = req.method==='POST';
     if (!get && !post && req.method!=='HEAD') return finish(res,405);
     if (!/^\/(?!\/)/.test(url) || /[\\#]/.test(url) || req.headers.upgrade ||

@@ -38,12 +38,12 @@ function contacts(d:Details):Contact[]{
 // purchasing role, current epoch, pending identity cases and retired phones.
 // For V2 accounts its decision is a verified application bound to this phone.
 // For imported accounts insist on an explicit primary phone verification.
-async function eligibleBuyer(db:Db,uid:number|null,d:Details):Promise<boolean>{
+async function buyerCheck(db:Db,uid:number|null,d:Details){
   const [to]=contacts(d);
-  if(!to||!uid||!Number.isSafeInteger(uid)||!shopper(d.kind))return false;
+  if(!to||!uid||!Number.isSafeInteger(uid)||!shopper(d.kind))return 'contact';
   const buyer=await access.validateBuyer(db,uid,d.kind);
-  if(!buyer||buyer.id!==uid||buyer.phone!==to.phone)return false;
-  const result=await single<{ok:boolean}>(db,`SELECT
+  if(!buyer||buyer.id!==uid||buyer.phone!==to.phone)return 'account';
+  const result=await single<{clear:boolean;verified:boolean}>(db,`SELECT
     NOT EXISTS(SELECT FROM v2.disabled_trial_clients WHERE user_id=$1 OR phone=$2)
     AND NOT EXISTS(SELECT FROM v2.access_reviews WHERE phone=$2 OR subject='u'||$1::integer)
     AND (SELECT result FROM public.analytics_actions WHERE subject='u'||$1::integer ORDER BY id DESC LIMIT 1)
@@ -51,11 +51,14 @@ async function eligibleBuyer(db:Db,uid:number|null,d:Details):Promise<boolean>{
     AND NOT EXISTS(SELECT FROM public.users WHERE id<>$1 AND phone IN ($2,substr($2,2)))
     AND NOT EXISTS(SELECT FROM public.verified_phones WHERE (phone=$2 OR (uid=$1 AND main))
       AND (phone<>$2 OR uid<>$1 OR NOT main))
-    AND ($3::boolean OR (
-      EXISTS(SELECT FROM public.verified_phones WHERE uid=$1 AND phone=$2 AND main)
-      AND NOT EXISTS(SELECT FROM v2.client_accounts WHERE phone=$2 OR id=$1)
-    )) AS ok`,[uid,to.phone,!!buyer.decision]);
-  return result?.ok===true;
+    AND ($3::boolean OR NOT EXISTS(SELECT FROM v2.client_accounts WHERE phone=$2 OR id=$1)) AS clear,
+    ($3::boolean OR EXISTS(SELECT FROM public.verified_phones WHERE uid=$1 AND phone=$2 AND main))
+      AS verified`,[uid,to.phone,!!buyer.decision]);
+  if(!result?.clear)return 'review';
+  return result.verified===true?'ok':'unverified';
+}
+async function eligibleBuyer(db:Db,uid:number|null,d:Details):Promise<boolean>{
+  return await buyerCheck(db,uid,d)==='ok';
 }
 
 async function install(db:Db){
@@ -121,6 +124,6 @@ async function send(db:Db,env:Env,input:Input,request:typeof fetch=globalThis.fe
   if(!accepted)throw error(502,'СМСЦ не подтвердил отправку ссылки. Проверьте получение перед повтором.');
   return 'СМСЦ принял СМС со ссылкой на оплату · '+to.label;
 }
-const api={install,contacts,eligibleBuyer,send,enabled};
+const api={install,contacts,buyerCheck,eligibleBuyer,send,enabled};
 export type Module=typeof api;
 module.exports=api;

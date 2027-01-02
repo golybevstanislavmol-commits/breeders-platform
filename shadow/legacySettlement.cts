@@ -10,7 +10,7 @@ const {transaction}:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {validSettlement}=require('../src/onec/paymentRead');
 type Data={id:number;revision:number;digest:string;timestamp:number;bank:string;total:number;paid:number;due:number;
  state:string;closed:boolean;expires:number;url?:string};
-type Context={data:Data;details:Row;canSend:boolean;actor:number};
+type Context={data:Data;details:Row;canSend:boolean;actor:number;smsStatus?:string};
 function validUrl(value:unknown,id:string){
  const prefix='https://'+productionHost;
  return typeof value==='string'&&/^[1-9]\d{0,9}$/.test(id)&&(value===prefix+'/p/'+id||
@@ -55,7 +55,18 @@ async function read(row:Row,total:number,env:Env,force=false,request:typeof fetc
 }
 function buyer(row:Row){
  const d=row.order.details,phone=normalize(d.for_other?d.buyer?.phone:d.phone);
- return {buyer_phone:phone&&phone===normalize(row.related?.buyer?.phone)?phone:null,kind:d.kind||'breeder'};
+ return {buyer_phone:phone&&phone===normalize(row.related?.buyer?.phone)?phone:null,kind:d.kind};
+}
+async function recipient(db:Db,row:Row,env:Env,data:Data){
+ const details=buyer(row);
+ if(!data.url||!sms.enabled(env))return {details,smsStatus:'off'};
+ // Early orders did not record the purchasing role. Use the active
+ // approved account and revalidate that same role again at send time.
+ if(!details.kind&&details.buyer_phone){
+  const record=await require('./liveAccess.cts').lookup(db,{id:row.order.user_id},{lock:true});
+  details.kind=record?.identity?.role;
+ }
+ return {details,smsStatus:await sms.buyerCheck(db,row.order.user_id,details)};
 }
 async function context(db:Db,env:Env,scope:Scope,row:Row,entry:Row,force=false):Promise<Context|undefined>{
  if(!existingAttempt(row,entry.total)||!production(env)||scope.admin||scope.customer)return;
@@ -68,9 +79,8 @@ async function context(db:Db,env:Env,scope:Scope,row:Row,entry:Row,force=false):
  if(!actor)return;
  const data=await read(row,entry.total,env,force);
  if(!data||actor!==await permitted())return;
- const details=buyer(row);
- const canSend=!!data.url&&sms.enabled(env)&&await sms.eligibleBuyer(db,row.order.user_id,details);
- return {data,details,canSend,actor};
+ const {details,smsStatus}=await transaction(db,()=>recipient(db,row,env,data));
+ return {data,details,canSend:smsStatus==='ok',smsStatus,actor};
 }
 function project(row:Row,d:Data){
  const p={ref:row.related.ut.ref.toLowerCase(),state:d.state,total:d.total,paid:d.paid,due:d.due,
@@ -96,14 +106,15 @@ function watch(history:HistoryService,env:Env,connect:Connect){
       +new Date(row.related.payments[0].expires_at)<Date.now()-86400000))continue;
    const data=binding?await read(row,total,env):undefined;
    if(audit){
-    const eligible=data?.url&&sms.enabled(env)&&await connect(db=>
-      sms.eligibleBuyer(db,row.order.user_id,buyer(row))).catch(()=>false);
+    const status=data?.url&&await connect(db=>transaction(db,async()=>
+      (await recipient(db,row,env,data)).smsStatus)).catch(()=>'check_error');
     const summary=require('./staffOrder.mts').project(entry);
     console.log('Payment status '+JSON.stringify({order:Number(row.id),bound:!!binding,
       displayed:summary.pay,consistent:summary.paymentSummary?.paid===data?.paid&&!!data,
       linkCount:row.related?.payments?.length,ambiguous:row.related?.page?.ut_ambiguous,
       archive:row.related?.payment?.state,match:!!data&&data.total===total,
-      state:data?.state,bank:data?.bank,verified:!!data,link:!!data?.url,sms:!!eligible,
+      state:data?.state,bank:data?.bank,verified:!!data,link:!!data?.url,sms:status==='ok',smsStatus:status,
+      guest:!!row.related?.buyer?.desk_guest,kindSaved:!!row.order.details.kind,
       contact:!!buyer(row).buyer_phone,configured:sms.enabled(env)}));
    }
   }

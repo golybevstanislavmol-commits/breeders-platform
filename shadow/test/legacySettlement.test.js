@@ -103,6 +103,7 @@ test('Нет действий с оплатой при конфликте, во�
   assert.doesNotMatch(panel({...paid,canSend:true,data:{...paid.data,url:'https://'+productionHost+'/p/70'}}).content,
     /Открыть оплату|Копировать ссылку|СМС со ссылкой/);
   assert.doesNotMatch(panel({...x,canSend:false}).content,/СМС со ссылкой/);
+  assert.match(panel({...x,canSend:false,smsStatus:'unverified'}).content,/подтвердить основной номер покупателя/);
   assert.equal(legacy.buyer({...x.row,related:{buyer:{phone:phone(9)}}}).buyer_phone,null);
 });
 
@@ -139,6 +140,15 @@ test('Платёж по импортированному заказу прове
   const context=await get(scopes[2]);
   assert.equal(context.actor,2);
   assert.equal(context.canSend,true);
+  assert.equal(context.smsStatus,'ok');
+  delete row.order.details.kind;
+  assert.equal((await get(scopes[2])).canSend,true);
+  row.order.details.kind='owner';
+  assert.equal((await get(scopes[2])).smsStatus,'account');
+  row.order.details.kind='breeder';
+  await db.query('DELETE FROM public.verified_phones WHERE uid=4');
+  assert.equal((await get(scopes[2])).smsStatus,'unverified');
+  await db.query("INSERT INTO verified_phones(phone,uid,main) VALUES($1,4,true)",[phone(4)]);
   assert.equal((await get(scopes[1])).actor,1);
   const proof=/name="proof" value="([a-f0-9]{64})"/.exec(panel({...x,...context}).content)[1];
   const requests=[];

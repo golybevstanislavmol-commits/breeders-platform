@@ -55,7 +55,11 @@ function imported(row:Row,total:number,token:string,enabled:boolean,message?:str
     data?.bank==='paid'&&data.state==='unpaid'?waiting:
     data&&(data.state==='paid'||data.state==='extra')?'Повторная оплата не требуется.':
     data?.bank==='paid'&&data.state==='partial'?description.review:
-    url?'':binding?.paid&&!confirmedCapture(row,total)?description.review:
+    url?(context?.canSend?'':context?.smsStatus==='unverified'?
+      'Для отправки СМС нужно подтвердить основной номер покупателя. Ссылку можно скопировать.':
+      context?.smsStatus==='off'?'Отправка СМС недоступна. Ссылку можно скопировать.':
+      'Не удалось подтвердить получателя СМС. Проверьте основной номер в карточке клиента.'):
+    binding?.paid&&!confirmedCapture(row,total)?description.review:
     binding?.paid&&!reflected(row,total)?waiting:
     binding&&!binding.paid?'Ссылка недоступна до сверки. Не запрашивайте оплату повторно.':'';
   const sync=!!binding&&enabled;

@@ -1,7 +1,8 @@
 'use strict';
 import type { Db } from './v2Types.cts';
 
-const {projection}:import('./v2Import.cts').Module=require('./v2Import.cts');
+const {projection,quote}:import('./v2Import.cts').Module=require('./v2Import.cts');
+const ledger:import('./v2Ledger.cts').Module=require('./v2Ledger.cts');
 const {tables}:import('./v2Tables.cts').Module=require('./v2Tables.cts');
 const {normalize}:typeof import('./phoneRules.mts')=require('./phoneRules.mts');
 type Table='users'|'archive_contacts'|'archive_contact_addresses';
@@ -20,14 +21,15 @@ const changed=(a:Row,b:Row)=>Object.keys(a).filter(k=>a[k]!==b[k]);
 
 // Use the original import projection only on V1. V2 can contain local changes
 // and has ordinary indexes, so never assume that an id is unique there.
-async function compare(src:Db,dst:Db,name:Table,s:Stats){
+async function compare(src:Db,dst:Db,name:Table,s:Stats,mask=false){
   const spec=tables[name],key=identity(name);
   const left=await projection(src,name,spec,()=>{});
   const right=await projection(dst,name,spec,()=>{},false);
   check(left&&right&&left.defs.join()===right.defs.join());
   async function read(db:Db,sql:string){
     const result=new Map<number,Row>();
-    for(const {value} of (await db.query<{value:Row}>(`SELECT to_jsonb(r) AS value FROM (${sql}) r`)).rows){
+    const record=mask?`to_jsonb(r)||jsonb_build_object('password_hash',sha256(convert_to(password_hash,'UTF8')))`:'to_jsonb(r)';
+    for(const {value} of (await db.query<{value:Row}>(`SELECT ${record} AS value FROM (${sql}) r`)).rows){
       const id=value[key];
       check(typeof id==='number'&&Number.isSafeInteger(id)&&id>0);
       if(result.has(id))conflict(s,'duplicate_key');
@@ -66,7 +68,14 @@ function occupied(rows:Map<number,Row>,value:Row){
 
 // V2 reserves ids in the same number space as V1. Never merge by a name
 // or a phone, nor let an imported password mask a V2 account or reset.
-async function checkUser(dst:Db,u:Row){
+type Iam={retired:boolean;cases:boolean};
+async function optionalTables(db:Db){
+  const {rows:[mode]}=await db.query<Iam>(`SELECT to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
+    to_regclass('public.iam_identity_cases') IS NOT NULL AS cases`);
+  check(mode);
+  return mode;
+}
+async function checkUser(dst:Db,u:Row,iam:Iam){
   const {rows:[row]}=await dst.query<{taken:boolean}>(`SELECT EXISTS(
     SELECT FROM v2.client_accounts WHERE id=$1 OR phone=$2
     UNION ALL SELECT FROM v2.desk_clients WHERE id=$1 OR phone=$2
@@ -75,8 +84,8 @@ async function checkUser(dst:Db,u:Row){
     UNION ALL SELECT FROM v2.access_reviews WHERE phone=$2
     UNION ALL SELECT FROM v2.staff_contact_numbers WHERE phone=$2
     UNION ALL SELECT FROM public.verified_phones WHERE uid<>$1 AND phone=$2
-    UNION ALL SELECT FROM public.iam_retired_phones WHERE phone=$2
-    UNION ALL SELECT FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$2 OR old_phone=$2)
+    ${iam.retired?'UNION ALL SELECT FROM public.iam_retired_phones WHERE phone=$2':''}
+    ${iam.cases?'UNION ALL SELECT FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$2 OR old_phone=$2)':''}
   ) AS taken`,[u.id,canonical(u)]);
   return row?.taken!==false;
 }
@@ -105,9 +114,11 @@ async function checkAddresses(src:Db,rows:Compared,contacts:Compared,s:Stats){
     projected.set(Number(after.source_order_id),after);
   }
   const ids=[...projected.keys()];
-  const sources=await src.query<{id:number;phone:string;hash:string}>(`SELECT id,phones[1] AS phone,
+  const sources=await src.query<{id:number;phone:string;hash:string}>(`WITH selected AS MATERIALIZED (
+    SELECT id,phones,data FROM (${selection.sql}) o WHERE id=ANY($1::int[]) AND cardinality(phones)=1)
+    SELECT id,phones[1] AS phone,
     md5(jsonb_build_array(data->>'address',data->>'note',data->>'delivery',data->>'extra')::text) AS hash
-    FROM (${selection.sql}) o WHERE id=ANY($1::int[]) AND cardinality(phones)=1 AND NOT (data ? 'redacted')`,[ids]);
+    FROM selected WHERE NOT (data ? 'redacted')`,[ids]);
   const orders=new Map(sources.rows.map(row=>[row.id,row]));
   const seen=new Set<string>();
   for(const [id,a] of projected){
@@ -120,13 +131,15 @@ async function checkAddresses(src:Db,rows:Compared,contacts:Compared,s:Stats){
   }
 }
 
-async function plan(src:Db,dst:Db){
+async function plan(src:Db,dst:Db,mask:boolean){
   check(src!==dst);
   const {rows:[mode]}=await src.query(`SELECT current_setting('transaction_read_only') AS ro,
     current_setting('transaction_isolation') AS isolation`);
   check(mode?.ro==='on'&&mode.isolation==='repeatable read');
+  const iam=await optionalTables(src),copied=await optionalTables(dst);
+  check(iam.retired===copied.retired&&iam.cases===copied.cases);
   const users=stats(),archive_contacts=stats(),archive_contact_addresses=stats();
-  const people=await compare(src,dst,'users',users);
+  const people=await compare(src,dst,'users',users,mask);
   const contacts=await compare(src,dst,'archive_contacts',archive_contacts);
   const book=await compare(src,dst,'archive_contact_addresses',archive_contact_addresses);
   for(const row of people.local)if(row.source!=='staff-v2')conflict(users,'missing_source');
@@ -140,7 +153,7 @@ async function plan(src:Db,dst:Db){
       mergeKennel(before,after,users);
     }else{
       if(after.role!=='breeder'||after.is_admin||after.staff_login||!canonical(after))conflict(users,'role');
-      if(occupied(people.current,after)||occupied(people.incoming,after)||await checkUser(dst,after))
+      if(occupied(people.current,after)||occupied(people.incoming,after)||await checkUser(dst,after,iam))
         conflict(users,'account');
       if(after.desk_contact_id&&contacts.incoming.get(Number(after.desk_contact_id))?.phone!==canonical(after))
         conflict(users,'contact_id');
@@ -159,7 +172,8 @@ async function plan(src:Db,dst:Db){
     changes:[...contacts.changes,...people.changes,...book.changes].filter(c=>!c.before||changed(c.before,c.after).length)};
 }
 async function audit(src:Db,dst:Db){
-  return (await plan(src,dst)).report;
+  try{return (await plan(src,dst,true)).report}
+  catch{throw Error('V2_CUSTOMERS_INVALID')}
 }
 
 // Caller owns both transactions, checks the snapshot bindings, and stops
@@ -167,12 +181,21 @@ async function audit(src:Db,dst:Db){
 async function apply(src:Db,dst:Db){
   await dst.query('SAVEPOINT customers_delta');
   try{
-    const {report,changes}=await plan(src,dst);
+    await ledger.lock(dst);
+    const state=await ledger.status(dst);
+    check(!state.activated&&state.consistent&&!state.lastId);
+    await dst.query('SELECT pg_advisory_xact_lock(915345, 2)');
+    await dst.query('LOCK TABLE public.users,public.archive_contacts,public.archive_contact_addresses IN SHARE ROW EXCLUSIVE MODE');
+    const unsafe=await dst.query(`SELECT FROM pg_catalog.pg_class c WHERE c.relnamespace='public'::regnamespace
+      AND c.relname IN ('users','archive_contacts','archive_contact_addresses')
+      AND (c.relkind<>'r' OR c.relhasrules OR c.relhastriggers OR c.relhassubclass)`);
+    check(unsafe.rowCount===0);
+    const {report,changes}=await plan(src,dst,false);
     if(report.conflicts)throw Error('V2_CUSTOMERS_CONFLICT');
     for(const {table,before,after} of changes){
       const path='public.'+table;
       const data=`jsonb_populate_record(NULL::${path},$1::jsonb)`;
-      const names=Object.keys(after).map(k=>'"'+k+'"').join(',');
+      const names=Object.keys(after).map(quote).join(',');
       const result=await dst.query<{same:boolean}>(before?
         `UPDATE ${path} t SET (${names})=(SELECT ${names} FROM ${data})
           WHERE t.${identity(table)}=$3 AND to_jsonb(t)=$2::jsonb RETURNING to_jsonb(t)=$1::jsonb AS same`:
@@ -184,6 +207,7 @@ async function apply(src:Db,dst:Db){
     return report;
   }catch(e){
     await dst.query('ROLLBACK TO SAVEPOINT customers_delta');
+    await dst.query('RELEASE SAVEPOINT customers_delta');
     throw Error(e instanceof Error&&e.message==='V2_CUSTOMERS_CONFLICT'?e.message:'V2_CUSTOMERS_INVALID');
   }
 }

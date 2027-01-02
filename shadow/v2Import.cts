@@ -60,6 +60,17 @@ async function table(src:Db,dst:Db,name:string,spec:Table,step:Step){
   const {path,names,defs,sql}=selected;
   step(name+'.create');
   await dst.query(`CREATE TABLE ${path} (${defs.join(',')})`);
+  const count=await copyRows(src,dst,sql,path,name,step);
+  step(name+'.index');
+  for(const index of spec.indexes||[]){
+    if(index.every(k=>names.includes(k)))await dst.query(`CREATE INDEX ON ${path} (${index.map(quote).join(',')})`);
+  }
+  await dst.query('ANALYZE '+path);
+  if(String(count)!==(await dst.query('SELECT count(*)::text AS n FROM '+path)).rows[0]!.n)throw Error('count');
+  return count;
+}
+// Also used to stage a validated delta inside a destination transaction.
+async function copyRows(src:Db,dst:Db,sql:string,path:string,name:string,step:Step){
   step(name+'.select');
   await src.query(`DECLARE v2_batch NO SCROLL CURSOR FOR SELECT to_jsonb(chosen)::text AS row FROM (${sql}) chosen`);
   let count=0;
@@ -77,12 +88,6 @@ async function table(src:Db,dst:Db,name:string,spec:Table,step:Step){
     count+=rows.length;
   }
   await src.query('CLOSE v2_batch');
-  step(name+'.index');
-  for(const index of spec.indexes||[]){
-    if(index.every(k=>names.includes(k)))await dst.query(`CREATE INDEX ON ${path} (${index.map(quote).join(',')})`);
-  }
-  await dst.query('ANALYZE '+path);
-  if(String(count)!==(await dst.query('SELECT count(*)::text AS n FROM '+path)).rows[0]!.n)throw Error('count');
   return count;
 }
 async function copyOnce(dst:Db,{origin,destination,read,tables,step=()=>{},install}:Copy){
@@ -171,6 +176,6 @@ async function run(env:Env,transfer:Transfer={}){
     return false;
   }
 }
-const api={run,copyOnce,projection};
+const api={run,copyOnce,projection,copyRows,quote};
 export type Module=typeof api;
 module.exports=api;

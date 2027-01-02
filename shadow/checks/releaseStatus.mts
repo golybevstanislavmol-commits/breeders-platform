@@ -36,6 +36,25 @@ try{
         (SELECT count(*)::int FROM v2.bank_payments) AS payments,
         (SELECT count(*)::int FROM v2.onec_documents) AS documents`);
       console.log('Cutover queues '+JSON.stringify({legacy:stats,v2:work}));
+      const jobs=await src.query(`SELECT
+        CASE WHEN state IN ('working','queued','synced','error','stopped','draft','cancelled','review','done') THEN state ELSE 'other' END AS state,
+        CASE WHEN job->>'action' IN ('poll','create','edit','payment','cancel','update','recoverDivision','post') THEN job->>'action' ELSE 'other' END AS action,
+        count(*)::int AS n, count(*) FILTER(WHERE job->>'ref' IS NOT NULL)::int AS linked,
+        count(*) FILTER(WHERE job->>'attempted'='true')::int AS attempted,
+        count(*) FILTER(WHERE job->>'orderCheckpoint' IS NOT NULL OR job->>'invoiceStep' IS NOT NULL)::int AS checkpoints,
+        count(*) FILTER(WHERE updated_at>now()-interval '10 minutes')::int AS updated
+        FROM public.ut_orders GROUP BY 1,2 ORDER BY 1,2`);
+      for(const job of jobs.rows)console.log('Cutover legacy '+JSON.stringify(job));
+      const security=await dst.query(`SELECT
+        to_regclass('public.iam_retired_phones') IS NOT NULL AS retired,
+        to_regclass('public.iam_identity_cases') IS NOT NULL AS cases,
+        to_regclass('v2.client_accounts') IS NOT NULL AS accounts,
+        to_regclass('v2.desk_clients') IS NOT NULL AS desk,
+        to_regclass('v2.client_credentials') IS NOT NULL AS credentials,
+        to_regclass('v2.client_applications') IS NOT NULL AS applications,
+        to_regclass('v2.access_reviews') IS NOT NULL AS reviews,
+        to_regclass('v2.staff_contact_numbers') IS NOT NULL AS staff`);
+      console.log('Cutover access '+JSON.stringify(security.rows[0]));
       for(const name of ['users','orders','archive_contacts','archive_orders'] as const){
         stage=name;
         const a=await projection(src,name,tables[name],()=>{});

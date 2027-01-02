@@ -108,6 +108,93 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
       assert.equal(failed.stdout,'');
       assert.doesNotMatch(failed.stderr,/ll_import_|postgres:|127[.]0[.]0[.]1/);
     });
+    await t.test('Дозагрузка V1 сохраняет изменения V2, не удаляет данные и не повторяет запись',async()=>{
+      const {apply}=require('../v2Delta.cts');
+      const [db,url]=await create();
+      const binding={origin:sourceId(from),destination:sourceId(url)};
+      const start=async()=>{
+        await src.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        await db.query('BEGIN');
+      };
+      const done=async()=>{
+        await src.query('ROLLBACK');
+        await db.query('ROLLBACK');
+      };
+      await src.query(`INSERT INTO order_payment_links(order_id,actor,code,bank_number,edit_revision,amount_kopecks,expires_at,form_url)
+          VALUES (1,1,'private','KM-000001',0,100,now(),'https://secret.invalid');
+        INSERT INTO archive_orders(id,ref,num,ordered,posted,status,total,currency,phones,data)
+          VALUES(1,gen_random_uuid(),'001',now(),true,'Закрыт',10,'RUB',ARRAY['+79000000001'],'{}')`);
+      await db.query("SET search_path=pg_catalog");
+      await copyOnce(db,{...input,...binding});
+      await db.query(`ALTER TABLE public.orders DROP COLUMN payment_choice;
+        UPDATE public.users SET name='Оставить';
+        INSERT INTO public.settings(key,value) VALUES('custom','Оставить')`);
+      await src.query(`INSERT INTO orders(user_id,items,address,total,payment_choice)
+          VALUES(1,'[]','Новая, 3',25,'{"token":"private"}');
+        UPDATE orders SET comment='Изменён' WHERE id=2;
+        INSERT INTO order_events(order_id,actor,status) VALUES(1,1,'confirmed');
+        INSERT INTO ut_orders(order_id,state,job) VALUES(1,'queued','{"number":"1","secret":"private"}');
+        UPDATE order_payment_links SET closed_at=clock_timestamp() WHERE order_id=1;
+        INSERT INTO order_payment_pages(order_id,code,ut_ref) VALUES(1,'private',gen_random_uuid());
+        UPDATE archive_orders SET posted=false WHERE id=1;
+        INSERT INTO onec_series(id,label,expiry) VALUES(gen_random_uuid(),'A',current_date);
+        INSERT INTO onec_series_stock(item,variant,warehouse,lots,checked_at)
+          VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'{}',now());`);
+      // Failures roll back the entire delta even if the caller keeps its
+      // outer transaction open to inspect previous work.
+      const blocked=async(sql,reason)=>{
+        await start();
+        await db.query(sql);
+        await assert.rejects(apply(src,db,binding),reason);
+        assert.equal((await db.query('SELECT count(*) AS n FROM public.ut_orders')).rows[0].n,'0');
+        assert.equal((await db.query("SELECT 1 FROM pg_attribute WHERE attrelid='public.orders'::regclass AND attname='payment_choice' AND NOT attisdropped")).rowCount,0);
+        await done();
+      };
+      await assert.rejects(apply(src,db,binding),/guard/);
+      await db.query('BEGIN');
+      await assert.rejects(apply(src,db,binding),/guard/);
+      await db.query('ROLLBACK');
+      await start();
+      await assert.rejects(apply(src,db,{...binding,origin:'0'.repeat(64)}),/guard/);
+      await done();
+      await blocked("UPDATE public.users SET phone='+79000000002'",/buyers/);
+      await blocked("INSERT INTO public.orders(id) VALUES(555)",/merge.orders/);
+      await blocked("UPDATE public.archive_orders SET ref=gen_random_uuid()",/merge.archive_orders/);
+      await blocked("UPDATE public.order_payment_links SET order_id=2",/merge.order_payment_links/);
+      await blocked("INSERT INTO public.order_payment_links SELECT * FROM public.order_payment_links",/merge.order_payment_links/);
+      await blocked("INSERT INTO public.onec_series_stock(item,variant,warehouse) VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid())",/merge.onec_series_stock/);
+      await blocked("UPDATE v2.order_cutover SET imported_through=203,last_id=203,confirmed_at=now()",/guard/);
+      await blocked(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
+        acting,user_id,kind,items,details,goods_cents,total_cents)
+        VALUES(204,'KM-000204',gen_random_uuid(),repeat('0',64),'shop',1,'breeder',false,1,'breeder','[{}]','{}',100,100)`,/guard/);
+      await src.query(`INSERT INTO products(brand,name,price,sku,onec_units,search_doc)
+          SELECT 'Brand','Item',123.45,'L-'||n,6,to_tsvector('simple','sample')
+          FROM generate_series(1,11000) n;`);
+      await start();
+      const result=await apply(src,db,binding);
+      assert.equal(result.lastKM,'KM-000204');
+      assert.deepEqual(result.tables.orders,{count:204,inserted:1,updated:1,addedColumns:['payment_choice']});
+      assert.equal(result.tables.products.inserted,11000);
+      assert.equal(result.tables.order_payment_links.updated,1);
+      assert.equal(result.tables.order_payment_pages.inserted,1);
+      assert.equal(result.tables.archive_orders.updated,1);
+      assert.doesNotMatch(JSON.stringify(result),/secret|private|79000000001/);
+      await db.query('COMMIT');
+      await src.query('ROLLBACK');
+      await start();
+      const again=await apply(src,db,binding);
+      for(const changes of Object.values(again.tables)){
+        assert.equal(changes.inserted+changes.updated,0);
+        assert.deepEqual(changes.addedColumns,[]);
+      }
+      assert.equal((await db.query("SELECT name FROM public.users WHERE id=1")).rows[0].name,'Оставить');
+      assert.equal((await db.query("SELECT value FROM public.settings WHERE key='custom'")).rows[0].value,'Оставить');
+      assert.equal((await db.query("SELECT payment_choice FROM public.orders WHERE id=204")).rows[0].payment_choice,true);
+      assert.deepEqual((await db.query("SELECT job FROM public.ut_orders")).rows[0].job,{number:'1'});
+      assert.equal((await db.query('SELECT count(*) AS n FROM v2.queue')).rows[0].n,'0');
+      assert.equal((await ledger.status(db)).activated,false);
+      await done();
+    });
   }finally{
     for(const db of clients)await db.end();
     for(const name of names)await setup.query('DROP DATABASE '+name);

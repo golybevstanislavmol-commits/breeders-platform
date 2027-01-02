@@ -29,7 +29,7 @@ type Order = MoneyOrder & Address & {
   onec_manager_id?: number | null; onec_manager_ref?: string | null;
 };
 type Archive = Order & {
-  num?: string; primary?: string; phones?: readonly string[]; name?: string; kennel?: string;
+  num?: string; shipDate?: string; primary?: string; phones?: readonly string[]; name?: string; kennel?: string;
   warehouse?: string; managerId?: number | null; managerRef?: string | null; payment?: { state?: string };
 };
 type StoredAmount = MoneyOrder['total'];
@@ -50,7 +50,7 @@ export type Entry = {
   uid?: number | null; contact?: Client | null; row?: Row; order?: Archive;
   manager?: string; managerRef?: string | null; managerPending?: boolean;
   statusLabel?: string; exchangeState?: string; paymentReason?: string;
-  duplicate?: boolean; needsReview?: boolean; decided?: boolean;
+  duplicate?: boolean; needsReview?: boolean; decided?: boolean; archiveDestination?: boolean;
 };
 const { currentBalance, invoiceReason }: {
   currentBalance(row: Row): boolean;
@@ -141,6 +141,8 @@ function receiving(e: Entry, hidden?: boolean) {
   pickup && d.point && stores.includes(d.point) && d.point].map(trim).find(v => v && !guid(v));
   const warehouse: string = warehouseLabel(raw || '');
   const due = [d.date, o.deliveryDate, ut?.deliveryDate].find(validDay) || '';
+  const ship = e.origin === 'archive' && e.order?.shipDate;
+  const shipDate = !due && ship && validDay(ship) && ship > '0001-01-01' ? ship : '';
   const requested = !!due && d.requestedDate === true;
   const addr = d.addr || d;
   const join = (city: unknown, line: unknown) => [toHouse(city), toHouse(line)].filter(Boolean).join(', ');
@@ -150,10 +152,11 @@ function receiving(e: Entry, hidden?: boolean) {
     const where = join(point.city, point.address);
     address = [place && !norm(where).includes(norm(place)) ? place : '', where].filter(Boolean).join(' · ');
   } else if (!hidden) {
-    address = e.origin === 'archive' ? join(o.city, o.street) :
+    address = e.origin === 'archive' ?
+      (e.archiveDestination && !e.needsReview && !e.duplicate && o.street ? join(o.city, o.street) : '') :
       (addr.street && join(addr.city, addr.street)) || toHouse(o.address) || toHouse(d.address) || toHouse(ut?.deliveryAddress);
   }
-  return { method, warehouse, due, requested, address };
+  return { method, warehouse, due, shipDate, requested, address };
 }
 
 const paidStates = { paid: 'Оплачен', unpaid: 'Не оплачен', partial: 'Частично оплачен', extra: 'Переплата', review: 'На проверке' };
@@ -211,7 +214,7 @@ function attention(e: Entry, p: Review, admin: boolean) {
   if (admin && ut?.shipment?.uncertain) return 'Сверить отгрузку';
   if (order?.series_alert && (order.status === 'new' || order.status === 'confirmed') && (!ut?.state || ut.state === 'synced')) return 'Проверить серию';
   if (order?.delivery_status === 'failed') return 'Проверить доставку';
-  if (p.method === 'Курьер' && !p.due) return 'Назначить дату';
+  if (e.origin !== 'archive' && p.method === 'Курьер' && !p.due) return 'Назначить дату';
   if (p.requested) return 'Согласовать дату';
   if (p.provisional) return 'Уточнить доставку';
   if (e.exchangeState === 'held') return 'Проверить заказ';
@@ -221,7 +224,7 @@ function attention(e: Entry, p: Review, admin: boolean) {
 
 const searchInfo = new WeakMap<object, Person>();
 export function project(e: Entry, index?: Index) {
-  const who = person(e, index), o = e.row?.order, d = o?.details || {}, assignee = assignedOrder(index, e);
+  const who = person(e, index), o = e.row?.order, d = o?.details || e.order?.details || {}, assignee = assignedOrder(index, e);
   const provisional = e.pricing ? d.feeCents == null : e.origin === 'v2' ? d.feeCents === null : !!o && !!amounts(o)?.provisional;
   const payLabel = trim(d.paymentLabel) || trim(paymentLabel(d)) || 'Не указан';
   const p = {

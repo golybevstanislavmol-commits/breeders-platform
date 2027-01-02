@@ -257,7 +257,8 @@ test('Клиент получает сумму и цену из истории. 
   assert.equal(p.reorder[0].p.id,21);
   assert.equal(p.reorder[0].p.price,55.99);
   assert.equal(p.reorder[0].qty,2);
-  assert.doesNotMatch(JSON.stringify(p),/private|Примерная|Зимина|7900000|bbbbbbbb/);
+  assert.equal(p.address,'Тула, Примерная, 5');
+  assert.doesNotMatch(JSON.stringify(p),/private|Зимина|7900000|bbbbbbbb/);
   assert.deepEqual(purchases(v,12,snapshot),[]);
   snapshot.stale=true;
   assert.deepEqual(purchases(v,11,snapshot)[0].reorder,[]);
@@ -455,4 +456,17 @@ test('Автоматическая привязка гостю не открыв
   assert.deepEqual(refs(conflict,10),['100']);
   assert.deepEqual(purchaseRefs(conflict,11),[]);
   assert.equal(conflict.byId.get('a1').needsReview,true);
+});
+
+test('Вручную подтверждённая история не раскрывает адрес получателя, другого владельца или общего телефона',()=>{
+  for(const doc of [archive(1,{phones:[phone,other],shared:true}),archive(1,{primary:null}),
+    archive(1,{phones:[other],primary:other}),archive(1,{phones:[alternate],primary:alternate})]){
+    const f=fixture([doc]);
+    const index=apply(f,'a1','order',11);
+    const orders=purchases(index,11,null);
+    assert.equal(orders.length,1);
+    assert.equal(orders[0].address,'');
+    assert.equal(require('../staffOrder.mts').project(index.byId.get('a1'),index).address,'');
+    assert.equal(index.list('Примерная',1,'archive').total,0);
+  }
 });

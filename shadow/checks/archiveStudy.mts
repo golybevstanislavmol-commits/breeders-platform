@@ -60,22 +60,23 @@ try{
     if(!r.single)result.city=result.street='';
     const {details,street,shipDate}=result;
     if(mode==='report'){
-      count([method,carrier,required,!!street].join('/'));
-      if(!street&&r.single&&r.address){
-        count('rejected');
-        if(required===false)count('no-delivery');
-        const note=[r.note,r.delivery,r.extra].join(' ');
-        if(/наша машина/iu.test(note))count('courier');
-        if(/получател|для связи|получит(?:\s|:)|забер[еёу]/iu.test(note))count('recipient');
-        if(/самовыв|сдэк|пвз|терминал|сдек|почта россии|транспортная компания/iu.test(note))count('pickup');
-        if(archiveFacts({АдресДоставки:r.address}).street)count('cleanDirect');
-        if(archiveFacts({АдресДоставки:r.address,Комментарий:note}).street)count('addressWithNote');
-        if(/кв[ .]|этаж|подъезд|домофон/iu.test(r.address))count('unit');
-        if(/\(|\)/.test(r.address))count('brackets');
-        if(/[\r\n]/.test(r.address))count('multiline');
-        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(r.address))count('street');
-        if(/\d+[а-яё]?\s*$/iu.test(r.address))count('houseEnd');
-        if(/(?:^|[ ,])(?:г|город)[. ]/iu.test(r.address))count('city');
+      if(!street&&r.single&&r.address&&method!=='Самовывоз'){
+        const note=[r.note,r.delivery,r.extra].join('\n');
+        const address=r.address;
+        const data={АдресДоставки:address,Комментарий:note};
+        const courier=/^наша машина(?:[ .!]|$)/imu.test(note);
+        if(courier)count('courier');
+        if(method==='ДоКлиента'&&required===false&&courier)count('oldCourier');
+        if(archiveFacts(data).street)count('skipped');
+        if(archiveFacts({АдресДоставки:address}).street)count('clean');
+        if(require('../addressRules.mts').parse(address))count('strict');
+        if(require('../../scripts/archive-addresses.js').orderAddress({address}))count('legacy');
+        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(address))count('street');
+        if(/^(?:г\.? ?|город )?[а-яё-]{2,},/iu.test(address))count('town');
+        if(/(?:^|[ ,])(?:область|обл|район|р-н|г\.о|МО|ЛО)[., ]/iu.test(address))count('region');
+        if(/(?:^|[ ,])(?:дом|д)\.? ?\d+/iu.test(address))count('d');
+        if(/^[а-яё0-9 ,./-]+$/iu.test(address))count('formatted');
+        if(/(?:^|[ ,])(?:ул(?:ица)?|пер|улица|проспект|шоссе)[., ]/iu.test(note))count('streetInNote');
       }
     }
     if(street)stats.address++;
@@ -97,10 +98,22 @@ try{
     await facts.save(db,out);
   });
   stage='check';
-  const {orders,customers}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
-  for(const r of orders)if(wanted.includes(number(r.num))){
-    console.log('Cutover sample '+JSON.stringify({order:number(r.num),single:!!r.primary&&!r.shared,
-      accounts:customers.filter(c=>c.phone===r.primary&&!c.guest).length,address:!!r.city&&!!r.street,ship:!!r.shipDate,...r.details}));
+  const generation=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
+  const site:import('../source.cts').Projection[]=[];
+  stage='list';
+  await source.scan(to,page=>{site.push(...page)},{ca:env.V2_COMPARE_CA,independent:true});
+  const {compile,purchases}=require('../history.cts');
+  const index=compile(generation,{profiles:new Map(),currentOrders:()=>site,get:(id:string)=>site.find(x=>x.id===id)});
+  stage='render';
+  const view=require('../customerHistory.cts');
+  for(const r of generation.orders)if(wanted.includes(number(r.num))){
+    const e=index.byId.get('a'+r.id);
+    const record=e?.uid&&purchases(index,e.uid,null,true).find((v:{ref:string})=>v.ref===e.ref);
+    const session={readOnly:true,purchases:record?[record]:[]};
+    const test=(body:string)=>!!record?.address&&body.includes(record.address)&&body.includes('Отгрузка')&&body.includes('QR или наличные')&&body.includes('Курьер');
+    console.log('Cutover sample '+JSON.stringify({order:number(r.num),assigned:!!e?.uid,same:e?.uid===index.byId.get('119')?.uid,
+      owner:e?.archiveDestination,visible:!!record,linkedGuest:!!index.cards.get(e?.uid)?.guest,review:e?.needsReview,
+      list:!!record&&test(view.view(session,'breeder',null,false).content),card:!!record&&test(view.card(session,record,'breeder',null).content)}));
   }
   console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='report'?0:out.length}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

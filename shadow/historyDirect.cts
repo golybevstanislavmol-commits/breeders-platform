@@ -24,11 +24,14 @@ const {phoneMatches}=require('../src/onec/retail');
 const {patterns,labels}=require('../src/onec/commentStats');
 const {commentKennels}=require('./kennelName.mts');
 const {recipientOnly}: import('./historySource.cts').HistorySource=require('./historySource.cts');
-const {parse}=require('./addressRules.mts');
+const {archiveFacts,cleanArchiveText}:typeof import('./archiveFacts.mts')=require('./archiveFacts.mts');
 const warehouseLabel=require('../src/warehouseLabel');
 
 const orders='Document_ЗаказКлиента';
 const head='Ref_Key,DataVersion,Date,Posted,DeletionMark,Партнер_Key,Контрагент_Key,НомерПоДаннымКлиента,Менеджер_Key';
+// Include the small delivery and payment fields in the existing header pass.
+// Requiring the same DataVersion below keeps the six-document body under 2 KB.
+const headersWithTerms=head+',СпособДоставки,СпособДоставки25,ТребуетсяДоставка,ФормаОплаты,ДатаОтгрузки';
 const body=head+',Number,Статус,СуммаДокумента,Валюта_Key,Склад_Key,Комментарий,АдресДоставки,ДополнительнаяИнформацияПоДоставке,ДополнительнаяИнформация,Товары';
 const entities=new Set([orders,'Catalog_Партнеры','Catalog_Контрагенты','Catalog_Номенклатура',
   'Catalog_Склады','Catalog_Валюты','Catalog_Пользователи']);
@@ -84,18 +87,6 @@ function date(raw: string){
   const ms=Date.parse(/[Z+-][\d:]*$/.test(raw.slice(19))?raw:raw+'+03:00');
   return local(ms)+'+03:00';
 }
-function clean(s: string | undefined){
-  if(!s||s.length>200||/[\p{Cc}<>@=:]|(?:\d[ ().-]*){9}|телефон|курьер|получатель|домофон|парол|доступ|код\b|код\s|подъезд|token|secret|password|www\./iu.test(s)||
-    !phoneMatches(s).next().done)return '';
-  return text(s,200);
-}
-function streetToHouse(street: string){
-  // The shared parser removes structured unit fields, but an unrecognised
-  // delivery note may remain after the house. Keep no free-form suffix.
-  const parts=street?.split(/\s*,\s*/)||[];
-  const house=parts.findIndex((p: string)=>/^(?:д(?:ом)?\.?\s*|№\s*)?\d+[а-яёa-z]?(?:[/-]\d+[а-яёa-z]?)?(?:\s*(?:к(?:орп(?:ус)?)?|стр(?:оение)?)\.?\s*\d+[а-яёa-z]?)*$/iu.test(p));
-  return house>0?clean(parts.slice(0,house+1).join(', ')):'';
-}
 function project(r: Row){
   const fields=[r.Комментарий,r.АдресДоставки,r.ДополнительнаяИнформацияПоДоставке,r.ДополнительнаяИнформация]
     .map(v=>typeof v==='string'?v.trim():'');
@@ -105,21 +96,23 @@ function project(r: Row){
     all.add(phone);
     if(labels.service.test(s.slice(Math.max(0,m.index-55),m.index)))service.add(phone);
   }
-  const [note,address]=fields as [string,string,...string[]];
-  const parsed=all.size===1&&address.length<=500&&parse(address);
+  const note=fields[0]!;
+  const deliveryOnly=all.size===1&&recipientOnly(fields,[...all][0]!);
+  const destination=all.size===1&&!deliveryOnly&&!service.size;
+  const {city,street,details,shipDate}=archiveFacts(r);
   const lines=r.Товары?.results??r.Товары;
   check(numeric(r.СуммаДокумента)!=null&&text(r.Number)&&Array.isArray(lines)&&lines.length<=2000&&
     !r['Товары@odata.nextLink']&&!r['Товары@odata.nextLinkUrl']&&!r.Товары?.__next);
   const key=ref(r.Ref_Key);
   // Negative, stable temporary ID. Durable decisions use the original UUID.
   const id=-1-parseInt(createHash('sha256').update(key).digest('hex').slice(0,13),16);
-  return {version:r.DataVersion,all:[...all],service,deliveryOnly:all.size===1&&recipientOnly(fields,[...all][0]!),
+  return {version:r.DataVersion,all:[...all],service,deliveryOnly,
     store:ref(r.Склад_Key),currency:ref(r.Валюта_Key),
     order:{id,ref:key,num:text(r.Number),posted:true,date:date(r.Date),status:text(r.Статус),total:numeric(r.СуммаДокумента),
       shared:all.size>1,payment:null,name:text(note.match(patterns.patronymic)?.[0]||note.match(patterns.probableName)?.[0]),
       kennelLabels:commentKennels(note),
-      kennel:clean(note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]),
-      city:clean(parsed?.city),street:streetToHouse(parsed?.street),
+      kennel:cleanArchiveText(note.match(/(?:питомник[ау]?|kennel|cattery)\s*[:=-]?\s*[«"“„]([^»"”\n]{2,70})[»"”]/iu)?.[1]),
+      city:destination?city:'',street:destination?street:'',details,shipDate,
       lines:lines.map((l: Row)=>({ref:ref(l.Номенклатура_Key),packRef:ref(l.Упаковка_Key),variantRef:ref(l.Характеристика_Key),
         qty:numeric(l.Количество),pack:numeric(l.КоличествоУпаковок),price:numeric(l.Цена),amount:numeric(l.Сумма),
         vatTotal:numeric(l.СуммаСНДС),manual:numeric(l.СуммаРучнойСкидки),
@@ -193,8 +186,8 @@ async function load(env: NodeJS.ProcessEnv,now: number,report: SourceReport,prev
     if(when>=oldest&&when<start&&!archived.has(key)&&!report.blockedRefs.has(key))start=when;
   }
   const where=scope.where+" and Date ge datetime'"+start+"' and Date le datetime'"+end+"'";
-  const headers=await get(orders,head,where,501,'Date desc,Ref_Key');
-  const recent=new Map<string,string | null>(),docs=new Map<string,DirectOrder>(),pending=new Map<string,string>();
+  const headers=await get(orders,headersWithTerms,where,501,'Date desc,Ref_Key');
+  const recent=new Map<string,string | null>(),docs=new Map<string,DirectOrder>(),pending=new Map<string,Row>();
   if(headers.length===501)run.issue='headers';
   for(const r of headers){
     const key=ref(r.Ref_Key);
@@ -214,7 +207,7 @@ async function load(env: NodeJS.ProcessEnv,now: number,report: SourceReport,prev
     if(when<base&&!prior)continue;
     if(prior&&r.DataVersion&&r.DataVersion===prior.version&&prior.order.date.slice(0,19)===when){
       if(permitted(prior,report,known))docs.set(key,prior);
-    }else pending.set(key,r.DataVersion);
+    }else pending.set(key,r);
   }
   // No per-order fan-out. A failed batch is never replaced with stale data.
   run.stage='orders';
@@ -227,11 +220,14 @@ async function load(env: NodeJS.ProcessEnv,now: number,report: SourceReport,prev
     for(const r of rows){
       const key=ref(r.Ref_Key);
       check(batch.includes(key)&&!docs.has(key));
-      if(!scope.accept(r)||pending.get(key)!==r.DataVersion||recent.get(key)!==ref(r.Менеджер_Key)){
+      const header=pending.get(key);
+      if(!header?.DataVersion||!scope.accept(r)||header.DataVersion!==r.DataVersion||
+        header.Date!==r.Date||recent.get(key)!==ref(r.Менеджер_Key)){
         run.issue||='orders';continue;
       }
       try{
-        const doc=project(r);
+        const {СпособДоставки,СпособДоставки25,ТребуетсяДоставка,ФормаОплаты,ДатаОтгрузки}=header;
+        const doc=project({...r,СпособДоставки,СпособДоставки25,ТребуетсяДоставка,ФормаОплаты,ДатаОтгрузки});
         if(doc.order.date.slice(0,19)>=start&&doc.order.date.slice(0,19)<=end&&permitted(doc,report,known))docs.set(key,doc);
       }catch{run.issue||='orders'}
     }

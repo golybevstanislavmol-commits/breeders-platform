@@ -172,3 +172,55 @@ test('Сверка учитывает ревизию, устаревание, о
   r.related.payment.edit_revision=1;
   assert.equal(result().pay,'На проверке');
 });
+
+test('Заказы из архива и текущие документы 1С показывают доставку и оплату одинаково обеим сторонам',()=>{
+  const {purchases}=require('../history.cts');
+  const {orderProps}=require('../staffView.cts');
+  const cards=require('../orderCard.cts');
+  for(const id of [91,-91])for(const role of ['breeder','owner']){
+    const o=archive({id,city:'Тула',street:'Мира, 10, кв. 9, домофон 12',warehouse:'Варшавка',
+      details:{method:'courier',date:'2026-04-26',paymentLabel:'СБП'},shipDate:'2026-04-25',payment:{state:'paid'}});
+    const index=snapshot([],[o],[{...buyer,role}]);
+    const entry=index.visible[0],p=project(entry,index),[order]=purchases(index,buyer.id,null);
+    for(const projection of [p,order]){
+      assert.equal(projection.due,'2026-04-26');
+      assert.equal(projection.shipDate,'');
+      assert.equal(projection.address,'Тула, Мира, 10');
+      const list=orderProps(projection,{shopper:projection===order});
+      assert.equal(list.receive,'Курьер · 26.04.2026');
+      assert.equal(list.payMethod,'СБП');
+      assert.equal(list.pay,'Оплачен');
+    }
+    for(const html of [cards.render(p,{staff:true}).content,cards.purchase(order,{kind:role}).content]){
+      assert.match(html,/Дата получения[\s\S]*26\.04\.2026/);
+      assert.match(html,/Способ оплаты[\s\S]*СБП/);
+      assert.match(html,/Тула, Мира, 10/);
+      assert.doesNotMatch(html,/Отгрузка|25\.04\.2026|домофон|Химки/);
+    }
+  }
+});
+
+test('Отгрузка без даты получения не заменяет её, отсутствующий способ оплаты не скрывает статус',()=>{
+  const {purchases}=require('../history.cts');
+  const {orderProps}=require('../staffView.cts');
+  const cards=require('../orderCard.cts');
+  const index=snapshot([],[archive({shipDate:'2026-04-25',payment:{state:'partial'},warehouse:'Варшавка'})]);
+  const p=project(index.visible[0],index),[order]=purchases(index,buyer.id,null);
+  for(const projection of [p,order]){
+    const row=orderProps(projection,{shopper:projection===order});
+    assert.equal(row.receive,'Отгрузка 25.04.2026');
+    assert.equal(row.address,'');
+    assert.equal(row.payMethod,'');
+    assert.equal(row.pay,'Частично оплачен');
+    assert.equal(projection.due,'');
+  }
+  for(const html of [cards.render(p,{staff:true}).content,cards.purchase(order,{kind:'breeder'}).content]){
+    assert.match(html,/Отгрузка[\s\S]*25\.04\.2026/);
+    assert.doesNotMatch(html,/Дата получения|<dt>Адрес<\/dt>/);
+  }
+  const pickup=snapshot([],[archive({shipDate:'0001-01-01',warehouse:'Варшавка',details:{method:'pickup'}})]);
+  const r=project(pickup.visible[0],pickup);
+  assert.equal(r.method,'Самовывоз');
+  assert.equal(r.shipDate,'');
+  assert.equal(r.address,'');
+});

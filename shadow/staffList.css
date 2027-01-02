@@ -148,7 +148,7 @@ html:has(.sl-dialog[open]){overflow:hidden}
  .sl-row .sl-warning{grid-area:alert;background:#fff4e6;border-radius:7px;padding:5px 8px;justify-self:start;margin:0}
  .sl-pay{grid-area:pay;color:var(--grey);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
  .sl-pay small{margin:0;font-size:13px}
- .sl-pay small:before,.sl-phone small:before{content:'·';margin-right:6px;color:var(--grey)}
+ .sl-pay span+small:before,.sl-phone small:before{content:'·';margin-right:6px;color:var(--grey)}
  .sl-name a,.sl-id a{font-size:15px}
  .sl-row .sl-kennel{font-size:13px}
  .sl-clients{grid-template-columns:1fr auto;grid-template-areas:'name add' 'phone phone' 'manager manager' 'last sales'}

@@ -66,7 +66,7 @@ export function StaffOrderRow({ row, paths }: { row: OrderRow; paths: Icons }) {
       ? <><span>{row.ownerOnly ? 'Ответственный за клиента' : 'Менеджер заказа'} · </span>{row.manager}</>
       : <span className="sl-no-manager">Не указан</span>}</div>}
     <div className="sl-pay">
-      <span title={row.payLabel}>{row.payMethod}</span>
+      {row.payMethod && <span title={row.payLabel}>{row.payMethod}</span>}
       {row.pay && <small className={row.pay === 'Оплачен' ? 'sl-paid' : ''}>{row.pay}</small>}
     </div>
     <div className="sl-price">{row.amount}{row.amountNote && <small>{row.amountNote}</small>}</div>

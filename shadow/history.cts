@@ -11,7 +11,7 @@ type OrderEntry = {
   managerRef:string | null; manager:string; sale:boolean; duplicate?:string;
 };
 type ArchiveEntry = OrderEntry & {
-  origin:'archive'; id:string; group:string; order:Row; row?:never; statusLabel:string; single:boolean;
+  origin:'archive'; id:string; group:string; order:Row; archiveDestination:boolean; row?:never; statusLabel:string; single:boolean;
   override:boolean; choice:unknown; automatic:boolean; needsReview:boolean; decided:boolean;
 };
 type HistoryEntry = ArchiveEntry | (OrderEntry & {origin:'site'; row:Row; order?:never; managerPending:boolean});
@@ -190,8 +190,11 @@ function compile(data: Generation,store: Store,profiles=store.profiles){
     const automatic=!choice&&!conflict&&hits?.size===1;
     const uid=automatic?hits!.values().next().value!.id:valid&&chosen?chosen.id:null;
     const needsReview=!valid&&!automatic&&!!(choice||!phone||conflict);
+    // A manual link can establish order visibility without establishing
+    // that the recipient's address belongs to the chosen customer.
+    const archiveDestination=!!phone&&!conflict&&!needsReview&&(!uid||cards.get(uid)?.phone===phone);
     const statusLabel=statusOf(o),total=rubles(o.currency)?cents(o.total):null;
-    const entry: ArchiveEntry={origin:'archive',ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
+    const entry: ArchiveEntry={origin:'archive',archiveDestination,ref:o.id<0?'d'+(-o.id):'a'+o.id,number:o.num,order:o,lines:o.lines,date:o.date,
       manager:who,managerRef:managerKey(o.managerRef),total,statusLabel,sale:o.posted&&total!=null&&total>0&&statusLabel!=='Отменён',
       id,group,single,override:!!override,choice,uid,automatic,needsReview,decided:!!valid||automatic};
     // Same basket on the same day is evidence for review, never a document link.
@@ -301,7 +304,8 @@ function compile(data: Generation,store: Store,profiles=store.profiles){
       const phones=[...o?.phones||[],...u?phoneSet(u):[],...b&&!b.stopped&&!b.unavailable?
         [b.phone,d?.buyer_phone,d?.buyer?.phone,d?.phone,d?.recipientPhone]:[]];
       if(phone)return phones.some(p=>normalize(p)===phone);
-      const values=[...numbers,...phones,u&&names(u),o?.name,o?.kennel,o?.city,o?.street,o?.status,b?.name,r?.order?.status];
+      const values=[...numbers,...phones,u&&names(u),o?.name,o?.kennel,o?.status,b?.name,r?.order?.status];
+      if(e.origin==='archive'&&e.archiveDestination)values.push(o?.city,o?.street);
       if(b&&!b.stopped&&!b.unavailable)values.push(r!.order.address,d?.name,d?.recipientName);
       return word.split(' ').every(s=>values.some(x=>norm(x).includes(s)));
     });
@@ -314,11 +318,13 @@ function compile(data: Generation,store: Store,profiles=store.profiles){
 function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrder.mts').project(e)){
   // Only copy public display fields. The full staff projection also holds
   // contacts, internal references, comments and reconciliation data.
-  const {number,status,tone,active,due,requested,method,address,warehouse,payMethod,payLabel,pay,total,provisional}=display;
+  const {number,status,tone,active,due,shipDate,requested,method,address,warehouse,payMethod,payLabel,pay,total,provisional}=display;
   const d=e.row?.order?.details;
   // A historic telephone match can establish order ownership, not the
   // identity of a recipient. Keep their street out of the customer's view.
-  const ownAddress=d&&!d.for_other&&!d.recipientOther&&!d.recipientPhone;
+  const ownAddress=e.origin==='archive'?
+    e.archiveDestination&&e.uid&&!e.needsReview&&!e.duplicate:
+    d&&!d.for_other&&!d.recipientOther&&!d.recipientPhone;
   const source=e.origin==='v2'?e.lines.filter((l: Row)=>l.id&&l.packKey):e.lines;
   const order=project(e);
   const buyer=e.row?.related?.buyer;
@@ -329,7 +335,7 @@ function customerOrder(e: Row,match: Matcher | null,display=require('./staffOrde
   if(match?.product)order.items.forEach((item: Row,i: number)=>{
     item.photoId=match.product!(e.lines[i],e.origin==='archive')?.id??null;
   });
-  return {...order,displayNumber:number,statusLabel:status,total,provisional,tone,active,due,requested,method,
+  return {...order,displayNumber:number,statusLabel:status,total,provisional,tone,active,due,shipDate,requested,method,
     address:method==='Самовывоз'||ownAddress?address:'',warehouse,payMethod,payLabel,pay,
     reorder:match?match(source,null,e.origin==='archive'):[]};
 }

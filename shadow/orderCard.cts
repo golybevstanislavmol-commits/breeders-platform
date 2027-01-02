@@ -65,11 +65,12 @@ function render(p: Row,{title,kind,staff=false,admin=false,prior,snapshot,items=
   delivery=delivery.concat(fields.map<Field>(([label,value])=>[label,unique(value)]));
   if(staff&&!unavailable&&instructions)processing=[...processing,['Комментарий для 1С',unique(instructions.order)],
     ['Для доставки',unique(instructions.delivery)]];
-  const pickup=p.method==='Самовывоз',hasDelivery=!!(p.method||p.due||p.address||delivery.some(([,v])=>present(v)));
+  const pickup=p.method==='Самовывоз',hasDelivery=!!(p.method||p.due||p.shipDate||p.address||delivery.some(([,v])=>present(v)));
   const destination=pickup?'Пункт выдачи':'Адрес';
   const handling=staff&&details([['Склад',p.warehouse],[p.ownerOnly?'Ответственный за клиента':'Менеджер 1С',p.manager],...processing]);
   const buyer=staff&&details([['Покупатель',p.name],['Питомник',p.kennel&&p.kennel!==p.name?p.kennel:null],['Телефон',p.phone],...customer]);
-  const deliveryFields=details([[destination,p.address],[p.requested?'Желаемая дата · на согласовании':'Дата получения',day(p.due)],...delivery]);
+  const deliveryFields=details([[destination,p.address],[p.requested?'Желаемая дата · на согласовании':'Дата получения',day(p.due)],
+    ['Отгрузка',!p.due&&day(p.shipDate)],...delivery]);
   const total=p.pendingPrice?(p.total?'Товары с ценой':'Итого'):p.provisional?'Итого без доставки':'Итого';
   const shipping=p.provisional?'Не согласована. Уточнит менеджер':fee==null?null:fee?rub(fee):'Бесплатно';
   const change=require('./orderChangeView.cts');

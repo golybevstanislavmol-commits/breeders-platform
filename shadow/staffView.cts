@@ -17,13 +17,15 @@ function headers(kind: string,options: Row={}){
  return staffHeaders({kind,...options});
 }
 function orderProps(r: Row,{shopper=false,personal=false,repeat=null,snapshot}: { shopper?: boolean; personal?: boolean; repeat?: Row | null; snapshot?: Snapshot }={}){
- const receive=join([r.method,r.due?(r.requested?'На согласовании · ':'')+day(r.due):r.active||r.method?'Дата не указана':'']);
+ const receive=join([r.method,r.due?(r.requested?'На согласовании · ':'')+day(r.due):
+   r.shipDate?'Отгрузка '+day(r.shipDate):r.active||r.method?'Дата не указана':'']);
+ const noMethod=(r.origin==='archive'||r.entry?.origin==='archive')&&r.payMethod==='Не указан';
  const title=r.title||(r.number?'№ '+r.number:'Без номера');
  const amount=r.pendingPrice&&!r.total?'Цена уточняется':rub(r.total);
  const amountNote=r.pendingPrice?(r.total>0?'Товары с ценой':''):r.provisional?'Без доставки':'';
  // Only project fields that are visible to the current audience.
  const row={title,path:r.path,date:time(r.date),tone:r.tone,status:r.status,
-   receive,address:r.address,warehouse:r.warehouse,payLabel:r.payLabel,payMethod:r.payMethod,pay:r.pay,amount,amountNote};
+   receive,address:r.address,warehouse:r.warehouse,payLabel:noMethod?'':r.payLabel,payMethod:noMethod?'':r.payMethod,pay:r.pay,amount,amountNote};
  if(shopper)return {...row,shopper:true,repeat};
  const staff={...row,shopper:false,action:r.action,ownerOnly:r.ownerOnly,manager:r.manager};
  if(!personal)return {...staff,identity:identityProps(r,r.subject&&'/history/'+r.subject)};

@@ -119,6 +119,7 @@ test('Явный получатель без признака покупател
       assert.equal(o.shared,false);
       assert.deepEqual(o.phones,[customer]);
       assert.equal(o.primary,index<4?null:customer);
+      if(index<4)assert.deepEqual([o.city,o.street],['','']);
       assert.doesNotMatch(JSON.stringify(o),/получатель|контакт|покупатель|для связи|заказчик|private/iu);
     }
   }
@@ -152,6 +153,7 @@ test('Заказы сайта, чужой контрагент, снятие с 
   const shared=result.orders.find(o=>o.ref===other);
   assert.equal(shared.shared,true);assert.equal(shared.primary,null);
   assert.deepEqual(shared.phones,[customer]);
+  assert.deepEqual([shared.city,shared.street],['','']);
   assert.doesNotMatch(JSON.stringify(shared),/79000000011/);
 });
 
@@ -240,7 +242,7 @@ test('При наличии исключений новые номера жду�
 });
 
 test('Вложенное продолжение и изменённая между чтениями версия не публикуют неполный заказ',async t=>{
-  for(const update of [{'Товары@odata.nextLink':'https://example.invalid/no'}, {DataVersion:'other'}, {DeletionMark:true}]){
+  for(const update of [{'Товары@odata.nextLink':'https://example.invalid/no'}, {DataVersion:'other'}, {Date:'2026-01-02T01:00:01'}, {DeletionMark:true}]){
     const calls=fake(t,{respond:c=>c.fields.includes('Товары')?{body:{value:[{...base,...update}]}}:null});
     const result=await create(env,{clock:()=>now}).refresh(report());
     assert.equal(result.direct.count,0);
@@ -507,4 +509,22 @@ test('Приоритет свежих заказов сохраняется пр
   assert.equal(second.direct.managerCount,72);
   assert.equal(second.orders.length,72);
   assert.equal(checkTargets(calls,orders).length,2);
+});
+
+test('Получение и оплата из заголовка той же версии документа не требуют отдельного чтения',async t=>{
+  const fields={СпособДоставки:'',СпособДоставки25:'НашимиСилами',ТребуетсяДоставка:true,ФормаОплаты:'Наличная',ДатаОтгрузки:'2026-01-03T00:00:00'};
+  const calls=fake(t,{respond:c=>{
+    if(c.entity!=='Document_ЗаказКлиента'||c.fields==='Ref_Key,Менеджер_Key')return;
+    return {body:{value:[c.fields.includes('Товары')?base:{...base,...fields}]}};
+  }});
+  const result=await create(env,{clock:()=>now}).refresh(report());
+  const first=result.orders.find(o=>o.ref===fresh);
+  assert.deepEqual(first.details,{method:'courier',paymentLabel:'Наличная'});
+  assert.equal(first.shipDate,'2026-01-03');
+  assert.equal(first.payment,null);
+  assert.equal(calls.length,8);
+  const headers=calls.filter(c=>c.entity==='Document_ЗаказКлиента'&&c.top===501);
+  assert.equal(headers.length,1);
+  for(const key of Object.keys(fields))assert.ok(headers[0].fields.split(',').includes(key));
+  assert.ok(calls.every(c=>c.url.search.length<=2000));
 });

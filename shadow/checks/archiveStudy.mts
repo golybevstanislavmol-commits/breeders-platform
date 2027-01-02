@@ -11,13 +11,13 @@ const {validOnecForm}=require('../../src/paymentMethods.js');
 const env=process.env,from=env.V1_COMPARE_URL,to=env.V2_COMPARE_URL;
 const history:import('../historySource.cts').HistorySource=require('../historySource.cts');
 type Row={ref:string;num:string;ordered:string;total:string;single:boolean;signature:string;
-  note?:string;address?:string;delivery?:string;extra?:string;
+  city?:string;street?:string;receive?:string;payment?:string;note?:string;address?:string;delivery?:string;extra?:string;
   method?:string;form?:string;carrier?:string;required?:boolean;ship?:string};
 const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'other':'';
 const mode=env.ARCHIVE_JOB;
 let stage='binding';
 try{
-  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report'].includes(mode!))throw Error();
+  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report','patterns'].includes(mode!))throw Error();
   const config={SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to,SHADOW_LIVE_PG_CA:env.V2_COMPARE_CA};
   if(target.mode(config)!=='copy')throw Error();
   const rows=await source.readOnly(to,env.V2_COMPARE_CA,async db=>{
@@ -29,11 +29,12 @@ try{
       to_char(a.ordered,'YYYY-MM-DD"T"HH24:MI:SS') AS ordered,
       cardinality(a.phones)=1 AND a.group_id IS NULL AND NOT (a.data->'service' ? a.phones[1]) AS single,
       a.data->>'address' AS address,a.data->>'note' AS note,a.data->>'delivery' AS delivery,a.data->>'extra' AS extra
-      ${reuse?',f.method,f.form,f.carrier,f.required,f.ship':''}
+      ${reuse?',f.method,f.form,f.carrier,f.required,f.ship,f.receive,f.payment,f.city,f.street':''}
       FROM public.archive_orders a ${reuse?'LEFT JOIN v2.archive_order_facts f ON a.ref=f.ref AND f.signature='+facts.stamp:''}
       WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`)).rows;
   });
   if(!rows.length)throw Error();
+  if(mode==='patterns')(await import('./archivePatterns.mts')).describe(rows);
   stage='read';
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];
@@ -68,7 +69,7 @@ try{
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*(mode==='collect'?0.9:1)||out.length!==rows.length)throw Error();
   stage='publish';
-  if(mode!=='report')await target.connect(config,async db=>{
+  if(mode==='rebuild'||mode==='collect')await target.connect(config,async db=>{
     const m=await target.manifest(db);
     if(m.destination!==source.sourceId(to)||m.origin!==source.sourceId(from))throw Error();
     await facts.save(db,out);
@@ -76,7 +77,7 @@ try{
   stage='check';
   const {orders}=await history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
   const count=(fn:(order:typeof orders[number])=>boolean)=>orders.filter(fn).length;
-  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='report'?0:out.length,
+  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='rebuild'||mode==='collect'?out.length:0,
     visible:orders.length,address:count(r=>!!r.street&&!!r.city),ship:count(r=>!!r.shipDate),
     method:count(r=>!!r.details.method),payment:count(r=>!!r.details.paymentLabel)}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

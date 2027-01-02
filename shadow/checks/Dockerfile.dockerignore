@@ -20,3 +20,4 @@
 !shadow/*.mts
 !scripts
 !scripts/archive-addresses.js
+!shadow/checks/archivePatterns.mts

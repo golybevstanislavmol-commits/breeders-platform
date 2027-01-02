@@ -233,7 +233,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       const mismatch=!monitor && !active.closed_at && (!sameOrder(o,active) || o.job?.shipment?.paymentConflict===true ||
         latest && preflight && !fresh || b.bankPaid!==Number(active.credit_kopecks) ||
         b.utPaid>0 && !b.bankPaid && !b.ambiguous || updated.some(t=>['partial','refunded'].includes(t.state)));
-      if (mismatch) {
+      if (mismatch && !existingOnly) {
         await invalidate(c,o,active);
         if (!latest) await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[active.code]);
       }

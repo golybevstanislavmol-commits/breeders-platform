@@ -52,7 +52,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
  async function load(id:number,observed?:Bank){
   const o=await snapshot(db,id);
   const rows=await ledger(db,id),l=rows.at(-1);
-  if(!o||rows.length!==1||!l.managed||!l.bank_id||l.refused||l.failed_at||l.invalidated_at||
+  if(!o||rows.length!==1||!l.managed||!l.bank_id||l.refused||l.failed_at||
      !l.public_code||l.page_ref!==l.ut_ref||o.payment_choice!=null||!sameOrder(o,l)||
      !['pending','paid'].includes(l.state))return;
   const b=observed||await readState(l);
@@ -64,7 +64,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
   const entry:Entry={data,raw:keyFor(o)};
   let phase='balance';
   if(!p.closed&&p.due>0&&p.due===Number(l.amount_kopecks)&&p.paid===Number(l.credit_kopecks)&&
-     b.registered&&b.state==='pending'&&l.state==='pending'&&!l.closed_at&&l.expires_at>Date.now()&&
+     b.registered&&b.state==='pending'&&l.state==='pending'&&!l.closed_at&&!l.invalidated_at&&l.expires_at>Date.now()&&
      (!l.by_number||o.details.sberNumberLink===true)&&enabled(env)){
    phase='document';
    const job=await inspect(o).catch(()=>undefined);
@@ -81,7 +81,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
   if(Date.now()-data.timestamp>60000)return;
   const current=await snapshot(db,id),links=await ledger(db,id),link=links.at(-1);
   if(!current||keyFor(current)!==entry.raw||links.length!==1||link.bank_id!==l.bank_id||
-     link.code!==l.code||link.state!==l.state||link.invalidated_at||link.failed_at||link.refused||
+     link.code!==l.code||link.state!==l.state||!!link.invalidated_at!==!!l.invalidated_at||link.failed_at||link.refused||
      link.method_changed||link.form_url!==l.form_url||link.order_hash!==l.order_hash||
      link.public_code!==l.public_code||link.by_number!==l.by_number||
      digest(current,link)!==data.digest||+link.expires_at!==data.expires)return;

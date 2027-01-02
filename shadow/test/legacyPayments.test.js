@@ -64,6 +64,17 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Сверк
   const initial=await before();
   assert.deepEqual(await sync(),{pending:2,closed:0,paid:0,review:0});
   assert.deepEqual((await inspect())[0],[1,'Ожидается','Ожидается']);
+  // An accounting settlement on the old order can outlive its original
+  // summary. The acquiring attempt is still open and has no capture.
+  const page=async id=>(await dst.query('SELECT settled_revision AS r FROM public.order_payment_pages WHERE order_id=$1',[id])).rows[0].r;
+  await src.query(`UPDATE order_payment_checks SET state='review' WHERE order_id=2;
+    UPDATE order_payment_pages SET settled_revision=0 WHERE order_id=2;
+    UPDATE order_payment_links SET bank_checked_at=now() WHERE order_id=2`);
+  assert.deepEqual(await sync(),{pending:2,closed:0,paid:0,review:0});
+  assert.equal(await page(2),null);
+  assert.deepEqual((await inspect())[1],[2,'Ожидается','Ожидается']);
+  await src.query('UPDATE order_payment_pages SET settled_revision=1 WHERE order_id=2');
+  await assert.rejects(sync(),/conflict/);
   await src.query(`UPDATE order_payment_links SET bank_state='paid',paid_at=now(),closed_at=now(),bank_checked_at=now();
     UPDATE order_payment_checks SET state='paid';
     UPDATE order_payment_pages SET settled_revision=0;
@@ -73,13 +84,15 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Сверк
   await assert.rejects(sync(),/conflict/);
   assert.equal((await dst.query("SELECT count(*) AS n FROM public.order_payment_links WHERE bank_state='paid'")).rows[0].n,'0');
   await src.query(`UPDATE order_payment_links SET bank_state='pending',closed_at=NULL,paid_at=NULL,bank_checked_at=now() WHERE order_id=2;
-    UPDATE order_payment_checks SET state='pending' WHERE order_id=2;
-    UPDATE order_payment_pages SET settled_revision=NULL WHERE order_id=2`);
+    UPDATE order_payment_checks SET state='review' WHERE order_id=2`);
   assert.deepEqual(await sync(),{pending:1,closed:1,paid:1,review:0});
+  assert.equal(await page(2),null);
   assert.deepEqual((await inspect())[0],[1,'Оплачен','Оплачен']);
+  assert.deepEqual(await sync(),{pending:1,closed:0,paid:0,review:0});
   await src.query(`UPDATE order_payment_links SET bank_state='expired',closed_at=now(),bank_checked_at=now() WHERE order_id=2;
     UPDATE order_payment_checks SET state='expired' WHERE order_id=2`);
   assert.deepEqual(await sync(),{pending:0,closed:1,paid:0,review:0});
+  assert.equal(await page(2),null);
   assert.deepEqual(await inspect(),[[1,'Оплачен','Оплачен'],[2,'Срок оплаты истёк','Срок оплаты истёк'],[3,'Ожидается','Ожидается']]);
   // The full bank capture settles the customer-facing balance immediately.
   // Changes in the accounting ledger do not change a confirmed acquiring payment.
@@ -94,7 +107,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Сверк
   assert.deepEqual((await inspect())[0],[1,'Оплачен','Оплачен']);
   assert.equal(await before(),initial);
   assert.equal((await dst.query('SELECT count(*) AS n FROM v2.queue')).rows[0].n,'0');
-  assert.equal((await dst.query('SELECT settled_revision AS r FROM public.order_payment_pages WHERE order_id=1')).rows[0].r,0);
+  assert.equal(await page(1),0);
   const guard=t.mock.method(source,'readOnly',()=>assert.fail('Unexpected source connection'));
   assert.deepEqual(await sync(),{pending:0,closed:0,paid:0,review:0});
   assert.equal(guard.mock.callCount(),0);

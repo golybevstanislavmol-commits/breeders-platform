@@ -43,11 +43,54 @@ function unique(rows:Attempt[]){
   for(const row of rows)check(row.valid);
 }
 
-export async function inspectOpen(db:Db){
+async function openLinks(db:Db){
   const {rows}=await db.query<Attempt>(facts+` WHERE l.managed AND NOT l.refused
     AND l.bank_id IS NOT NULL AND l.closed_at IS NULL AND l.bank_state='pending'`);
   unique(rows);
-  return rows.length;
+  return rows;
+}
+
+export async function inspectOpen(db:Db){
+  return (await openLinks(db)).length;
+}
+
+// Read and validate the entire batch before applying any bank results.
+async function plan(dst:Db,from:string,ca?:string){
+  const open=await openLinks(dst);
+  const report={pending:open.length,closed:0,paid:0,review:0};
+  const updates:{row:Attempt;settle:boolean}[]=[];
+  if(!open.length)return {report,updates};
+  const rows=await source.readOnly(from,ca,async src=>
+    (await src.query<Attempt>(facts+' WHERE l.bank_id=ANY($1::uuid[])',[open.map(l=>l.bank_id)])).rows);
+  check(rows.length===open.length);
+  unique(rows);
+  const previous=new Map(open.map(row=>[row.bank_id,row]));
+  for(const row of rows){
+    const old=previous.get(row.bank_id);
+    check(old&&old.binding===row.binding&&old.paid===null&&old.refunded==='0'&&
+      (old.summary==='pending'||old.summary==='review'));
+    // V1 could mark the current order revision settled from its accounting
+    // balance while this bank attempt was still open. Never import that
+    // marker without a capture. A rollback or a different revision conflicts.
+    const settlementChanged=row.settled!==old.settled;
+    if(settlementChanged)check(row.settled===row.edit_revision&&(old.settled===null||row.bank_state==='paid'));
+    if(row.bank_state==='pending'){
+      check(!row.closed&&!row.paid&&row.refunded==='0'&&
+        (row.summary==='pending'||row.summary==='review'));
+      continue;
+    }
+    check(row.closed&&row.checked&&['paid','expired','reversed','partial','refunded'].includes(row.bank_state));
+    check(row.summary===row.bank_state||row.summary==='review');
+    if(row.bank_state==='paid')check(row.paid&&row.refunded==='0'&&
+      (row.summary!=='paid'||row.settled===row.edit_revision));
+    else if(row.bank_state==='expired')check(!row.paid&&row.refunded==='0');
+    updates.push({row,settle:settlementChanged&&row.bank_state==='paid'});
+    report.pending--;
+    report.closed++;
+    if(row.bank_state==='paid')report.paid++;
+    if(row.summary==='review')report.review++;
+  }
+  return {report,updates};
 }
 
 export async function reconcile(dst:Db,from:string,to:string,ca?:string){
@@ -65,47 +108,19 @@ export async function reconcile(dst:Db,from:string,to:string,ca?:string){
     // V2 orders, the number ledger and the online payment queue stay free.
     await dst.query(`LOCK TABLE public.order_payment_links,public.order_payment_checks,
       public.order_payment_pages IN SHARE ROW EXCLUSIVE MODE`);
-    const {rows:open}=await dst.query<Attempt>(facts+` WHERE l.managed AND NOT l.refused
-      AND l.bank_id IS NOT NULL AND l.closed_at IS NULL AND l.bank_state='pending'`);
-    unique(open);
-    const report={pending:open.length,closed:0,paid:0,review:0};
-    if(open.length){
-      const rows=await source.readOnly(from,ca,async src=>
-        (await src.query<Attempt>(facts+' WHERE l.bank_id=ANY($1::uuid[])',[open.map(l=>l.bank_id)])).rows);
-      check(rows.length===open.length);
-      unique(rows);
-      const previous=new Map(open.map(row=>[row.bank_id,row]));
-      for(const row of rows){
-        const old=previous.get(row.bank_id);
-        check(old&&old.binding===row.binding&&old.paid===null&&old.refunded==='0'&&
-          (old.summary==='pending'||old.summary==='review'));
-        if(row.bank_state==='pending'){
-          check(!row.closed&&!row.paid&&row.refunded==='0'&&row.settled===old.settled&&
-            (row.summary==='pending'||row.summary==='review'));
-          continue;
-        }
-        check(row.closed&&row.checked&&['paid','expired','reversed','partial','refunded'].includes(row.bank_state));
-        check(row.summary===row.bank_state||row.summary==='review');
-        check(row.settled===old.settled||row.bank_state==='paid'&&row.settled===row.edit_revision);
-        if(row.bank_state==='paid')check(row.paid&&row.refunded==='0'&&
-          (row.summary!=='paid'||row.settled===row.edit_revision));
-        else if(row.bank_state==='expired')check(!row.paid&&row.refunded==='0');
-        const key=[row.order_id,row.bank_id,row.bank_number];
-        check((await dst.query(`UPDATE public.order_payment_links SET bank_state=$4,bank_checked_at=$5,
-            paid_at=$6,closed_at=$7,refunded_kopecks=$8
-          WHERE order_id=$1 AND bank_id=$2 AND bank_number=$3 AND bank_state='pending'
-            AND closed_at IS NULL AND (bank_checked_at IS NULL OR bank_checked_at<$5)`,
-          [...key,row.bank_state,row.checked,row.paid,row.closed,row.refunded])).rowCount===1);
-        check((await dst.query(`UPDATE public.order_payment_checks SET state=$4
-          WHERE order_id=$1 AND bank_id=$2 AND bank_number=$3`,[...key,row.summary])).rowCount===1);
-        if(row.settled!==old.settled)
-          check((await dst.query('UPDATE public.order_payment_pages SET settled_revision=$2 WHERE order_id=$1',
-            [row.order_id,row.settled])).rowCount===1);
-        report.pending--;
-        report.closed++;
-        if(row.bank_state==='paid')report.paid++;
-        if(row.summary==='review')report.review++;
-      }
+    const {report,updates}=await plan(dst,from,ca);
+    for(const {row,settle} of updates){
+      const key=[row.order_id,row.bank_id,row.bank_number];
+      check((await dst.query(`UPDATE public.order_payment_links SET bank_state=$4,bank_checked_at=$5,
+          paid_at=$6,closed_at=$7,refunded_kopecks=$8
+        WHERE order_id=$1 AND bank_id=$2 AND bank_number=$3 AND bank_state='pending'
+          AND closed_at IS NULL AND (bank_checked_at IS NULL OR bank_checked_at<$5)`,
+        [...key,row.bank_state,row.checked,row.paid,row.closed,row.refunded])).rowCount===1);
+      check((await dst.query(`UPDATE public.order_payment_checks SET state=$4
+        WHERE order_id=$1 AND bank_id=$2 AND bank_number=$3`,[...key,row.summary])).rowCount===1);
+      if(settle)
+        check((await dst.query('UPDATE public.order_payment_pages SET settled_revision=$2 WHERE order_id=$1',
+          [row.order_id,row.settled])).rowCount===1);
     }
     const result=await dst.query('COMMIT');
     check('command' in result&&result.command==='COMMIT','commit');

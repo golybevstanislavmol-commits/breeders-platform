@@ -15,3 +15,4 @@
 !shadow/checks/mergeSnapshot.mts
 !shadow/checks/releaseReady.mts
 !shadow/checks/legacyPayments.mts
+!shadow/checks/releaseSites.mts

@@ -148,6 +148,9 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .order-card .oc-title{gap:6px}
  .order-card .oc-main-actions{gap:8px 14px}
 }
+/* The public payment panel stays narrow even on desktop. Keep the photo and title together. */
+.login>.order-card .products li{grid-template-columns:1fr auto;gap:6px 12px}
+.login>.order-card .products li>.oc-product{grid-column:1/-1}
 @media(max-width:560px){
  .order-card .products li{grid-template-columns:1fr auto;gap:6px 12px}
  .order-card .products li>.oc-product{grid-column:1/-1}

@@ -182,20 +182,7 @@ export function create({ file = ':memory:', request = fetch, clock = Date.now }:
 
   // Warm just the first screen and common phone sizes. An open catalogue
   // takes precedence over warming. Other packs are prepared on first use.
-  // Once per process, verify only the public catalogue covers used by the payment smoke test.
-  let sampled = false;
   async function warm(snapshot: Snapshot) {
-    if (!sampled && snapshot.readOnly && snapshot.products.length) {
-      sampled = true;
-      const rows = snapshot.products.filter(p => p.sku === '230360' || p.sku === '230339');
-      const samples = await Promise.all(rows.slice(0, 4).map(async p => {
-        const id = paymentKey(cover(p));
-        const photo = id && await thumbnail(snapshot, id);
-        return { sku: p.sku, id, bytes: photo ? photo.bytes.length : 0, cached: !!photo && photo.hit };
-      }));
-      console.log('Payment photo check ' + JSON.stringify({products:snapshot.products.length,
-        covers:snapshot.products.filter(p => !!cover(p)).length, samples}));
-    }
     const { list }: { list: Product[] } = require('./catalogSearch.cts').search(snapshot, 'breeder', {});
     for (const product of list.slice(0, 12)) {
       if (closed || pending.size >= 6) return;

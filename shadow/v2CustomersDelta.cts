@@ -56,14 +56,19 @@ async function compare(src:Db,dst:Db,name:Table,s:Stats,mask=false){
 }
 type Compared=Awaited<ReturnType<typeof compare>>;
 const canonical=(u:Row)=>normalize(u.phone);
+const role=(u:Row)=>u.is_admin?'admin':['breeder','owner','lead_manager','manager'].includes(String(u.role))?String(u.role):'other';
 function occupied(rows:Map<number,Row>,value:Row){
+  const issues=new Set<string>();
+  const phone=canonical(value);
   for(const r of rows.values()){
     if(r.id===value.id)continue;
-    if(canonical(value)&&canonical(r)===canonical(value)||
-      value.staff_login&&String(r.staff_login||'').toLowerCase()===String(value.staff_login).toLowerCase()||
-      value.desk_contact_id&&r.desk_contact_id===value.desk_contact_id)return true;
+    const suffix='.'+role(r)+(r.desk_guest?'.guest':'.account');
+    if(phone&&canonical(r)===phone)issues.add('phone'+suffix);
+    if(value.staff_login&&String(r.staff_login||'').toLowerCase()===String(value.staff_login).toLowerCase())
+      issues.add('staff_login'+suffix);
+    if(value.desk_contact_id&&r.desk_contact_id===value.desk_contact_id)issues.add('desk_contact_id'+suffix);
   }
-  return false;
+  return [...issues];
 }
 
 // V2 reserves ids in the same number space as V1. Never merge by a name
@@ -76,18 +81,16 @@ async function optionalTables(db:Db){
   return mode;
 }
 async function checkUser(dst:Db,u:Row,iam:Iam){
-  const {rows:[row]}=await dst.query<{taken:boolean}>(`SELECT EXISTS(
-    SELECT FROM v2.client_accounts WHERE id=$1 OR phone=$2
-    UNION ALL SELECT FROM v2.desk_clients WHERE id=$1 OR phone=$2
-    UNION ALL SELECT FROM v2.client_credentials WHERE user_id=$1 OR phone=$2
-    UNION ALL SELECT FROM v2.client_applications WHERE user_id=$1 OR phone=$2
-    UNION ALL SELECT FROM v2.access_reviews WHERE phone=$2
-    UNION ALL SELECT FROM v2.staff_contact_numbers WHERE phone=$2
-    UNION ALL SELECT FROM public.verified_phones WHERE uid<>$1 AND phone=$2
-    ${iam.retired?'UNION ALL SELECT FROM public.iam_retired_phones WHERE phone=$2':''}
-    ${iam.cases?'UNION ALL SELECT FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$2 OR old_phone=$2)':''}
-  ) AS taken`,[u.id,canonical(u)]);
-  return row?.taken!==false;
+  const keys=['v2.client_accounts','v2.desk_clients','v2.client_credentials','v2.client_applications'];
+  const queries=keys.flatMap((table,i)=>[
+    `SELECT '${table}.id' AS reason FROM ${table} WHERE ${i<2?'id':'user_id'}=$1`,
+    `SELECT '${table}.phone' AS reason FROM ${table} WHERE phone=$2`]);
+  for(const table of ['v2.access_reviews','v2.staff_contact_numbers',...(iam.retired?['public.iam_retired_phones']:[])])
+    queries.push(`SELECT '${table}.phone' FROM ${table} WHERE phone=$2`);
+  queries.push("SELECT 'public.verified_phones.phone' FROM public.verified_phones WHERE uid<>$1 AND phone=$2");
+  if(iam.cases)queries.push("SELECT 'public.iam_identity_cases.phone' FROM public.iam_identity_cases WHERE decision IS NULL AND (phone=$2 OR old_phone=$2)");
+  const {rows}=await dst.query<{reason:string}>(queries.join(' UNION '),[u.id,canonical(u)]);
+  return rows.map(row=>row.reason);
 }
 function mergeKennel(before:Row,after:Row,s:Stats){
   if(before.kennel===after.kennel)return;
@@ -95,7 +98,7 @@ function mergeKennel(before:Row,after:Row,s:Stats){
   else if(!empty(before.kennel))conflict(s,'kennel');
 }
 
-async function checkAddresses(src:Db,rows:Compared,contacts:Compared,s:Stats){
+async function checkAddresses(src:Db,dst:Db,rows:Compared,contacts:Compared,s:Stats){
   const selection=await projection(src,'archive_orders',tables.archive_orders,()=>{});
   check(selection);
   // Orders will be applied later in this same transaction. Validate both
@@ -114,17 +117,28 @@ async function checkAddresses(src:Db,rows:Compared,contacts:Compared,s:Stats){
     projected.set(Number(after.source_order_id),after);
   }
   const ids=[...projected.keys()];
-  const sources=await src.query<{id:number;phone:string;hash:string}>(`WITH selected AS MATERIALIZED (
-    SELECT id,phones,data FROM (${selection.sql}) o WHERE id=ANY($1::int[]) AND cardinality(phones)=1)
+  const sources=await src.query<{id:number;phone:string;hash:string;signature:string}>(`WITH selected AS MATERIALIZED (
+    SELECT id,ref,phones,data FROM (${selection.sql}) o WHERE id=ANY($1::int[]) AND cardinality(phones)=1)
     SELECT id,phones[1] AS phone,
+    encode(sha256(convert_to(jsonb_build_array(ref,phones,data)::text,'UTF8')),'hex') AS signature,
     md5(jsonb_build_array(data->>'address',data->>'note',data->>'delivery',data->>'extra')::text) AS hash
     FROM selected WHERE NOT (data ? 'redacted')`,[ids]);
   const orders=new Map(sources.rows.map(row=>[row.id,row]));
+  const changedIds=new Set(rows.changes.map(c=>Number(c.after.source_order_id)));
+  // Unchanged historical rows with an already stale fingerprint stay
+  // untouched and hidden by clientAddresses. Never bless them with a new
+  // fingerprint. No exception for a local, incoming or enriched address.
+  const oldIds=ids.filter(id=>rows.incoming.has(id)&&!changedIds.has(id)&&projected.get(id)?.source_hash!==orders.get(id)?.hash);
+  const old=await dst.query<{id:number;signature:string}>(`SELECT id,
+    encode(sha256(convert_to(jsonb_build_array(ref,phones,data)::text,'UTF8')),'hex') AS signature
+    FROM public.archive_orders WHERE id=ANY($1::int[])`,[oldIds]);
+  const saved=new Map(old.rows.map(r=>[r.id,r.signature]));
+  check(saved.size===old.rows.length);
   const seen=new Set<string>();
   for(const [id,a] of projected){
     const c=contacts.incoming.get(Number(a.contact_id)),o=orders.get(id);
     if(!c||!o||c.phone!==o.phone)conflict(s,'owner');
-    else if(a.source_hash!==o.hash)conflict(s,'source_hash');
+    else if(a.source_hash!==o.hash&&o.signature!==saved.get(id))conflict(s,'source_hash');
     const key=JSON.stringify([a.contact_id,a.city,a.street,a.flat]);
     if(seen.has(key))conflict(s,'duplicate_address');
     seen.add(key);
@@ -138,7 +152,7 @@ async function plan(src:Db,dst:Db,mask:boolean){
   check(mode?.ro==='on'&&mode.isolation==='repeatable read');
   const iam=await optionalTables(src),copied=await optionalTables(dst);
   check(iam.retired===copied.retired&&iam.cases===copied.cases);
-  const users=stats(),archive_contacts=stats(),archive_contact_addresses=stats();
+  const users={...stats(),accounts:{} as Record<string,number>},archive_contacts=stats(),archive_contact_addresses=stats();
   const people=await compare(src,dst,'users',users,mask);
   const contacts=await compare(src,dst,'archive_contacts',archive_contacts);
   const book=await compare(src,dst,'archive_contact_addresses',archive_contact_addresses);
@@ -153,8 +167,13 @@ async function plan(src:Db,dst:Db,mask:boolean){
       mergeKennel(before,after,users);
     }else{
       if(after.role!=='breeder'||after.is_admin||after.staff_login||!canonical(after))conflict(users,'role');
-      if(occupied(people.current,after)||occupied(people.incoming,after)||await checkUser(dst,after,iam))
+      const flags=[...occupied(people.current,after).map(x=>'dst.users.'+x),
+        ...occupied(people.incoming,after).map(x=>'src.users.'+x),...await checkUser(dst,after,iam)];
+      if(flags.length){
         conflict(users,'account');
+        flags.push('new.'+role(after)+(after.desk_guest?'.guest':'.account'));
+        for(const key of flags)users.accounts[key]=(users.accounts[key]||0)+1;
+      }
       if(after.desk_contact_id&&contacts.incoming.get(Number(after.desk_contact_id))?.phone!==canonical(after))
         conflict(users,'contact_id');
     }
@@ -164,16 +183,21 @@ async function plan(src:Db,dst:Db,mask:boolean){
     if(before){
       if(before.phone!==after.phone)conflict(archive_contacts,'identity');
       mergeKennel(before,after,archive_contacts);
-    }else if(occupied(contacts.current,after)||occupied(contacts.incoming,after))conflict(archive_contacts,'duplicate_phone');
+    }else if(occupied(contacts.current,after).length||occupied(contacts.incoming,after).length)conflict(archive_contacts,'duplicate_phone');
   }
-  await checkAddresses(src,book,contacts,archive_contact_addresses);
+  await checkAddresses(src,dst,book,contacts,archive_contact_addresses);
   const conflicts=users.conflicts+archive_contacts.conflicts+archive_contact_addresses.conflicts;
   return {report:{users,archive_contacts,archive_contact_addresses,conflicts},
     changes:[...contacts.changes,...people.changes,...book.changes].filter(c=>!c.before||changed(c.before,c.after).length)};
 }
 async function audit(src:Db,dst:Db){
   try{return (await plan(src,dst,true)).report}
-  catch{throw Error('V2_CUSTOMERS_INVALID')}
+  catch(error){
+    // Do not pass PostgreSQL detail, parameters or query text to diagnostics.
+    const code=error instanceof Error&&'code' in error?error.code:null;
+    const safe=typeof code==='string'&&/^[0-9A-Z]{5}$/.test(code)?{code}:{};
+    throw Object.assign(Error('V2_CUSTOMERS_INVALID'),safe);
+  }
 }
 
 // Caller owns both transactions, checks the snapshot bindings, and stops

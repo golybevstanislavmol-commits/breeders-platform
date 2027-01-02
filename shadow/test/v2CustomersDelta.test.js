@@ -80,7 +80,13 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V1 custome
     await dst.query('BEGIN');
     await dst.query(sql);
     const before=await count();
-    assert.ok((await audit(src,dst)).conflicts>0,sql);
+    const diff=await audit(src,dst);
+    assert.ok(diff.conflicts>0,sql);
+    if(sql.includes('client_credentials')){
+      assert.deepEqual(diff.users.accounts,{'v2.client_credentials.id':1,'new.breeder.account':1});
+      assert.doesNotMatch(JSON.stringify(diff),/7900|private/);
+    }
+    if(sql.includes('89000000002'))assert.equal(diff.users.accounts['dst.users.phone.other.account'],1);
     await assert.rejects(apply(src,dst),/V2_CUSTOMERS_CONFLICT/);
     assert.equal(await count(),before);
     await dst.query('ROLLBACK');
@@ -105,6 +111,43 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V1 custome
   assert.equal((await apply(src,dst)).users.added,0);
   await dst.query('ROLLBACK');
   assert.equal(await count(),1);
+  await src.query('ROLLBACK');
+  const stale="UPDATE public.archive_contact_addresses SET source_hash='legacy' WHERE source_order_id=1";
+  await src.query(stale);
+  await src.query(read);
+  await dst.query('BEGIN');
+  await dst.query(stale);
+  // Neither changing nor enriching an address with invalid provenance is safe.
+  assert.equal((await audit(src,dst)).archive_contact_addresses.reasons.source_hash,1);
+  await dst.query("UPDATE public.archive_contact_addresses SET entrance='' WHERE source_order_id=1");
+  await dst.query("UPDATE public.archive_orders SET posted=false,status='Отменён' WHERE id=1");
+  assert.equal((await audit(src,dst)).conflicts,0);
+  await dst.query('SAVEPOINT restore_order');
+  await dst.query(`UPDATE public.archive_orders SET data=data||'{"note":"Другая улица"}'::jsonb WHERE id=1`);
+  await assert.rejects(apply(src,dst),/CONFLICT/);
+  await dst.query('ROLLBACK TO SAVEPOINT restore_order');
+  await apply(src,dst);
+  assert.equal((await dst.query('SELECT source_hash FROM public.archive_contact_addresses WHERE source_order_id=1')).rows[0].source_hash,'legacy');
+  await dst.query('ROLLBACK');
+  await src.query('ROLLBACK');
+  await src.query("DELETE FROM public.archive_contact_addresses WHERE source_order_id=1");
+  await src.query(addresses,[1]);
+  await src.query("UPDATE public.archive_contact_addresses SET source_hash='legacy' WHERE source_order_id=3");
+  await src.query(read);
+  await dst.query('BEGIN');
+  await assert.rejects(apply(src,dst),/CONFLICT/);
+  await dst.query('ROLLBACK');
+  await src.query('ROLLBACK');
+  await src.query("DELETE FROM public.archive_contact_addresses WHERE source_order_id=3");
+  await src.query(addresses,[3]);
+  await src.query(`UPDATE users SET phone='79000000005', desk_guest=true, desk_contact_id=2, source='manager',
+    password_hash='!' WHERE id=2`);
+  await src.query(read);
+  await dst.query('BEGIN');
+  assert.deepEqual(await apply(src,dst),report);
+  assert.deepEqual((await dst.query('SELECT phone,desk_guest,desk_contact_id FROM public.users WHERE id=2')).rows,
+    [{phone:'79000000005',desk_guest:true,desk_contact_id:2}]);
+  await dst.query('ROLLBACK');
   await src.query('ROLLBACK');
   const legacy=`ALTER TABLE public.iam_retired_phones RENAME TO retired_disabled;
     ALTER TABLE public.iam_identity_cases RENAME TO cases_disabled`;

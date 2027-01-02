@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useQuery } from '@tanstack/react-query';
 import { toHouse } from '../../src/delivery/geo.js';
-import { roadOnly, type Suggestion } from '../addressRules.mts';
+import { foldAddress, roadOnly, type Suggestion } from '../addressRules.mts';
 import { query } from './query';
 
 type Input = HTMLInputElement;
@@ -29,7 +29,9 @@ function options({ city, street, input, adapter, parts }: Props, suggestions: Su
   function add(row: Suggestion) {
     const place = toHouse(row.city), line = toHouse(row.street || '');
     const label = [place, line].filter(Boolean).join(', ');
-    if (!place || found.has(label) || (input === street && !line)) return;
+    if (!place || (input === street && !line)) return;
+    const previous = found.get(label);
+    if (previous && (previous.hasHouse != null || row.hasHouse == null)) return;
     if (city.maxLength >= 0 && place.length > city.maxLength) return;
     if (street.maxLength >= 0 && line.length > street.maxLength) return;
     found.set(label, { ...row, city: place, street: line, label });
@@ -38,7 +40,10 @@ function options({ city, street, input, adapter, parts }: Props, suggestions: Su
     const terms = [parts.city, parts.street].join(' ').toLowerCase().split(/[, .\s]+/).filter(Boolean);
     for (const row of adapter.saved()) {
       const text = [row.city, row.street].join(' ').toLowerCase();
-      if (terms.every(term => text.includes(term))) add({ city: row.city, street: row.street, hasHouse: !!row.hasHouse });
+      // Saved rows predate hasHouse. Missing metadata must not override a
+      // provider match or make an already numbered address a street prefix.
+      if (terms.every(term => text.includes(term))) add({ city: row.city, street: row.street,
+        ...(typeof row.hasHouse === 'boolean' && { hasHouse: row.hasHouse }) });
     }
   }
   suggestions.forEach(add);
@@ -50,6 +55,7 @@ function AddressSuggestions(props: Props) {
   const { input, list, fields, adapter, parts, current, choose } = props;
   const id = useId();
   const [rows, setRows] = useState<Item[]>([]);
+  const [empty, setEmpty] = useState(false);
   const [active, setActive] = useState(-1);
   // Use an opaque key. Neither the address nor suggestions go into the
   // shared cache. Unmounting a search cancels its in-flight request.
@@ -59,7 +65,9 @@ function AddressSuggestions(props: Props) {
       const result = await adapter.search(input, signal, parts).catch(() => ({ suggestions: [], offline: true }));
       if (signal.aborted || !current()) return null;
       if (result.offline != null) adapter.offline?.(result.offline);
-      setRows(options(props, result.suggestions));
+      const choices = options(props, result.suggestions);
+      setEmpty(!choices.length && !result.offline);
+      setRows(choices);
       return null;
     }
   }, query);
@@ -69,7 +77,13 @@ function AddressSuggestions(props: Props) {
   }, [current, refetch]);
 
   useLayoutEffect(() => {
-    if (!rows.length || !current()) return;
+    if (!current()) return;
+    if (empty) {
+      list.hidden = false;
+      list.setAttribute('role', 'status');
+      return;
+    }
+    if (!rows.length) return;
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     function navigate(event: KeyboardEvent) {
@@ -84,7 +98,7 @@ function AddressSuggestions(props: Props) {
     }
     input.addEventListener('keydown', navigate);
     return () => input.removeEventListener('keydown', navigate);
-  }, [active, choose, current, input, list, rows]);
+  }, [active, choose, current, empty, input, list, rows]);
   useLayoutEffect(() => {
     if (active < 0 || !current()) return;
     const option = list.children[active]!;
@@ -92,6 +106,7 @@ function AddressSuggestions(props: Props) {
     option.scrollIntoView({ block: 'nearest' });
   }, [active, current, input, list]);
 
+  if (empty) return <small className="dc-locality">Нет подходящих адресов. Уточните город или улицу.</small>;
   return rows.map((item, index) => {
     const view = fields?.display(item.city, item.street || '');
     return <div key={item.label} role="option" id={list.id + '-' + index} aria-selected={active === index}
@@ -115,6 +130,7 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
   const root = createRoot(list);
   const events = new AbortController();
   const inputs = oneLine ? [city, street, oneLine.input] : [city, street];
+  let beforeEdit: Parts | undefined;
   let serial = 0;
   let open: { input: Input; initial: string } | undefined;
   function close() {
@@ -122,6 +138,7 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     open = undefined;
     serial++;
     list.hidden = true;
+    list.setAttribute('role', 'listbox');
     root.render(null);
     for (const input of inputs) {
       input.setAttribute('aria-expanded', 'false');
@@ -138,9 +155,20 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     close();
     if (adapter.choose) return adapter.choose(input, item);
     if (input === oneLine?.input) return oneLine.choose(item);
-    const line = item.street || (input === city && oneLine ? fields?.read().street ?? street.value : '');
+    const prior = beforeEdit;
+    // Choosing a city for the first time can complete an existing street.
+    // Moving to a different locality must not carry over the previous house.
+    const moved = prior?.city && foldAddress(prior.city) !== foldAddress(item.city);
+    const line = item.street || (input === city && !moved ? prior?.street ?? street.value : '');
+    if (oneLine && prior?.street && (moved || foldAddress(prior.street) !== foldAddress(line))) {
+      for (const name of ['flat', 'entrance', 'floor', 'intercom']) {
+        const detail = input.form?.elements.namedItem(name);
+        if (detail instanceof HTMLInputElement) detail.value = '';
+      }
+    }
     if (fields) fields.load(item.city, line);
     else { city.value = item.city; street.value = line; }
+    beforeEdit = fields?.read();
     for (const field of [city, street]) if (field.value) field.classList.remove('invalid');
     refresh();
   }
@@ -166,6 +194,9 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
   }
   const { signal } = events;
   for (const input of inputs) {
+    if (input !== oneLine?.input) input.addEventListener('focus', () => {
+      beforeEdit = fields?.read() ?? { city: city.value.trim(), street: street.value.trim() };
+    }, { signal });
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-controls', list.id);

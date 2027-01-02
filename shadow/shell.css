@@ -234,6 +234,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 }
 @keyframes ll-photo-glide { from { transform: translate3d(var(--ll-from-x),0,0); } }
 @keyframes ll-arrive { from { opacity: .6; } to { opacity: 1; } }
+.dc-suggestions[role=status]{padding:10px 13px;box-shadow:none;background:var(--subtle)}
 .skip {position:fixed; left:.4rem; top:-8rem; z-index:201; padding:.75rem; background:white}
 .skip:focus {top:.4rem}
 #ll-workspace{display:contents}

@@ -21,7 +21,9 @@ const signature=(data: unknown)=>createHash('sha256').update(JSON.stringify(data
 function imported(row: Row){
   const o=row.order,d=o.details||{},a=amounts(o),buyer=buyerOf(row);
   if(!a||!buyer)return null;
-  const details={...d,kind:buyer.kind,method:d.method==='courier'?'delivery':d.method,
+  // Leave the customer's private address title on the original V1 order.
+  const {addr_label:privateLabel,...source}=d;
+  const details={...source,kind:buyer.kind,method:d.method==='courier'?'delivery':d.method,
     orderWarehouse:require('../src/onec/orderRouting').warehouse(d)||
       require('../src/cities').stores.find((k: string)=>k===d.warehouse),
     onec_manager_id:o.onec_manager_id||null,deskDate:d.date,interval:d.interval||d.slot,

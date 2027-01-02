@@ -15,7 +15,8 @@ export function addressEntry(form: HTMLFormElement) {
     event.preventDefault();
     show('editor');
     enter(editor);
-    editor.querySelector<HTMLInputElement>('input:not([type=hidden])')?.focus();
+    const first = form.querySelector('#df-address-list') ? '#df-full-address' : 'input:not([type=hidden])';
+    editor.querySelector<HTMLInputElement>(first)?.focus();
   });
   editor.addEventListener('invalid', () => show('editor'), true);
   return show;

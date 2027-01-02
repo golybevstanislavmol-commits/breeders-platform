@@ -27,9 +27,9 @@ function AddressList({ items, current, choose }: Pick<Props, 'current' | 'choose
     return initial;
   });
   const buttons = rows.map((row, index) => {
-    const { city, street, flat, entrance, floor, label, day } = row;
+    const { city, street, flat, entrance, floor, label, day, addr_label } = row;
     const selected = matches(row, current);
-    const details = [label, entrance && 'подъезд ' + entrance, floor && 'этаж ' + floor,
+    const details = [addr_label, label, entrance && 'подъезд ' + entrance, floor && 'этаж ' + floor,
       day && 'Заказ от ' + day].filter(Boolean).join(' · ');
     return <button type="button" className="df-address" key={index}
       aria-current={selected} onClick={() => choose(row)}>
@@ -77,6 +77,8 @@ function SavedAddresses({ desk, subject, receive, current, choose }: Props) {
 export function deskAddresses(desk: Desk, totals: () => void) {
   const { form, field, el, error, request, signal } = desk;
   const inputs = [...form.querySelectorAll<HTMLInputElement>('.df-addr input')];
+  const label = field('addr_label');
+  const editorInputs = label ? [...inputs, label] : inputs;
   const entry = addressEntry(form);
   const list = el('address-list');
   const root = list && createRoot(list);
@@ -104,14 +106,14 @@ export function deskAddresses(desk: Desk, totals: () => void) {
   });
   function read(trim: boolean) {
     const full = fields?.read();
-    return Object.fromEntries(inputs.map(input => {
+    return Object.fromEntries(editorInputs.map(input => {
       const name = input.name;
       const value = name === 'city' || name === 'street' ? full?.[name] : undefined;
       return [name, value ?? (trim ? input.value.trim() : input.value)];
     }));
   }
   function fill(values: Values) {
-    for (const input of inputs) input.value = values[input.name] || '';
+    for (const input of editorInputs) input.value = values[input.name] || '';
     if (field('addr_note')) field('addr_note').value = '';
     fields?.load();
   }
@@ -127,7 +129,7 @@ export function deskAddresses(desk: Desk, totals: () => void) {
     root.render(subject ? <SavedAddresses key={revision} {...{ desk, subject, receive, choose }} current={read(true)}/> : null);
   }
   function hasAddress() {
-    return oneLine?.input.value.trim() || inputs.some(n => n.name !== 'city' && n.value.trim());
+    return oneLine?.input.value.trim() || editorInputs.some(n => n.name !== 'city' && n.value.trim());
   }
   function select(buyer: Buyer | null) {
     close?.();
@@ -139,7 +141,7 @@ export function deskAddresses(desk: Desk, totals: () => void) {
     const phone = window.deskPhone.normalize(buyer?.phone);
     owner = subject && phone && el('change') && inputs.length ? { subject, phone } : undefined;
     // A manager may already have entered an address before selecting the customer.
-    if (owner && draft?.phone === phone && ownDelivery() && !oneLine?.input.value && !inputs.some(n => n.value)) {
+    if (owner && draft?.phone === phone && ownDelivery() && !oneLine?.input.value && !editorInputs.some(n => n.value)) {
       fill(draft.values);
     }
     if (field('city') && !field('city').value) {

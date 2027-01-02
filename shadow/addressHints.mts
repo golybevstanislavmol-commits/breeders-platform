@@ -40,12 +40,10 @@ function places() {
     const city = rule.split(' / ').at(-1)!;
     cities.set(fold(city), city);
   }
-  // The route polygons cover only some regions. A city can still be
-  // recognised outside those regions without promising delivery there.
-  for (const city of ['Новосибирск', 'Екатеринбург', 'Казань', 'Красноярск', 'Челябинск', 'Уфа',
-    'Самара', 'Омск', 'Пермь', 'Волгоград', 'Воронеж', 'Ростов-на-Дону', 'Севастополь']) {
-    cities.set(fold(city), city);
-  }
+  // A buyer can select a city outside the delivery zones at registration.
+  // Recognise the same public labels here without changing the zone list.
+  const registered: string[] = require('./applicationCities.cts');
+  for (const city of registered) cities.set(fold(city), city);
   directory = { cities, areas };
   return directory;
 }
@@ -53,11 +51,11 @@ function places() {
 // A raw one-line query can start with the region and/or locality. Only
 // accept an exact directory entry or an isolated prefix while typing.
 function matchPlace(raw: string, names: ReadonlyMap<string, string>) {
+  // Homonyms in the registration directory include the region after a comma.
   let match: { name: string; rest: string } | undefined;
   for (const end of raw.matchAll(/[ ,]|$/g)) {
     const name = names.get(fold(raw.slice(0, end.index)));
     if (name) match = { name, rest: trim(raw.slice(end.index)) };
-    if (raw[end.index] === ',') break;
   }
   return match;
 }
@@ -93,13 +91,22 @@ function locality(raw: string): Place | null {
     const prefix = fold(place);
     for (const name of cities.keys()) if (name.startsWith(prefix)) return { city: region + place, street: '', partial: true };
   }
+  // A federal city can also be the region for a different locality.
+  if (area?.rest && cities.has(fold(area.name))) return { city: area.name, street: area.rest };
   return null;
 }
 
-export function address(body: Input): SafeAddress | null {
+function fields(body: Input) {
   const { city = '', street = '' } = body;
   if (typeof city !== 'string' || typeof street !== 'string' || city.length > 120 || street.length > 300 ||
     /[\x00-\x1f\x7f]/.test(city + street)) return null;
+  return { city, street };
+}
+
+export function address(body: Input): SafeAddress | null {
+  const input = fields(body);
+  if (!input) return null;
+  const { city, street } = input;
   const place = locality(geo.toHouse(city || street));
   if (!place || city && place.street) return null;
   const line = city ? geo.toHouse(street) : place.street;
@@ -113,6 +120,20 @@ export function address(body: Input): SafeAddress | null {
   }
   const safe = !place.partial && roadOnly(line);
   return safe ? { city: place.city, ...safe } : null;
+}
+
+// A profile can contain a shorthand or an old locality label. Never send it
+// or infer its city from the warehouse. Only search the separate street field,
+// keeping unrecognised multi-word names and free-form text out of the lookup.
+function streetOnly(body: Input) {
+  const input = fields(body);
+  if (!input || !input.street) return null;
+  const city = input.city.trim();
+  if (city && !/^[а-яё-]+$/iu.test(city)) {
+    const { cities, areas } = places();
+    if (!city.split(',').some(part => matchPlace(part.trim(), cities) || matchPlace(part.trim(), areas))) return null;
+  }
+  return roadOnly(geo.toHouse(input.street));
 }
 
 // Errors can contain an echoed request URL or credentials. Keep only one
@@ -159,7 +180,8 @@ async function localHints(safe: SafeAddress | null): Promise<Result> {
     item.hasHouse = false;
   }
   if (safe) {
-    const prefix = fold(safe.city.split(', ').at(-1)!);
+    const exact = fold(safe.city);
+    const prefix = places().cities.has(exact) ? exact : fold(safe.city.split(', ').at(-1)!);
     for (const [name, city] of places().cities) {
       if (result.choices.length >= 8) break;
       if (name.startsWith(prefix) && !result.choices.some(c => c.city === city)) {
@@ -198,9 +220,7 @@ export function createHints({ env = process.env, request = globalThis.fetch, clo
     if (interactive !== true || env.SHADOW_MODE === 'training') return result;
     // A recognised street is searchable before the house number is known.
     // Without a city only the provider can supply the missing locality.
-    const raw = body.street;
-    const road = !safe && (body.city === undefined || body.city === '') && typeof raw === 'string' &&
-      raw.length <= 300 && !/[\x00-\x1f\x7f]/.test(raw) && roadOnly(geo.toHouse(raw));
+    const road = !safe && streetOnly(body);
     const hint = safe || (road ? { city: '', ...road } : null);
     if (!hint || hint.localOnly) return result;
     const key = env.SHADOW_YANDEX_SUGGEST_KEY?.trim(), domain = publicHost(env);

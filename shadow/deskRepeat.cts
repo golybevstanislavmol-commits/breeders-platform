@@ -2,7 +2,7 @@
 import type { Row, Session, Store, Snapshot } from './serverTypes.cts';
 // A repeat is an editable *new* order. Source lines carry neither prices
 // accepted by the server nor allocations, contacts, notes or payment links.
-const {catalog,client,addresses}=require('./deskLookup.cts');
+const {catalog,client,addresses,editorAddress}=require('./deskLookup.cts');
 const {forCheckout}=require('./catalog.cts');
 const {buyerOf,base}=require('./v2Checkout.cts');
 const {ref,variant}=require('../src/onec/identity');
@@ -10,7 +10,6 @@ const {visible,staff}=require('./roles.mts');
 const actions=require('./orderActions.mts');
 const orderLabel=(e: Row)=>'№ '+require('./staffOrder.mts').number(e);
 const repeatDay=(v: Row)=>require('./staffList.cts').dateKey(v).split('-').reverse().join('.');
-const {ADDR_FIELDS}=require('../src/checkoutFields');
 const site=/^[1-9]\d{0,14}$/;
 const archive=/^(?:a[1-9]\d{0,9}|d[1-9]\d{0,15})$/;
 const trial=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -143,7 +142,7 @@ async function receiving(d: Row,card: Row,store: Store,desk: Row,trialRole: stri
     const book=await addresses(store,card.subject,desk.buyers,trialRole);
     const {addressKey}=require('./deskBuyers.cts'),key=addressKey(old);
     const match=book.items.find((a: Row)=>addressKey(a)===key);
-    if(match)out.addr=Object.fromEntries(ADDR_FIELDS.map(([k]: [string, ...unknown[]])=>[k,match[k]||'']));
+    if(match)out.addr=editorAddress(match);
   }
   return out;
 }
@@ -252,7 +251,7 @@ async function editRecord({record:r,store,desk,snapshot,session,change}: { recor
   const d=r.details,method=d.method==='delivery'?'courier':d.method;
   const details={kind:d.kind,method,point:d.point,pickup_location:d.pickup_location,orderWarehouse:d.orderWarehouse,
     payment:d.payment,paymentLabel:d.paymentLabel,onecPaymentForm:d.onecPaymentForm,
-    onec_manager_id:d.onec_manager_id,managerName:d.managerName,addr:d.addr||d,feeCents:d.feeCents,date:d.deskDate??d.date,slot:d.interval??d.slot,
+    onec_manager_id:d.onec_manager_id,managerName:d.managerName,addr:editorAddress(d.addr||d),feeCents:d.feeCents,date:d.deskDate??d.date,slot:d.interval??d.slot,
     for_other:d.recipientOther??d.for_other,name:d.recipientName??d.name,phone:d.recipientPhone??d.phone,
     notes:d.onecNotes??{order:d.orderNote,delivery:d.addr_note??d.comment},kennel:d.kennel};
   // Restore only the decisions made in the editor. Always use the current

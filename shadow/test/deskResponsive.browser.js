@@ -11,8 +11,9 @@ const {base,assets}=require('../v2Checkout.cts');
 const defaults=require('../deskDefaults.mts');
 const acting=require('../acting.cts');
 
-for(const alias of [null,'manager','lead'])test(
-  'Одна форма сохраняет покупателя, цену и серии при смене ширины экрана · '+(alias?'администратор в роли '+alias:'менеджер'),
+for(const alias of [null,'manager','lead','admin'])test(
+  alias==='admin'?'Администратор без смены роли · выбор и название адреса':
+    'Одна форма сохраняет покупателя, цену и серии при смене ширины экрана · '+(alias?'администратор в роли '+alias:'менеджер'),
   async t=>{
   const warehouse='Варшавка',origin='https://shadow.invalid';
   const client={subject:'u27',name:'Тестовый клиент',city:'Москва',phone:'+70000000001',hasAddresses:false};
@@ -22,9 +23,9 @@ for(const alias of [null,'manager','lead'])test(
     manualPrice:true,store_stock:{[warehouse]:2},partial:true};
   const priced={...sku,id:3,sku:'01210',price:3428,manualPrice:false};
   const lot={key:'1'.repeat(32),label:'Серия А',packs:2,freeUnits:2};
-  const role=alias||'manager';
+  const direct=alias==='admin',role=alias||'manager';
   const session={role,token:'local',profile:{},identity:{role,id:'shadow.'+role,version:'test'},
-    ...(alias&&{admin:{id:99,role:'admin'}})};
+    ...(alias&&!direct&&{admin:{id:99,role:'admin'}})};
   const store={profiles:new Map()};
   const options={
     managers:[{name:'Менеджер',id:7,revision:1,value:'7:1'}],
@@ -32,13 +33,13 @@ for(const alias of [null,'manager','lead'])test(
     pickup:[{point:warehouse,city:'Москва',address:'Первая, 1'},{point:'СПБ',city:'СПб',address:'Вторая, 2'}],
     settings:{courier_price:300,free_from:20000}
   };
-  const decorate=html=>alias?acting.decorate(String(html),session):String(html);
+  const decorate=html=>alias&&!direct?acting.decorate(String(html),session):String(html);
   const browser=await chromium.launch({
     executablePath:process.env.CHROMIUM_PATH||(existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']
   });
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1440,height:850},serviceWorkers:'block'});
+  const page=await browser.newPage({viewport:{width:1440,height:850},serviceWorkers:'block',hasTouch:direct});
   page.setDefaultTimeout(5000);
   const unexpected=[],posted=[],quotes=[],queries=[];
   page.on('pageerror',error=>unexpected.push(error.message));
@@ -120,6 +121,15 @@ for(const alias of [null,'manager','lead'])test(
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Ширина '+width);
   };
   await page.goto(origin+base);
+  if(direct){
+    assert.equal(await by('.ll-preview-bar').count(),0);
+    for(const width of [390,1440]){
+      await resize(width);
+      await t.test('Администратор · '+width,()=>checkAdminAddress(page,width===390));
+    }
+    assert.deepEqual(unexpected,[]);
+    return;
+  }
   assert.equal(await by('.ll-preview-bar').count(),alias?1:0);
   assert.equal(await by('.ll-head .ll-who,[action="/logout"]').count(),0);
   if(alias)assert.ok(await by('body > .ll-preview-bar').evaluate(el=>
@@ -379,6 +389,7 @@ for(const alias of [null,'manager','lead'])test(
     await by('[name=kennel_names]').fill(kennel);
     await by('[name=orderWarehouse]').selectOption(warehouse);
     await by('#df-add-address').click();
+    await by('[name=addr_label]').fill('Питомник');
     await by('[name=city]').fill('Москва');
     await by('[name=street]').fill('Мира, 12');
     await by('[name=payment]').selectOption('online');
@@ -406,7 +417,7 @@ for(const alias of [null,'manager','lead'])test(
     await page.waitForURL(origin+'/saved');
     const order=posted.at(-1);
     for(const [k,v] of Object.entries({subject:'new',kind:'breeder',name,phone,kennel_names:kennel,order_manager:'7:1',
-      orderWarehouse:warehouse,method:'courier',city:'Москва',street:'Мира, 12',payment:'online',expected_delivery:'300'}))
+      orderWarehouse:warehouse,method:'courier',city:'Москва',street:'Мира, 12',addr_label:'Питомник',payment:'online',expected_delivery:'300'}))
       assert.deepEqual(order.getAll(k),[v],k);
     assert.deepEqual(JSON.parse(order.get('lines')),[{id:priced.id,sku:priced.sku,qty:1,price:priced.price,seriesChoice:null}]);
   });
@@ -461,6 +472,76 @@ for(const alias of [null,'manager','lead'])test(
   });
   assert.deepEqual(unexpected,[]);
 });
+
+async function checkAdminAddress(page,touch){
+  const saved={city:'Москва',street:'ул. Почтовая, 8',addr_label:'Работа',label:'Из заказа',flat:'21',entrance:'2',floor:'3',intercom:'444'};
+  const routes='**'+base+'/addresses';
+  const book=route=>route.fulfill({json:{items:[saved]}});
+  const requests=[];
+  const lookup=route=>{
+    const data=Object.fromEntries(new URLSearchParams(route.request().postData()));
+    requests.push(data);
+    const choices=data.street.includes('Варшавское')?[{city:'Москва',street:'Варшавское шоссе, 94',hasHouse:true}]:
+      data.street==='Проспект мира'?[{city:'Москва',street:'проспект Мира',hasHouse:false}]:
+      data.city==='Трои'?[{city:'Троицк',street:'',hasHouse:false}]:[];
+    return route.fulfill({json:{choices}});
+  };
+  await page.route(routes,book);
+  await page.route(routes+'/suggest',lookup);
+  try{
+    const by=k=>page.locator('[name='+k+']');
+    const title=page.getByLabel('Название адреса',{exact:true});
+    const full=page.locator('#df-full-address');
+    const pick=async el=>touch?el.tap():el.click();
+    const option=s=>page.getByRole('option',{name:s,exact:true});
+    const savedRow=page.locator('#df-address-list .df-address');
+    // A direct admin can start with the address before finding a buyer.
+    const url=new URL(base,page.url()).href;
+    await page.goto(url+'?fresh=1');
+    await pick(page.locator('#df-add-address'));
+    await title.fill('Питомник');
+    await full.fill('г. Москва, Варшавское шоссе д. 94');
+    await pick(option('Москва, Варшавское шоссе, 94'));
+    assert.equal(await by('city').inputValue(),'Москва');
+    assert.equal(await by('street').inputValue(),'Варшавское шоссе, 94');
+    assert.equal(await title.inputValue(),'Питомник');
+    await page.goto(url);
+    await pick(savedRow);
+    assert.match(await savedRow.innerText(),/Работа/);
+    assert.equal(await title.inputValue(),'Работа');
+    await title.fill('Офис');
+    // The address is already saved. An unavailable provider must not cause a second house prompt.
+    await full.fill('Почтовая');
+    await pick(option('Москва, ул. Почтовая, 8'));
+    assert.equal(await full.inputValue(),'');
+    assert.equal(await title.inputValue(),'Офис');
+    await pick(savedRow);
+    await by('street').fill('Варшавское шоссе, 94');
+    await pick(option('Москва, Варшавское шоссе, 94'));
+    assert.equal(await by('street').inputValue(),'Варшавское шоссе, 94');
+    for(const k of ['flat','entrance','floor','intercom'])assert.equal(await by(k).inputValue(),'',k);
+    await pick(savedRow);
+    await by('city').fill('Трои');
+    await pick(option('Троицк'));
+    for(const k of ['street','flat','entrance','floor','intercom'])assert.equal(await by(k).inputValue(),'',k);
+    await full.fill('Нет совпадений');
+    await page.getByText('Нет подходящих адресов.',{exact:false}).waitFor();
+    await full.fill('Проспект мира ');
+    await option('Москва, проспект Мира').waitFor();
+    assert.deepEqual(requests.at(-1),{city:'Троицк',street:'Проспект мира',token:'local'});
+    await pick(option('Москва, проспект Мира'));
+    assert.match(await full.inputValue(),/проспект Мира/);
+    await full.fill('г. Москва, Варшавское шоссе д. 94');
+    await pick(option('Москва, Варшавское шоссе, 94'));
+    assert.equal(await by('city').inputValue(),'Москва');
+    assert.equal(await by('street').inputValue(),'Варшавское шоссе, 94');
+    assert.equal(await title.inputValue(),'Работа');
+    assert.ok(requests.every(q=>Object.keys(q).every(k=>['city','street','token'].includes(k))));
+  }finally{
+    await page.unroute(routes,book);
+    await page.unroute(routes+'/suggest',lookup);
+  }
+}
 
 async function checkAddresses(page,client){
   const by=selector=>page.locator(selector);
@@ -525,7 +606,9 @@ async function checkAddresses(page,client){
   assert.deepEqual([...query.keys()].sort(),['city','street','token']);
   await by('#df-full-address').press('Enter');
   assert.deepEqual(await read(),draft);
+  await by('[name=addr_label]').fill('Дом');
   await change();
+  assert.equal(await by('[name=addr_label]').inputValue(),'');
   assert.ok(Object.values(await read()).every(v=>v===''));
   await select({...client,subject:'u28',city:'Омск'});
   await by('#df-address-list').getByText('Загружаем адреса…').waitFor();
@@ -535,6 +618,7 @@ async function checkAddresses(page,client){
   await row.waitFor();
   await delayed.fulfill({json:{items:[{...saved,street:'Другая, 9'}]}});
   assert.deepEqual(await read(),draft);
+  assert.equal(await by('[name=addr_label]').inputValue(),'Дом');
   assert.match(await row.textContent(),/Почтовая/);
   await change();
   await select({...client,subject:'u29',city:'Омск'});

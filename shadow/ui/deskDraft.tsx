@@ -23,7 +23,7 @@ type Draft = { fields: Record<string, string>; lines: OrderLine[]; savedAt: numb
 type Notice = { text: string; warning?: boolean; lost?: boolean };
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const fields = ['orderWarehouse', 'name', 'phone', 'contact', 'method', 'point', 'kennel_names',
-  'city', 'street', 'flat', 'entrance', 'floor', 'intercom', 'addr_note', 'date', 'slot', 'who',
+  'city', 'street', 'flat', 'entrance', 'floor', 'intercom', 'addr_label', 'addr_note', 'date', 'slot', 'who',
   'r_name', 'r_phone', 'payment', 'comment', 'onec_comment', 'onec_delivery', 'order_manager'];
 const time = (stamp: number) => new Date(stamp).toLocaleString('ru-RU', {
   day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow'

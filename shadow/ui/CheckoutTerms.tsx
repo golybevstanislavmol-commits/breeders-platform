@@ -64,8 +64,12 @@ export function addressLine(a: Address, city = true) {
     a.entrance && 'подъезд ' + a.entrance, a.floor && 'этаж ' + a.floor].filter(Boolean).join(', ');
 }
 
-function AddressInputs({ fields, address }: { fields: CheckoutRules['fields']; address: Address }) {
+function AddressInputs({ fields, address, profile = false, label }: {
+  fields: CheckoutRules['fields']; address: Address; profile?: boolean; label?: string | undefined;
+}) {
   return <>
+    <label>Название адреса<input name={profile ? 'label' : 'addr_label'} maxLength={40} placeholder="Дом, питомник или работа"
+      autoComplete="off" defaultValue={address.addr_label ?? label ?? ''} /></label>
     <div data-address-line=""><AddressPaste /></div>
     <div className="df-addr">
       {fields.map(([key, title, max]) => <label key={key}>
@@ -80,9 +84,7 @@ export function CustomerAddressFields({ fields, address, profile = false }: {
   fields: CheckoutRules['fields']; address: Address; profile?: boolean;
 }) {
   return <>
-    <label>Название адреса<input name={profile ? 'label' : 'addr_label'} maxLength={40} placeholder="Дом, питомник или работа"
-      defaultValue={address.addr_label ?? address.label ?? ''} /></label>
-    <AddressInputs fields={fields} address={address} />
+    <AddressInputs fields={fields} address={address} profile={profile} label={address.label} />
     <label>Комментарий к адресу<textarea name={profile ? 'note' : 'addr_note'} rows={4} maxLength={300}
       placeholder="Например, вход со двора" defaultValue={address.addr_note ?? address.note ?? ''} /></label>
   </>;

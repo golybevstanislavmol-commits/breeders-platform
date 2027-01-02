@@ -32,6 +32,7 @@ const {stores}=require('../src/cities');
 const {warehouseFor}=require('../src/onec/orderRouting');
 const {isCustomPayment}=require('../src/paymentMethods');
 const {normalize}:typeof import('./phoneRules.mts')=require('./phoneRules.mts');
+const {readAddressLabel}:typeof import('./shopAddresses.mts')=require('./shopAddresses.mts');
 const pickup:{configure(cfg:object):void;locations(cfg:object):Point[]}=require('../src/pickup');
 
 const positive=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>0&&n<=2147483647;
@@ -156,6 +157,11 @@ function project({record,channel}:Pick<Submission,'record'|'channel'>){
       .map(k=>[k,text(d.pickup_location![k],500)])) as Point;
   }else{
     for(const [k,,max] of ADDR_FIELDS)details[k]=text(d[k],max);
+    if(desk&&d.addr_label){
+      const label=readAddressLabel(d.addr_label);
+      check(label!==null,wrongTerms);
+      if(label)details.addr_label=label;
+    }
     if(!desk&&d.addr_note)details.addr_note=text(d.addr_note,300);
     check(details.city&&details.street,'Укажите город, улицу и дом.');
     details.date=text(desk&&d.deskDate||d.date,10);

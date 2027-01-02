@@ -280,6 +280,20 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     await error(()=>update({...edit,version:3}),/покупателя/);
     await error(()=>update({payment:'qr_cash',version:3}),/покупателя/);
   });
+  await t.test('Сотрудник может изменить только название адреса без записи его значения в журнал',async()=>{
+    const ctx=order(true);
+    Object.assign(ctx.record.details,{method:'delivery',city:'Казань',street:'Улица 5',addr_label:'Квартира'});
+    const {id}=await save(ctx);
+    const details=async()=> (await one('SELECT details FROM v2.orders WHERE id=$1',[id])).details;
+    assert.equal((await details()).addr_label,'Квартира');
+    const changes=require('../v2Changes.cts');
+    const {key,session,buyer}=ctx;
+    const record={...ctx.record,id:key,details:{...ctx.record.details,addr_label:'Мастерская'}};
+    await changes.save(db,{key,session,buyer,packages,record,version:1},env);
+    assert.equal((await details()).addr_label,'Мастерская');
+    const {label}=await one('SELECT label FROM v2.order_changes WHERE order_id=$1',[id]);
+    assert.equal(label,'Название адреса · изменено');
+  });
   await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
     const previous=(await ledger.status(db)).lastId;
     await ledger.install(db);

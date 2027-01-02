@@ -10,7 +10,7 @@ const {legacyBuyerRole,legacyKindSQL}=require('./roles.mts');
 const labels=require('../src/services/clientLabels');
 const book=require('../src/services/clientAddresses');
 const {ADDR_FIELDS}=require('../src/checkoutFields');
-const {addressParts:parts,addressKey,uniqueAddresses,seed}=require('./shopAddresses.mts');
+const {addressParts:parts,addressKey,uniqueAddresses,readAddressLabel,seed}=require('./shopAddresses.mts');
 const {alternateBuyer}=require('../src/department');
 const {activeStatusSql}=require('../src/services/archiveStatus');
 const clean=(v: string)=>typeof v==='string'?v.trim():'';
@@ -172,12 +172,12 @@ function deliveries(present: Row,scope: string){
   const origin=personal?'o.created_by IS NULL':
     `o.created_by IS NOT NULL OR p.guest${scope==='desk'?' OR ('+ownBook+')':''}`;
   const v2=present?`UNION ALL
-    SELECT p.*,o.id,o.created_at,o.details,false AS own
+    SELECT p.*,o.id,o.created_at,o.details,false AS own,o.channel='desk' AS desk_order
     FROM selected p JOIN v2.orders o ON (o.user_id=p.uid${personal?'':`
       OR p.uid IS NULL AND p.guest AND o.user_id IS NULL AND o.details->>'buyerSubject'=p.subject`})
     WHERE ${goodStatus}${personal?" AND o.channel='shop'":''}`:'';
   return `history AS (
-    SELECT p.*,o.id,o.created_at,o.details AS d,(o.created_by IS NULL AND NOT p.guest) AS own
+    SELECT p.*,o.id,o.created_at,o.details AS d,(o.created_by IS NULL AND NOT p.guest) AS own,false AS desk_order
     FROM selected p JOIN public.orders o ON o.user_id=p.uid
     WHERE ${goodStatus} AND o.cancel_request_id IS NULL AND (${origin})
     ${v2}
@@ -210,7 +210,7 @@ async function orderAddresses(db: Db,profiles: Selection[],saved?: Row){
   const {rows:[{present}={}]}=await db.query("SELECT to_regclass('v2.orders') IS NOT NULL AS present");
   // A lookup returns only a presence flag. No codes, comments or order JSON
   // leave Postgres until a single authorized buyer has been selected.
-  const fields=preview?'DISTINCT subject':`${deliveryFields},
+  const fields=preview?'DISTINCT subject':`${deliveryFields},CASE WHEN desk_order THEN d->'addr_label' END AS addr_label,
     to_char(created_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY') AS day`;
   const {rows}=await db.query(`WITH selected AS (
     SELECT * FROM jsonb_to_recordset($1::jsonb) p(subject text,uid int,phone text,guest boolean)
@@ -218,6 +218,22 @@ async function orderAddresses(db: Db,profiles: Selection[],saved?: Row){
     SELECT ${fields} FROM eligible
     ${preview?'':'ORDER BY created_at DESC,id DESC'}`,preview?[JSON.stringify(people)]:[JSON.stringify(people),JSON.stringify(saved)]);
   return rows;
+}
+
+// An unnamed later delivery can update the door code without erasing a title.
+// Only use the selected buyer's already authorized desk orders for this lookup.
+function deskAddresses(items: Row[]){
+  const names=new Map<string,string>();
+  for(const row of items){
+    const label=readAddressLabel(row.addr_label);
+    if(!label)continue;
+    const key=addressKey(row);
+    if(!names.has(key))names.set(key,label);
+  }
+  return uniqueAddresses(items).map(({addr_label,...row}: Row)=>{
+    const label=names.get(addressKey(row));
+    return label?{...row,addr_label:label}:row;
+  });
 }
 
 // The imported personal book has only user_id and the five address fields.
@@ -325,7 +341,7 @@ function create(source: Connect,archiveService: Row,intake=false){
       const saved=await book.list(addressesDB(db),selected.card.subject);
       const orders=await orderAddresses(db,[selected],saved);
       const prior=[...orders,...saved].sort((a,b)=>dayKey(b).localeCompare(dayKey(a)));
-      return {items:uniqueAddresses([...recent,...prior])};
+      return {items:deskAddresses([...recent,...prior])};
     }),
     personalAddresses:(uid: number,phone: string)=>source((db: Db)=>personalAddresses(db,uid,phone)),
     // The private acceptance check samples the actual address book. A
@@ -368,4 +384,4 @@ function create(source: Connect,archiveService: Row,intake=false){
   };
 }
 
-module.exports={create,uniqueAddresses,addressKey,phoneUsed,eligibleDeliveries,deliveryFields};
+module.exports={create,uniqueAddresses,deskAddresses,addressKey,phoneUsed,eligibleDeliveries,deliveryFields};

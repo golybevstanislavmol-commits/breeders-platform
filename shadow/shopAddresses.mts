@@ -25,11 +25,17 @@ type Result = { to?: string; error?: string; form?: Form; remove?: SavedAddress 
 const path = profilePages.addresses;
 const deliveryFields = ADDR_FIELDS as [keyof DeliveryAddress, string, number][];
 const fields: [Field, string, number][] = [
-  ['label', 'Название адреса', 40], ...deliveryFields, ['note', 'Комментарий к адресу', 300]
+  ...deliveryFields, ['note', 'Комментарий к адресу', 300]
 ];
 const limit = 100;
 const required = (k: Field) => k === 'city' || k === 'street';
 const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+const invalid = /[<>\x00-\x1f]/;
+
+export function readAddressLabel(value: unknown): string | null {
+  const label = clean(value);
+  return label.length <= 40 && !invalid.test(label) ? label : null;
+}
 
 // The first (newest) delivery wins, including an intentionally empty door
 // code. The SQL match and both books use the same five address fields.
@@ -49,13 +55,15 @@ export function uniqueAddresses<T extends DestinationParts>(items: readonly T[])
 }
 
 export function read(values: Values, legacy = false): BookAddress | null {
-  const result: BookAddress = { label: '', city: '', street: '', flat: '', entrance: '', floor: '', intercom: '', note: '' };
+  const label = readAddressLabel(values.label);
+  if (label === null) return null;
+  const result: BookAddress = { label, city: '', street: '', flat: '', entrance: '', floor: '', intercom: '', note: '' };
   for (const [k, , max] of fields) {
     const raw = clean(values[k]);
     // Native form submissions use CRLF for a single textarea line break.
     const value = k === 'note' ? raw.replace(/\r\n?/g, '\n') : raw;
     if (required(k) && !value && !(legacy && k === 'city') || value.length > max) return null;
-    if (/[<>\x00-\x1f]/.test(k === 'note' ? value.replaceAll('\n', '') : value)) return null;
+    if (invalid.test(k === 'note' ? value.replaceAll('\n', '') : value)) return null;
     result[k] = value;
   }
   return result;

@@ -39,7 +39,7 @@ export type OrderDetails=Address&{
   version:number;kind?:ShopperRole;method:string;payment:string;feeCents:number|null;
   paymentLabel?:string|undefined;onecPaymentForm?:string|undefined;recipientOther?:boolean;
   recipientName?:string;recipientPhone?:string|null;buyerName?:string;buyer_phone?:string;
-  buyerSubject?:string;kennel?:string;orderNote?:string;addr_note?:string;
+  buyerSubject?:string;kennel?:string;orderNote?:string;addr_note?:string;addr_label?:string;
   date?:string;deskDate?:string|undefined;interval?:string;addr?:Address;
   point?:string;pickup_location?:Point;requestedDate?:boolean;route?:string;zoneId?:string;
   orderWarehouse?:string|undefined;warehouseRef?:string|null;managerRef?:string;managerName?:string;

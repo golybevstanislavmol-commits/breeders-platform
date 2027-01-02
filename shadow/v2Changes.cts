@@ -52,6 +52,7 @@ function changeLabel(before:Audit,after:Audit){
   if(!before.details?.onec_manager_id&&after.details?.onec_manager_id)
     changes.push({label:'Менеджер 1С',from:'',to:after.details.managerName||'Назначен'});
   if((before.details?.kennel||'')!==(after.details?.kennel||''))changes.push({label:'Питомник',personal:true});
+  if((before.details?.addr_label||'')!==(after.details?.addr_label||''))changes.push({label:'Название адреса',personal:true});
   if(before.total!==after.total&&before.total!=null&&after.total!=null&&
       !changes.some(c=>c.label==='Сумма товаров'&&c.from===rub(before.total)&&c.to===rub(after.total)))
     changes.push({label:'Итого',from:rub(before.total),to:rub(after.total)});
@@ -190,7 +191,7 @@ function sameTerms(d:OrderDetails,raw:OrderDetails,next:OrderDetails){
   const terms=(p:OrderDetails)=>[p.method,p.payment,p.feeCents,p.orderWarehouse,p.point,
     p.pickup_location?.city,p.pickup_location?.address,!!p.recipientOther,
     ...(p.recipientOther?[p.recipientName,p.recipientPhone]:[]),
-    ...[p.city,p.street,p.flat,p.entrance,p.floor,p.intercom,p.date,p.interval,p.kennel].map(text)];
+    ...[p.city,p.street,p.flat,p.entrance,p.floor,p.intercom,p.addr_label,p.date,p.interval,p.kennel].map(text)];
   const notes=(p:OrderDetails)=>[text(p.onecNotes?.order??p.orderNote),text(p.onecNotes?.delivery??p.addr_note)];
   return JSON.stringify(terms(d))===JSON.stringify(terms(next))&&
     JSON.stringify(notes(d))===JSON.stringify(notes(raw))&&

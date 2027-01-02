@@ -238,7 +238,7 @@ test('Повторный выбор клиента показывает его �
              (35,'Покупатель','+79000000035','breeder','!','u5',false,NULL);
   `);
   const address={city:'Москва',street:'Тестовая, 9',flat:'2А',entrance:'3',floor:'4'};
-  const legacy={method:'courier',phone:'8 (900) 000-00-31',addr:{...address,intercom:'secret',note:'private'}};
+  const legacy={method:'courier',phone:'8 (900) 000-00-31',addr_label:'private',addr:{...address,intercom:'secret',note:'private',label:'private'}};
   const old=(uid,day,status,d,staff=33)=>db.query(`INSERT INTO public.orders
     (user_id,created_by,created_at,items,address,total,status,details)
     VALUES ($1,$2,$3,'[]','private',100,$4,$5)`,[uid,staff,'2026-10-'+day+'T14:00:00Z',status,d]);
@@ -299,6 +299,11 @@ test('Повторный выбор клиента показывает его �
   assert.equal(summary.hasAddresses,true);
   assert.doesNotMatch(JSON.stringify(summary),/secret|intercom|private|Тестовая/);
   assert.deepEqual((await live.addresses('u35')).items,[{...address,day:'21.10.2026',intercom:'secret'}]);
+  await current(209,35,{...d,addr_label:'Питомник'});
+  await current(210,35,{...d,intercom:'',addr_label:''});
+  await current(211,35,{...d,addr_label:'Чужой адрес',recipientOther:true});
+  assert.deepEqual((await live.addresses('u35')).items,[{...address,day:'21.10.2026',intercom:'',addr_label:'Питомник'}]);
+  assert.doesNotMatch(JSON.stringify(await live.client('u35')),/Питомник|addr_label/);
   await current(205,31,{...d,buyer_phone:'+79000000031',buyerSubject:'c11',flat:'12'});
   assert.deepEqual((await live.addresses('c11')).items.map(a=>[a.flat,a.day]),[['12','21.10.2026'],['2А','12.10.2026']]);
 

@@ -95,6 +95,12 @@ function clients(store: Store,body: Row={},live: Row,ctx: Row){
   items.sort((a,b)=>a.name.localeCompare(b.name,'ru')||a.subject.localeCompare(b.subject));
   return {items:items.slice(0,20).map(c=>({...c})),conflict:!!full&&items.length>0};
 }
+// A source caption or a private V1 book label is never a staff-entered title.
+function editorAddress(row: Row){
+  const address=Object.fromEntries(ADDR_FIELDS.map(([k]: [string, ...unknown[]])=>[k,row[k]||'']));
+  if(row.addr_label)address.addr_label=row.addr_label;
+  return address;
+}
 function addresses(store: Store,subject: string,live: Row,trialRole: Row){
   // Trial addresses stay in the trial workspace, with exactly the same
   // role visibility as the receipt. Never lift the public 15-row cutoff
@@ -107,7 +113,7 @@ function addresses(store: Store,subject: string,live: Row,trialRole: Row){
       if(!visible(order,trialRole)||order.draft||order.status==='cancelled'||order.buyerSubject!==card.subject||
         d?.method!=='delivery'||d.recipientOther||d.for_other||phone(d.buyer_phone)!==card.phone||
         phone(d.recipientPhone)!==card.phone||!d.city||!d.street)continue;
-      rows.push({label:'Из черновика заказа',...Object.fromEntries(ADDR_FIELDS.map(([k]: [string, ...unknown[]])=>[k,d[k]||'']))});
+      rows.push({label:'Из черновика заказа',...editorAddress(d)});
     }
     return rows;
   }
@@ -120,7 +126,7 @@ function addresses(store: Store,subject: string,live: Row,trialRole: Row){
     if(!buyer||buyer.id!==selected.buyer.id||buyer.phone!==selected.buyer.phone)continue;
     items.push(...priorAddresses(row,buyer,true));
   }
-  return {items:require('./deskBuyers.cts').uniqueAddresses(items)};
+  return {items:require('./deskBuyers.cts').deskAddresses(items)};
 }
 
 const catalogs=new WeakMap();
@@ -221,4 +227,4 @@ async function productPage(snapshot: Snapshot,params: Row,desk: Row,discounts: R
   }
   return data;
 }
-module.exports={clients,client,addresses,resolveBuyer,products,productPage,catalog,priceFor,withDiscounts};
+module.exports={clients,client,addresses,editorAddress,resolveBuyer,products,productPage,catalog,priceFor,withDiscounts};

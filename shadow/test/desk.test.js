@@ -519,6 +519,40 @@ test('При повторном выборе покупателя доступн
   assert.deepEqual(store.get('42'),before);
 });
 
+test('Название адреса сотрудника сохраняется при повторе и правке только для выбранного покупателя',async t=>{
+  const {login,form,visit,store,hidden}=await fixture(t);
+  const first=await login(),{token,key}=first;
+  const send={...order(first),method:'courier',city:'Москва',street:'Новая, 50',addr_label:'  Питомник  ',intercom:'905'};
+  const lookup=async()=> (await visit(base+'/addresses',{token,subject:client})).json();
+  for(const addr_label of ['я'.repeat(41),'Дом\n1','<Дом>'])
+    await rejected(await visit(newPath,{...send,addr_label}));
+  await saved(await visit(newPath,send));
+  const d=store.trial(key).details;
+  assert.equal(d.addr_label,'Питомник');
+  assert.doesNotMatch(JSON.stringify([d.address,d.onecNotes]),/Питомник/);
+  assert.equal((await lookup()).items[0].addr_label,'Питомник');
+  assert.doesNotMatch(await (await visit(base+'/clients',{token,q:'№ 42'})).text(),/Питомник|addr_label/);
+  const repeat=await (await visit(newPath+'?repeat='+key)).text();
+  const edit=await (await visit(newPath+'?edit='+key)).text();
+  for(const html of [repeat,edit])
+    assert.match(html,/<input\b(?=[^>]*name="addr_label")[^>]*value="Питомник"/);
+  const update={...send,repeat_id:key,key:hidden(edit,'key'),addr_label:'Офис'};
+  await saved(await visit(newPath,update));
+  assert.equal(store.trial(key).details.addr_label,'Офис');
+  assert.doesNotMatch(JSON.stringify(store.trial(key).history),/Питомник|Офис/);
+  const {addr_label,...unchanged}=update;
+  const again=await (await visit(newPath+'?edit='+key)).text();
+  await saved(await visit(newPath,{...unchanged,key:hidden(again,'key'),intercom:'111'}));
+  assert.equal(store.trial(key).details.addr_label,addr_label);
+  await saved(await visit(newPath,{...send,key:(await form()).key,addr_label:'',intercom:''}));
+  const latest=(await lookup()).items[0];
+  assert.equal(latest.intercom,'');
+  assert.equal(latest.addr_label,'Офис');
+  const pickup=order(await form());
+  await saved(await visit(newPath,{...pickup,addr_label:'Лишнее'}));
+  assert.equal(store.trial(pickup.key).details.addr_label,undefined);
+});
+
 test('Повтор с карточки и по старой ссылке заново выбирает цены, адреса и серии',async t=>{
   const {login,visit,store,before,reprice}=await fixture(t);
   const {html,token}=await login();

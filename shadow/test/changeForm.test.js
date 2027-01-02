@@ -76,9 +76,20 @@ test('Привязки сверяются заново. Нет редактор�
   assert.equal(await editRecord(ctx),null);
 });
 
+test('Редактор не подставляет частную подпись адреса из перенесённого заказа',async()=>{
+  const ctx=await fixture('site');
+  const d=ctx.record.details;
+  d.addr={city:d.city,street:d.street,label:'Частная подпись'};
+  d.addr_label=d.addr.label;
+  const {repeat}=await editRecord(ctx);
+  assert.equal(repeat.details.addr.street,d.street);
+  assert.doesNotMatch(JSON.stringify(repeat.details.addr),/Частная подпись/);
+  assert.equal(d.addr.label,'Частная подпись');
+});
+
 function autosave(ctx){
   const {session,b,change,html}=ctx;
-  const fields={city:b.city,street:b.street,flat:'055',r_name:'Имя при правке',who:'other',
+  const fields={city:b.city,street:b.street,flat:'055',addr_label:'Загородный дом',r_name:'Имя при правке',who:'other',
     onec_comment:'Правка до обновления',payment:'online',method:'pickup',orderWarehouse:'Краснодар'};
   return {op:'draft',seq:'1',key:b.key,token:session.token,version:String(change.version),
     revision:html.match(/data-revision="([\w-]{43})"/)[1],
@@ -89,7 +100,8 @@ test('Черновик привязан к форме и сеансу. Нове�
   const ctx=await fixture(),{session}=ctx,b=autosave(ctx);
   assert.match(ctx.html,/src="\/deskDraft.js/);
   for(const change of [{token:'x'},{key:randomUUID()},{revision:'x'.repeat(43)},{version:'3'},
-    {seq:'0'},{draft:'{}'},{draft:JSON.stringify({fields:{subject:'u99'},lines:[]})}]){
+    {seq:'0'},{draft:'{}'},{draft:b.draft.replace('Загородный дом','я'.repeat(41))},
+    {draft:JSON.stringify({fields:{subject:'u99'},lines:[]})}]){
     assert.ok(editDraft(session,{...b,...change}).error);
   }
   assert.equal(session.forms.get(b.key).draft,undefined);
@@ -102,6 +114,7 @@ test('Черновик привязан к форме и сеансу. Нове�
   const [key,entry]=[...session.forms].at(-1);
   const {fields,lines}=entry.draft;
   assert.equal(fields.flat,'055');
+  assert.equal(fields.addr_label,'Загородный дом');
   assert.equal(fields.payment,undefined);
   assert.equal(fields.orderWarehouse,undefined);
   assert.equal(fields.method,undefined);

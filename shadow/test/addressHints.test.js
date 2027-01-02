@@ -121,6 +121,52 @@ test('Улица без номера дома ищется и при пусто�
   assert.equal(repeated.choices[0].source,'Яндекс Геосаджест');
 });
 
+test('Город из анкеты вне зон доставки распознаётся в строке и отдельных полях',async()=>{
+  const {calls,suggest}=fixture({response:()=>Response.json({results:[]})});
+  for(const city of ['Зеленоград','Владивосток','Троицк, Москва','Севастополь']){
+    const street='проспект Мира, 16с1';
+    for(const input of [{city,street},{street:city+', '+street+', кв. 901'}]){
+      const before=calls.length;
+      const result=await suggest(input,live());
+      assert.equal(calls.length,before+1,JSON.stringify(input));
+      assert.equal(calls.at(-1).url.searchParams.get('text'),city+', '+street);
+      assert.deepEqual(result.choices,[{city,street,hasHouse:true,source:'Введённый адрес'}]);
+      assert.equal(result.matched,false);
+    }
+    const local=await suggest({city});
+    assert.ok(local.choices.some(c=>c.city===city),city);
+  }
+});
+
+test('Нестандартный город из карточки клиента не мешает искать отдельно введённую улицу',async()=>{
+  const {calls,suggest}=fixture();
+  for(const [city,street,query] of [
+    ['Троицк','Проспект мира ','Проспект мира'],
+    ['МСК','Проспект мира ','Проспект мира'],
+    ['Московская обл., Москва','Тверская, 13, кв. 908','Тверская, 13'],
+    ['Москва и МО','ул. Тверск','ул. Тверск'],
+    ['Внесправочниковск','ул. Тверская, д. 13к2кв999, домофон 942','ул. Тверская, д. 13к2']
+  ]){
+    const before=calls.length;
+    const result=await suggest({city,street},live());
+    assert.equal(calls.length,before+1,city);
+    assert.equal(calls.at(-1).url.searchParams.get('text'),query);
+    assert.ok(result.choices.length);
+    assert.ok(result.choices.every(c=>c.source==='Яндекс Геосаджест'));
+    assert.equal(result.complete,false);
+  }
+  const before=calls.length;
+  for(const body of [
+    {street:'Внесправочниковск, ул. Тверская, д. 13'},
+    {city:'МСК',street:'13'}, {city:'МСК',street:'Петрова, дом 22'},
+    {city:'МСК',street:'ул. Тверская, д. 9991234567'},
+    {city:'МСК',street:address.street,flat:'1'},
+    {city:['МСК'],street:address.street}, {city:'М'.repeat(121),street:address.street},
+    {city:'МСК\n',street:address.street}, {city:'МСК',street:'ул. Тверская\n13'}
+  ])await suggest(body,live());
+  assert.equal(calls.length,before);
+});
+
 test('Do not send uncertain text, unmarked names, a partial place or extra form fields',async()=>{
   const {calls,suggest}=fixture();
   for(const body of [

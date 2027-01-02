@@ -7,6 +7,7 @@ const rules=require('./checkoutTerms.mts');
 const {moscowDay,validDay}=require('../src/delivery/runs');
 const {deskPrice:price}=require('./purchaseRules.mts');
 const {normalize}=require('./phoneRules.mts');
+const {readAddressLabel,addressKey}:typeof import('./shopAddresses.mts')=require('./shopAddresses.mts');
 const lookup=require('./deskLookup.cts');
 const deskDefaults=require('./deskDefaults.mts');
 const {frame,base}=require('./v2Checkout.cts');
@@ -97,6 +98,8 @@ function page(options: Row,session: Session,client: Row | null=null,repeat: Row 
     point:change.linked&&d.method==='pickup'&&d.point,warehouse:change.linked&&d.orderWarehouse};
   const entry: Row={pickup,settings,repeat:repeat?.id,application:repeat?.application,editVersion:changing,agreed:changing?repeat!.agreed:undefined,subject:repeat&&client?.subject,
     actor:pinned?.value,bindingError:pinned?.unlinked&&pinned.name,change,fixed,priceEdit,prepared:options.prepared===true};
+  if(d?.method==='courier'&&d.addr?.addr_label)
+    entry.namedAddress={key:addressKey(d.addr),label:d.addr.addr_label,other:!!d.for_other};
   // The existing guest application posts only the buyer and the selected
   // packs. Pin the original document and phone to the server-side form.
   if(repeat&&client?.pending)entry.pendingRepeatPhone=client.phone;
@@ -238,6 +241,10 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
   if(entry.bindingError)return {error:entry.bindingError};
   if(actor&&b.order_manager&&b.order_manager!==actor)return {error:'Ответственный не соответствует роли менеджера.'};
   if(!['me','other',undefined].includes(b.who))return {error:'Проверьте получателя.'};
+  const previous=entry.namedAddress;
+  const label=pickup?'':readAddressLabel(b.addr_label??(
+    previous&&previous.other===(b.who==='other')&&previous.key===addressKey(b)?previous.label:''));
+  if(label===null)return {error:'Проверьте название адреса. Допустимо до 40 символов.'};
   if((b.onec_comment||'').length>2000||(b.onec_delivery||'').length>2000)
     return {error:'Сократите комментарий до 2000 символов.'};
   Object.assign(fields,{method:pickup?'pickup':'delivery',payment:b.payment,redeem:'0',
@@ -268,6 +275,7 @@ async function order({b,session,sid,store,desk,snapshot,checkout,archiveService,
     pickup:point&&{city:point.city,address:point.address,hours:point.hours}});
   if(!result.order)return {error:result.problem||'Обновите состав заказа.'};
   const record=result.order;
+  if(label)record.details.addr_label=label;
   if(fields.recipient==='other'&&record.details?.recipientPhone!==fields.recipientPhone)
     return {error:'Проверьте код страны и номер получателя.'};
   if(record.points_used||record.details?.discount||record.items.some((l: Row)=>l.gift||l.redeemed||l.discount))

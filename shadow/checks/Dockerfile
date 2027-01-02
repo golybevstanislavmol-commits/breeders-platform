@@ -10,7 +10,7 @@ COPY src /srv/src
 COPY public/deskRedemption.js public/loyaltyPoints.js public/productOffers.js public/shopOffers.js /srv/public/
 COPY shadow/v2Onec.cts shadow/phoneRules.mts shadow/v2CustomersDelta.cts ./
 COPY scripts/archive-addresses.js /srv/scripts/
-COPY shadow/addressMerge.mts shadow/archiveFacts.mts shadow/archiveAddress.mts shadow/addressRules.mts shadow/shopAddresses.mts shadow/profilePages.mts ./
+COPY shadow/applicationCities.cts shadow/addressMerge.mts shadow/archiveFacts.mts shadow/archiveAddress.mts shadow/addressRules.mts shadow/shopAddresses.mts shadow/profilePages.mts ./
 COPY shadow/archiveSnapshot.cts shadow/v2Delta.cts shadow/disabledTrials.cts ./
 COPY shadow/checks/releaseStatus.mts shadow/checks/mergeSnapshot.mts shadow/checks/releaseReady.mts shadow/checks/legacyPayments.mts shadow/checks/releaseSites.mts shadow/checks/archiveStudy.mts ./checks/
 COPY shadow/checks/archivePatterns.mts ./checks/

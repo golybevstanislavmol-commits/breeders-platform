@@ -17,7 +17,7 @@ const take=(v:string|undefined,values:string[])=>v&&values.includes(v)?v:v?'othe
 const mode=env.ARCHIVE_JOB;
 let stage='binding';
 try{
-  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report','patterns'].includes(mode!))throw Error();
+  if(env.RAILWAY_SERVICE_NAME!=='ll-cutover-check'||!from||!to||!['collect','rebuild','report','patterns','sample'].includes(mode!))throw Error();
   const config={SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to,SHADOW_LIVE_PG_CA:env.V2_COMPARE_CA};
   if(target.mode(config)!=='copy')throw Error();
   const rows=await source.readOnly(to,env.V2_COMPARE_CA,async db=>{
@@ -34,7 +34,14 @@ try{
       WHERE NOT (a.data ? 'redacted') ORDER BY a.ordered DESC,a.id DESC`)).rows;
   });
   if(!rows.length)throw Error();
-  if(mode==='patterns')(await import('./archivePatterns.mts')).describe(rows);
+  if(mode==='patterns'||mode==='sample')(await import('./archivePatterns.mts')).describe(rows);
+  if(mode==='sample'){
+    const other=rows.filter(r=>r.method==='other'&&!r.receive&&/наша машина/iu.test([r.delivery,r.note,r.extra].join(' ')));
+    const ids=Array.from({length:6},(_,i)=>other[Math.floor(i*other.length/6)]!.ref);
+    const docs=await onec.archiveReader(env).sample(ids);
+    const code=(v?:string)=>typeof v==='string'&&/^[А-ЯЁ][а-яёА-ЯЁ]{2,65}$/u.test(v)?v:'';
+    console.log('Cutover detail enum '+JSON.stringify(docs.map(d=>code(d.СпособДоставки))));
+  }
   stage='read';
   const documents=mode==='collect'?await onec.archiveReader(env).pages(rows[0]!.ordered):null;
   const out:Parameters<typeof facts.save>[1]=[];

@@ -414,3 +414,20 @@ test('Синтетические KM в изолированной очереди
     assert.equal(x.posts.length,0);
   });
 });
+
+test('Сверка KM читает только номера, отклоняет дубли, пропуски и чужой документ',async()=>{
+  const reference=id();
+  const current=row(reference,{НомерПоДаннымКлиента:'KM-000120'});
+  const verify=(value)=>onec.inspectNumbers(env,120,reference,{fetch:async(url,options)=>{
+    assert.equal(options.method,'GET');
+    assert.equal(options.body,undefined);
+    assert.equal(url.searchParams.get('$select'),'НомерПоДаннымКлиента,Ref_Key,DeletionMark');
+    return Response.json({value});
+  }});
+  assert.equal((await verify([current])).confirmed,true);
+  for(const rows of [[],[current,current],[{...current,DeletionMark:true}],[{...current,Ref_Key:id()}],
+    [current,row(id(),{НомерПоДаннымКлиента:'KM-000121'})]]){
+    assert.equal((await verify(rows)).confirmed,false);
+  }
+  await assert.rejects(verify(new Array(1001).fill(current)));
+});

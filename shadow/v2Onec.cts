@@ -703,6 +703,31 @@ async function inspect(env:Env={},{fetch:send=globalThis.fetch}:Options={}){
   }
   return result;
 }
-const api={install,create,inspect};
+// A confirmation by site KM, never by the internal 1C document number.
+// Abort on truncated responses, ambiguous identities or a different document.
+async function inspectNumbers(env:Env, last:number, linked:string|null, {fetch:send=globalThis.fetch}:Options={}){
+  const config=settings(env,true);
+  ensure(config&&Number.isSafeInteger(last)&&last>0&&last<2147483647,'CONFIG');
+  const {read}=transport(config!,send,true).inspection;
+  const field='НомерПоДаннымКлиента';
+  const prefix="НомерПоДаннымКлиента ge 'KM-000000' and НомерПоДаннымКлиента le 'KM-9999999999'";
+  const rows=await read<{НомерПоДаннымКлиента:string;Ref_Key:string;DeletionMark:boolean}>(
+    orderEntity,[field,'Ref_Key','DeletionMark'],prefix,1001);
+  ensure(rows.length<1001,'INCOMPLETE');
+  const numbers=new Set<number>();
+  let duplicates=0,matched=false,highest=0;
+  for(const row of rows){
+    const value=row.НомерПоДаннымКлиента;
+    if(!/^KM-\d{6,10}$/.test(value))continue;
+    const id=Number(value.slice(3));
+    if(numbers.has(id))duplicates++;
+    numbers.add(id);
+    highest=Math.max(highest,id);
+    if(id===last&&guid(linked)&&ref(linked)===ref(row.Ref_Key)&&row.DeletionMark===false)matched=true;
+  }
+  return {highest:highest?ledger.number(highest):null,duplicates,matched,nextFree:!numbers.has(last+1),
+    confirmed:matched&&highest===last&&duplicates===0};
+}
+const api={install,create,inspect,inspectNumbers};
 export type Module=typeof api;
 module.exports=api;

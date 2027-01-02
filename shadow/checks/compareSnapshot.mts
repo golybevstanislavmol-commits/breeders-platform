@@ -17,7 +17,10 @@ try{
         console.log('Cutover difference '+JSON.stringify({name,...diff}));
     }
   }
-  if(!result.same||!result.numberMatches||result.activated)process.exitCode=2;
+  if(process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check'&&process.env.CHECK_READINESS==='1'){
+    // Report-only mode also checks the legacy queue, 1C assignments and KM.
+    await import('./releaseStatus.mts');
+  }else if(!result.same||!result.numberMatches||result.activated)process.exitCode=2;
 }catch{
   console.error('Сверка не завершена. Проверьте подключения V1 и V2, привязку снимка и структуру таблиц.');
   process.exitCode=1;

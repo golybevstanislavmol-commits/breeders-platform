@@ -1,0 +1,77 @@
+// Read-only deployment rehearsal. Never log credentials, identifiers of people,
+// document payloads, addresses, tokens or untrusted exception text.
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+const source:import('../source.cts').Module=require('../source.cts');
+const target:import('../v2Database.cts').Module=require('../v2Database.cts');
+const onec:import('../v2Onec.cts').Module=require('../v2Onec.cts');
+const {projection}:import('../v2Import.cts').Module=require('../v2Import.cts');
+const {tables}:import('../v2Tables.cts').Module=require('../v2Tables.cts');
+const env=process.env;
+let stage='connections';
+try{
+  const from=env.V1_COMPARE_URL,to=env.V2_COMPARE_URL;
+  if(!from||!to||target.mode({SHADOW_MODE:'mirror',SHADOW_IMPORT:'once',SHADOW_SOURCE_URL:from,SHADOW_LIVE_URL:to})!=='copy')
+    throw Error();
+  const result=await source.readOnly(to,env.V2_COMPARE_CA,async dst=>{
+    const snapshot=await target.manifest(dst);
+    if(snapshot.origin!==source.sourceId(from)||snapshot.destination!==source.sourceId(to))throw Error();
+    return source.readOnly(from,env.V1_COMPARE_CA,async src=>{
+      stage='legacy';
+      const {rows:[numbers]}=await src.query<{id:number;ref:string|null}>(`SELECT o.id::int AS id, u.job->>'ref' AS ref
+        FROM public.orders o LEFT JOIN public.ut_orders u ON u.order_id=o.id ORDER BY o.id DESC LIMIT 1`);
+      if(!numbers)throw Error();
+      const {rows:[stats]}=await src.query(`SELECT
+        count(*)::int AS linked, count(*) FILTER(WHERE state='synced')::int AS synced,
+        count(*) FILTER(WHERE state IN ('queued','working'))::int AS busy,
+        count(*) FILTER(WHERE state='error')::int AS errors,
+        count(*) FILTER(WHERE state NOT IN ('synced','queued','working','error'))::int AS other,
+        (SELECT count(*)::int FROM public.order_payment_links
+          WHERE closed_at IS NULL AND invalidated_at IS NULL AND paid_at IS NULL AND
+          failed_at IS NULL AND expires_at>now()) AS open_links
+        FROM public.ut_orders`);
+      const {rows:[work]}=await dst.query(`SELECT
+        (SELECT count(*)::int FROM v2.orders) AS orders,
+        (SELECT count(*)::int FROM v2.queue) AS jobs,
+        (SELECT count(*)::int FROM v2.bank_payments) AS payments,
+        (SELECT count(*)::int FROM v2.onec_documents) AS documents`);
+      console.log('Cutover queues '+JSON.stringify({legacy:stats,v2:work}));
+      for(const name of ['users','orders','archive_contacts','archive_orders'] as const){
+        stage=name;
+        const a=await projection(src,name,tables[name],()=>{});
+        const b=await projection(dst,name,tables[name],()=>{},false);
+        if(!a||!b)throw Error();
+        const common=a.names.filter(k=>b.names.includes(k));
+        const left=a.defs.filter(k=>!b.defs.includes(k)),right=b.defs.filter(k=>!a.defs.includes(k));
+        const rows=async (db:typeof src,sql:string)=>(await db.query<{key:string;facts:Record<string,string>}>(
+          `SELECT encode(sha256(convert_to(p.id::text,'UTF8')),'hex') AS key,
+           (SELECT jsonb_object_agg(k, encode(sha256(convert_to(v::text,'UTF8')),'hex'))
+             FROM jsonb_each(to_jsonb(p)) t(k,v) WHERE k=ANY($1::text[])) AS facts FROM (${sql}) p`,[common])).rows;
+        const base=new Map((await rows(dst,b.sql)).map(x=>[x.key,x.facts]));
+        const changes:Record<string,number>={};
+        for(const {key,facts} of await rows(src,a.sql)){
+          const before=base.get(key);
+          if(before)for(const k of common)if(facts[k]!==before[k])changes[k]=(changes[k]||0)+1;
+        }
+        console.log('Cutover fields '+JSON.stringify({name,left,right,changes}));
+      }
+      stage='customers';
+      try{
+        const clients:import('../v2CustomersDelta.cts').Module=require('../v2CustomersDelta.cts');
+        console.log('Cutover customers '+JSON.stringify(await clients.audit(src,dst)));
+      }catch(e){
+        console.error('Cutover customer audit incomplete '+(e&&typeof e==='object'&&'code' in e&&/^[0-9A-Z]{5}$/.test(String(e.code))?e.code:'validation'));
+        process.exitCode=1;
+      }
+      return numbers;
+    });
+  });
+  stage='onec';
+  const settings=await onec.inspect(env);
+  console.log('Cutover 1C '+JSON.stringify(settings));
+  stage='numbers';
+  console.log('Cutover KM '+JSON.stringify(await onec.inspectNumbers(env,result.id,result.ref)));
+}catch{
+  console.error('Cutover incomplete '+stage);
+  process.exitCode=1;
+}

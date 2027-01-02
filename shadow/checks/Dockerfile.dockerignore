@@ -4,3 +4,7 @@
 !shadow/*.cts
 !shadow/checks
 !shadow/checks/compareSnapshot.mts
+!shadow/checks/releaseStatus.mts
+!src
+!src/**
+!shadow/phoneRules.mts

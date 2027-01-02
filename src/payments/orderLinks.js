@@ -52,8 +52,8 @@ async function panel(db,o,env=process.env) {
 
 function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),send=sendMessage,
     verify=require('../onec/orderShipment').verifyPaymentReady,
-    readPayments=require('../onec/paymentRead').readPayments,notify}={}) {
-  const managed=auto.managed({db,tx,env,bank,readState,verify,readPayments,notify,
+    readPayments=require('../onec/paymentRead').readPayments,notify,existingOnly=false}={}) {
+  const managed=auto.managed({db,tx,env,bank,readState,verify,readPayments,notify,existingOnly,
     syncLegacy:async row=>{
       const link=await linkFor(db,row.order_id);
       if (link?.code===row.code && link.method_changed && !link.managed) await sync(link);
@@ -207,7 +207,7 @@ function service({db=pool,tx=inTx,env=process.env,bank=createOrderGateway(env),s
     check(pending && o.payment_state==='pending' && active(o,link) && link.expires_at>Date.now());
     return {redirect:link.form_url};
   }
-  return {execute,customer,summary:managed.summary,confirm:managed.confirm,
+  return {...(!existingOnly && {execute}),customer,summary:managed.summary,confirm:managed.confirm,
     resolveNumber:managed.resolveNumber,returnNumber:managed.returnNumber,preview:managed.preview,contents:managed.contents,
     tick:async()=>{if (ready(env)) await managed.tick();}};
 }

@@ -49,7 +49,7 @@ async function panel(db,order,env,customer=false) {
   return data;
 }
 
-function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify=notifyManagers}) {
+function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify=notifyManagers,existingOnly=false}) {
   async function inspect(o) {
     check(ready(o),error);
     if (!await verify(o,o.job)) return null;
@@ -215,7 +215,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
       check(o && l && !l.refused && l.bank_id===link.bank_id && l.state===link.state &&
         l.retry_started_at?.getTime()===link.retry_started_at?.getTime() &&
         l.checked_at?.getTime()===link.checked_at?.getTime(),error);
-      const credited=await saveBank(c,o,l,r);
+      const credited=await saveBank(c,o,l,r,existingOnly);
       const updated=await ledger(c,o.id), active=updated.at(-1);
       if (fresh && before.job.version===o.job.version) await remember(c,o,fresh,updated);
       const b=balance(o,updated,fresh);
@@ -229,7 +229,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
         await invalidate(c,o,active);
         if (!latest) await c.query('UPDATE order_payment_links SET next_check=now() WHERE code=$1',[active.code]);
       }
-      const decline=!monitor && latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
+      const decline=!existingOnly && !monitor && latest && allowDecline && enabled(env) && (mismatch || active.invalidated_at) &&
         r.registered && l.bank_id && !l.failed_at && !l.decline_attempted_at && !l.closed_at;
       if (decline) await c.query('UPDATE order_payment_links SET decline_attempted_at=now() WHERE code=$1',[l.code]);
       await project(c,o,env,fresh);
@@ -237,7 +237,7 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
         before.job.version===o.job.version && !await current(c,o.id) && active.form_url;
       return {o,b,credited,decline,url};
     });
-    if (result.credited) {
+    if (!existingOnly && result.credited) {
       try { await notify(result.o,result.credited,result.b); }
       catch { console.warn('sber orders notification unavailable',link.order_id); }
     }
@@ -384,34 +384,42 @@ function managed({db,tx,env,bank,readState,verify,readPayments,syncLegacy,notify
   }
 
   async function tick() {
-    if (!retryChecked && enabled(env) && env.SBER_ORDER_RETRY) {
+    if (!existingOnly && !retryChecked && enabled(env) && env.SBER_ORDER_RETRY) {
       retryChecked=true;
       try { await requestedRetry(); }
       catch { console.warn('sber orders retry verification failed'); }
     }
+    // The cutover gateway can only poll earlier issued, still open attempts.
+    // Use the same atomic claim, retry window and bank verification as V1.
+    const selector=existingOnly
+      ? "managed AND bank_id IS NOT NULL AND NOT refused AND closed_at IS NULL AND bank_state='pending'"
+      : "(managed OR method_changed AND closed_at IS NULL)";
     const due=await db.query(`UPDATE order_payment_links SET next_check=now()+interval '5 minutes'
       WHERE code IN (SELECT code FROM order_payment_links WHERE next_check<=now()
-         AND (managed OR method_changed AND closed_at IS NULL)
+         AND ${selector}
          ORDER BY next_check LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING order_id,code,managed`);
     for (const row of due.rows) {
       try {
+        if (existingOnly && !row.managed) continue;
         if (!row.managed) {
           await syncLegacy(row);
           continue;
         }
         const rows=await ledger(db,row.order_id);
         const l=rows.find(t=>t.code===row.code);
+        if (existingOnly && (!l?.managed || !l.bank_id || l.closed_at || l.refused || l.state!=='pending')) continue;
         if (l?.refused) {
           await db.query('UPDATE order_payment_links SET next_check=NULL WHERE code=$1',[row.code]);
           continue;
         }
         await sync(l);
       } catch (err) {
+        if (existingOnly) { console.warn('Existing payment verification deferred'); continue; }
         const {code,reason}=diagnostic(err);
         console.warn('sber orders pending status',row.order_id,code,reason);
       }
     }
-    if (!enabled(env)) return;
+    if (existingOnly || !enabled(env)) return;
     const {rows:[row]}=await db.query(`UPDATE orders SET sber_next_try=now()+interval '5 minutes' WHERE id=(
       SELECT o.id FROM orders o JOIN ut_orders u ON u.order_id=o.id
       LEFT JOIN order_payment_pages p ON p.order_id=o.id

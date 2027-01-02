@@ -1,0 +1,9 @@
+.git/
+**/.env*
+node_modules/
+test/
+scripts/
+data/
+src/server.js
+src/bootstrap.js
+src/jobs.js

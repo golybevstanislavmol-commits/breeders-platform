@@ -62,7 +62,7 @@ async function remember(c,o,p,rows) {
 const states={paid:'Оплата подтверждена',expired:'Платёж закрыт без списания',refunded:'Оплата возвращена',
   reversed:'Платёж отменён',partial:'Частичный возврат',review:'Требуется сверка с банком',pending:'Ожидается оплата'};
 
-async function saveBank(c,o,l,r) {
+async function saveBank(c,o,l,r,existingOnly=false) {
   const {id,state,registered,refunded}=r;
   check(!l.bank_id || l.bank_id===id,error);
   // Поздний ответ не должен затереть поступление денег.
@@ -81,7 +81,7 @@ async function saveBank(c,o,l,r) {
     [l.code,id,final,paid,refunded||0,terminal]);
   if (final!==l.state) {
     await history(c,o,states[final]+' · '+l.bank_number+' · '+rub(Number(l.amount_kopecks)/100));
-    if (terminal) await c.query('UPDATE orders SET sber_next_try=NULL WHERE id=$1',[o.id]);
+    if (terminal && !existingOnly) await c.query('UPDATE orders SET sber_next_try=NULL WHERE id=$1',[o.id]);
   }
   return paid?received({...l,state:final}):0;
 }

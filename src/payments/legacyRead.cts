@@ -29,16 +29,26 @@ async function inspectOrder(o:Row,io=inspection,stage: (name:string)=>void=()=>{
  stage('lookup');
  const x=await io.lookup(number(o.id));
  if(!x)return;
+ // A dispatch date can move after checkout. Such a change does not
+ // alter the invoice. Every other term and every line is still compared.
+ const doc={...j.doc,ДатаОтгрузки:x.ДатаОтгрузки};
  stage('terms');
- if(!sameTerms(x,j.doc))return;
+ if(!sameTerms(x,doc)){
+  const fields=['НомерПоДаннымКлиента','Партнер_Key','Контрагент_Key','Склад_Key','Соглашение_Key',
+    'Организация_Key','Валюта_Key','СуммаДокумента','ТребуетсяДоставка','ТочкаДоставки_Key',
+    'ЗонаДоставки_Key','АдресДоставки','СпособДоставки25','СпособУказанияДоставки','ВидПланированияДоставки'];
+  const mismatch=fields.filter(k=>x[k]!==doc[k]);
+  stage(mismatch.length?'terms-'+mismatch.join(','):'delivery-fields');
+  return;
+ }
  stage('lines');
- if(!same(x,j.doc))return;
+ if(!same(x,doc))return;
  stage('review');
  const result=await review(o,j,x,io);
  stage(result.shipment.paymentConflict?'conflict':result.shipment.warning?'invoice-warning':
     !result.covered?'coverage':'invoice-binding');
  if(result.shipment.paymentConflict||!result.invoice||j.invoice?.ref!==result.invoice.ref)return;
- const next={...j,version:x.DataVersion,remote:x.Статус,warehouse:result.warehouse,
+ const next={...j,doc,version:x.DataVersion,remote:x.Статус,warehouse:result.warehouse,
   shipment:result.shipment,invoice:result.invoice};
  if(!paymentReady(o,next,result)){
   if(result.covered)stage('reservation');

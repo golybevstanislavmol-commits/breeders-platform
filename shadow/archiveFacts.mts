@@ -70,6 +70,24 @@ function compact(address: string) {
 // A locality may include an explicitly marked neighbourhood before the
 // actual street. Validate the rest with the same address-book grammar.
 function withDistrict(value: string, note: string) {
+  // Keep "ст." verbatim (station or stanitsa). Require a separate
+  // explicit street, a complete house and a single named locality.
+  const station = /(^|, |(?:район|р-н) )(ст\.\s*)([а-яё-]{2,32})(?=[, ]+(?:ул(?:ица)?|пер(?:еулок)?|проезд|пр-т|шоссе|проспект)[. ])/iu;
+  const locality = value.match(station);
+  if (locality) {
+    const from = locality[1]!.trim() && locality[1]!.trim() !== ',' ? locality[1]!.trim() + ', ' : locality[1]!;
+    const base = archiveAddress({ address: value.replace(station, from + '$3'), note });
+    const name = locality[3]!;
+    if (base && base.city.split(', ').at(-1) === name)
+      return { ...base, city: base.city.slice(0, -name.length) + 'ст. ' + name };
+  }
+  const tsn = /(^|, )((?:тер\. )?тсн )([а-яё-]{2,32})(-\d{1,3})?(?=, )/iu;
+  const community = value.match(tsn);
+  if (community) {
+    const base = archiveAddress({ address: value.replace(tsn, '$1снт $3'), note });
+    if (base?.city.split(', ').at(-1) === 'снт ' + community[3])
+      return { ...base, city: base.city.slice(0, -('снт ' + community[3]).length) + community[0].slice(community[1]!.length) };
+  }
   const society = /(^|, )(снт [а-яё-]{2,32})(-\d{1,3})(?=, )/iu;
   const named = value.match(society);
   if (named) {

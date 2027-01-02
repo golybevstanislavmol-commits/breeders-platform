@@ -67,7 +67,7 @@ try{
     if(!(street||shipDate||details.method||details.date||details.paymentLabel))stats.unavailable++;
     out.push({...result,signature:r.signature,ref:r.ref,method,form,required,carrier,ship});
   }
-  console.log('Cutover coverage '+JSON.stringify({mode,orders:rows.length,...stats}));
+  console.log('Cutover coverage '+JSON.stringify({mode:applying?'fill':mode,orders:rows.length,...stats}));
   stage='validation';
   if(stats.conflict||!out.length||stats.matched<out.length*(mode==='collect'?0.9:1)||out.length!==rows.length)throw Error();
   const scan=()=>history.readHistory(work=>source.readOnly(to,env.V2_COMPARE_CA,work));
@@ -93,8 +93,6 @@ try{
       verify(after,plan.expected);
       console.log('Cutover detail committed '+JSON.stringify({saved,...totals(after)}));
     }
-    const left=rows.map((r,i)=>({...r,street:r.street||out[i]!.street,receive:r.receive||out[i]!.details.method||'',payment:r.payment||out[i]!.details.paymentLabel||''}));
-    (await import('./archivePatterns.mts')).describe(left);
   }
   stage='publish';
   if(mode==='rebuild'||mode==='collect')await target.connect(config,async db=>{
@@ -105,7 +103,7 @@ try{
   stage='check';
   const {orders}=await scan();
   const count=(fn:(order:typeof orders[number])=>boolean)=>orders.filter(fn).length;
-  console.log('Cutover archive '+JSON.stringify({mode,saved:mode==='rebuild'||mode==='collect'?out.length:saved,
+  console.log('Cutover archive '+JSON.stringify({mode:applying?'fill':mode,saved:mode==='rebuild'||mode==='collect'?out.length:saved,
     visible:orders.length,address:count(r=>!!r.street&&!!r.city),ship:count(r=>!!r.shipDate),
     method:count(r=>!!r.details.method),payment:count(r=>!!r.details.paymentLabel)}));
 }catch{console.log('Cutover incomplete archive.'+stage)}

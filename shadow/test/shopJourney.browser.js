@@ -13,7 +13,7 @@ const {openStore}=require('../store.cts');
 const {build}=require('../catalog.cts');
 const {web}=require('../http.cts');
 const {create}=require('../accounts.mts');
-const {title}=require('../roles.mts');
+const {title,shopper}=require('../roles.mts');
 
 async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
   const store=openStore(':memory:',randomBytes(32).toString('base64url'));
@@ -79,8 +79,7 @@ async function shop(t,zones,expiryDates,excluded=[],extraRows=[]){
     }
     if(viaAdmin){
       await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
-      await page.locator('[data-home="'+role+'"]').waitFor();
-      await press(page.locator(mobile?'.ll-nav [data-section=catalog]':'.ll-welcome a'));
+      await page.waitForURL(origin+'/catalog');
       await page.locator('.ll-preview-bar').waitFor();
     }
     await page.locator(admin?'[data-home=admin]':start==='/favorites'?'.dc-saved':'.dc-grid').waitFor();
@@ -109,6 +108,10 @@ test('Один интерфейс и переходы в кабинетах вс
     await screen('admin');
     for(const role of ['manager','lead','owner','breeder','applicant']){
       await press(page.locator('.ll-preview-roles button[value="'+role+'"]'));
+      if(shopper(role)){
+        await page.waitForURL('**/catalog');
+        await press(page.locator('.ll-nav a[href="/account"]'));
+      }
       await screen(role);
       const link=page.locator('.ll-welcome a');
       const path=await link.getAttribute('href');
@@ -159,6 +162,7 @@ async function checkShopHeader(page,saved=0){
   const header=page.locator('.ll-head');
   assert.equal(await page.locator('header').count(),1);
   assert.equal(await page.locator('.ll-brand').count(),1);
+  assert.equal(await header.locator('.ll-brand').getAttribute('href'),'/catalog');
   const logo=header.locator('.ll-brand img');
   assert.equal(await logo.getAttribute('src'),'/brand/ligalap.svg?v=2');
   assert.equal(await logo.getAttribute('width'),'626');
@@ -271,11 +275,16 @@ async function completeCheckout({page,origin,mobile,press}){
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   };
   await method('pickup');
+  assert.ok(await form.locator('#df-add-address').isHidden());
   assert.match(await form.locator('#df-pickup').innerText(),/Тестовая, 5/);
   assert.ok(await form.locator('[name=point][value="0"]').isChecked());
   await method('delivery');
   assert.ok(!(await values()).includes('point'));
   const address=form.locator('#df-full-address');
+  assert.ok(await address.isHidden());
+  await press(form.getByRole('button',{name:'Добавить адрес',exact:true}));
+  assert.ok(await form.locator('#df-add-address').isHidden());
+  assert.ok(await field('addr_label').evaluate(el=>el===document.activeElement));
   await address.fill('Москва, ул. Тестовая');
   await address.press('Enter');
   assert.match(await form.locator('#df-address-result').innerText(),/Проверьте/);
@@ -785,6 +794,7 @@ test('Клиент видит цену и рейсы без служебных �
   const form=page.locator('form[data-shop]');
   const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
   const line=form.locator('#df-full-address[role=combobox]');
+  await press(form.locator('#df-add-address'));
   await line.fill('Казань, ул. Мира, 12, кв. 35, домофон 777');
   await line.press('Enter');
   const response=await next;
@@ -937,6 +947,7 @@ test('Адресная книга в оформлении и кабинете ·
     await field('email').fill('change@example.invalid');
     await fee('125.25');
     await check(first,home);
+    assert.ok(await form.locator('#df-add-address').isHidden());
     assert.equal(await form.locator('a[href="/profile#street"],a[href="/profile/addresses"]').count(),0);
     assert.doesNotMatch(await choices.innerText(),/73517|66824/);
     assert.equal(await choices.locator('[name=addr]').count(),3);
@@ -1049,6 +1060,19 @@ test('Адресная книга в оформлении и кабинете ·
     await action(rows.last(),'confirm');
     await action(book,'delete');
     assert.equal(await rows.count(),1);
+    await page.goto(origin+'/catalog?kind='+role);
+    await press(page.locator('[data-item="3"] .dc-add button'));
+    await page.locator('[data-item="3"] .dc-step').waitFor();
+    await page.goto(checkout);
+    await change(office);
+    page.once('dialog',d=>d.accept());
+    await press(remove);
+    await form.getByRole('button',{name:'Добавить адрес',exact:true}).waitFor();
+    assert.ok(await line.isHidden());
+    assert.ok(await form.locator('.df-new-address').isHidden());
+    assert.equal(await field('street').inputValue(),'');
+    await press(form.locator('#df-add-address'));
+    await line.waitFor();
     assert.deepEqual(errors,[]);
   });
 });
@@ -1108,6 +1132,7 @@ test('Другой получатель, смена города и вторая
     };
     await change('СПБ','Санкт-Петербург');
     assert.equal(await field('city').inputValue(),'Санкт-Петербург');
+    await press(form.locator('#df-add-address'));
     await field('city').fill('Пушкин');
     await change('Варшавка','Москва');
     assert.equal(await field('city').inputValue(),'Пушкин');
@@ -1293,6 +1318,7 @@ test('Товар без цены в заказе с доставкой. Все �
       await form.waitFor();
       const next=page.waitForResponse(r=>r.url()===origin+'/checkout/quote');
       const line=form.locator('#df-full-address[role=combobox]');
+      await press(form.locator('#df-add-address'));
       await line.fill('Казань, ул. Мира, 12');
       await line.press('Enter');
       const {quote}=await (await next).json();

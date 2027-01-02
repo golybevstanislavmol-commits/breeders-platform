@@ -104,7 +104,8 @@ test('Скидка от настройки администратором до �
       if(await by('.ll-preview-bar').count())await navigate('.ll-preview-bar a[href="/preview"]');
       else await page.goto('/preview');
       await navigate('.ll-preview-roles button[value='+role+']');
-      await by('[data-home="'+role+'"]').waitFor();
+      if(['breeder','owner'].includes(role))assert.equal(new URL(page.url()).pathname,'/catalog');
+      else await by('[data-home="'+role+'"]').waitFor();
       await by('.ll-preview-bar').waitFor();
     }
     async function prices(area,reduced,role){
@@ -118,7 +119,7 @@ test('Скидка от настройки администратором до �
       }else assert.equal(await area.locator('del,.dc-saving').count(),0);
     }
     async function catalog(role,reduced){
-      await page.goto('/catalog');
+      if(new URL(page.url()).pathname!=='/catalog')await page.goto('/catalog');
       const tile=by('.dc-grid [data-item="11"]');
       await tile.waitFor();
       await prices(tile,reduced,role);

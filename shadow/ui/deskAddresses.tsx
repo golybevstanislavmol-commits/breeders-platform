@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { query } from './query';
 import { enter } from './motion';
+import { addressEntry } from './addressEntry';
 import type { Desk, Buyer } from './deskTypes';
 
 type Values = Record<string, string>;
@@ -76,13 +77,17 @@ function SavedAddresses({ desk, subject, receive, current, choose }: Props) {
 export function deskAddresses(desk: Desk, totals: () => void) {
   const { form, field, el, error, request, signal } = desk;
   const inputs = [...form.querySelectorAll<HTMLInputElement>('.df-addr input')];
+  const entry = addressEntry(form);
   const list = el('address-list');
   const root = list && createRoot(list);
   const fields = window.checkoutAddress?.(form);
   function refresh() { error(''); totals(); }
   const oneLine = window.deskAddress?.(form, fields, refresh);
   let rows: Address[] = [];
-  const receive = (items: Address[]) => { rows = items; };
+  const receive = (items: Address[]) => {
+    rows = items;
+    if (items.length) entry?.('editor');
+  };
   let subject = '', revision = 0;
   const drafts = new Map<string, { phone: string; values: Values }>();
   let owner: { subject: string; phone: string } | undefined;
@@ -118,7 +123,11 @@ export function deskAddresses(desk: Desk, totals: () => void) {
   }
   function mark() {
     if (!root) return;
+    if (!el('add-address').hidden && hasAddress()) entry?.('editor');
     root.render(subject ? <SavedAddresses key={revision} {...{ desk, subject, receive, choose }} current={read(true)}/> : null);
+  }
+  function hasAddress() {
+    return oneLine?.input.value.trim() || inputs.some(n => n.name !== 'city' && n.value.trim());
   }
   function select(buyer: Buyer | null) {
     close?.();
@@ -137,6 +146,7 @@ export function deskAddresses(desk: Desk, totals: () => void) {
       field('city').value = buyer?.city || '';
       fields?.load();
     }
+    entry?.(hasAddress() ? 'editor' : 'add');
     flushSync(mark);
   }
   function remember() {

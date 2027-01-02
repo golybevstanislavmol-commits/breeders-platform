@@ -43,6 +43,10 @@ test('Шесть кабинетов через «Войти как» и возв
     await navigate('.login button');
     for(const role of roles.names)await t.test(roles.title(role),async()=>{
       if(role!=='admin')await navigate('.ll-preview-roles [value="'+role+'"]');
+      if(roles.shopper(role)){
+        assert.equal(new URL(page.url()).pathname,'/catalog');
+        await navigate('.ll-nav a[href="/account"]');
+      }
       const home=by('[data-home="'+role+'"]');
       await home.waitFor();
       assert.equal(await home.locator('h1').count(),1);
@@ -68,6 +72,9 @@ test('Шесть кабинетов через «Войти как» и возв
           assert.equal(await by('form[action="/roles"]').count(),5);
         }
       }else if(roles.shopper(role)){
+        await navigate('.ll-brand');
+        assert.equal(new URL(page.url()).pathname,'/catalog');
+        await navigate('.ll-nav a[href="/account"]');
         for(const [path,title,section] of [
           ['/profile',role==='owner'?'Мой питомец':'Мой питомник','#records'],
           ['/profile/addresses','Мои адреса','#street'],

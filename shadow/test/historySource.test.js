@@ -211,7 +211,7 @@ test('Одна согласованная проекция архива, про�
     const session={identity:{role:'admin',id:'1',epoch:'0'},role:'admin',token:'local'};
     const enter=role=>require('../acting.cts').handle({session,history,post:true,b:{action:'start',subject:'u2',role},
       send:()=>null,redirect:path=>path,replace:next=>assert.equal(next.customer.role,expected)});
-    assert.equal(enter(expected),'/account');
+    assert.equal(enter(expected),'/catalog');
     assert.equal(enter(expected==='owner'?'breeder':'owner'),null);
   }
 });

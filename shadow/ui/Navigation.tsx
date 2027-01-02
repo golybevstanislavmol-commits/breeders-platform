@@ -87,8 +87,8 @@ export function CatalogStatus({ outside = false }: { outside?: boolean }) {
 export function header({ tools, outside, ...props }: NavProps & {
   tools: { content: string }; outside: boolean;
 }) {
-  const { role, counts } = props;
-  const href = !role ? '/' : shopper(role) && !counts.home ? '/catalog' : undefined;
+  const { role } = props;
+  const href = !role ? '/' : shopper(role) ? links.catalog[0] : undefined;
   const nav = navigation(props);
   const logo = <img src="/brand/ligalap.svg?v=2" width={626} height={117} alt="ЛигаЛап"
     decoding="async" fetchPriority="low" />;

@@ -133,12 +133,18 @@ async function navigate(page,selector,status=200){
   const [response]=await Promise.all([page.waitForNavigation(),control.click()]);
   assert.equal(response.status(),status,'Переход '+new URL(response.url()).pathname);
 }
-async function login(page,number,password,status=200){
+async function login(page,number,password,status=200,destination='/account'){
   await page.goto('/login');
   await page.locator('form[action="/login"] [name=phone]').fill(number);
   await page.locator('form[action="/login"] [name=password]').fill(password);
   await navigate(page,'form[action="/login"] button',status);
-  assert.equal(new URL(page.url()).pathname,status===200?'/account':'/login');
+  assert.equal(new URL(page.url()).pathname,status===200?destination:'/login');
+}
+
+async function openBuyerAccount(page){
+  await page.locator('.dc-grid').waitFor();
+  await navigate(page,'.ll-nav a[href="/account"]');
+  assert.equal(new URL(page.url()).pathname,'/account');
 }
 
 // Seed both an imported login and a staff-created profile. Their confirmed
@@ -184,7 +190,7 @@ async function smsLogin(page,number,sms,destination){
   const code=message.text.match(/^ЛигаЛап\. Вход (\d{6})$/u)?.[1];
   assert.ok(code,'Используется шаблон СМС для восстановления доступа');
   const otp=page.locator('[name=code][autocomplete=one-time-code]');
-  for(const wrong of destination==='/account'?[true,false]:[false]){
+  for(const wrong of destination==='/catalog'?[true,false]:[false]){
     assert.equal(new URL(page.url()).pathname,'/access');
     const body=await page.locator('body').innerText();
     assert.ok(!body.includes(code));
@@ -283,6 +289,10 @@ test('Покупатели V2 в браузере',async t=>{
     await by('#df-new [name=kind]').selectOption(kind);
     await by('#df-new [name=name]').fill(name);
     await by('[name=orderWarehouse]').selectOption(warehouse);
+    assert.ok(await by('[name=street]').isHidden());
+    await manager.getByRole('button',{name:'Добавить адрес',exact:true}).click();
+    assert.ok(await by('#df-full-address').isVisible());
+    assert.ok(await by('#df-add-address').isHidden());
     await by('[name=city]').fill('Москва');
     await by('[name=street]').fill('Пример, 1');
     await by('[name=payment]').selectOption('qr_cash');
@@ -491,7 +501,8 @@ test('Покупатели V2 в браузере',async t=>{
     assert.equal(history.state(),'ready');
     checkProfile();
     const buyer=await page(width);
-    await login(buyer,customer,secret);
+    await login(buyer,customer,secret,200,'/catalog');
+    await openBuyerAccount(buyer);
     const advisor=buyer.locator('.ll-home aside');
     assert.match(await advisor.innerText(),mobile?/Сотрудник отдела/:/Руководитель отдела/);
     await navigate(buyer,'.ll-home a[href="/profile/notifications"]');
@@ -505,7 +516,8 @@ test('Покупатели V2 в браузере',async t=>{
       });
       assert.deepEqual(saved,kennels);
     }
-    assert.equal((await buyer.goto('/catalog')).status(),200);
+    await navigate(buyer,'.ll-brand');
+    assert.equal(new URL(buyer.url()).pathname,'/catalog');
     assert.ok((await buyer.locator('.dc-sku').first().innerText()).includes(product.sku));
     await fits(buyer);
 
@@ -576,12 +588,14 @@ test('Покупатели V2 в браузере',async t=>{
       async(browser,open)=>{
         const number=phone(id),other=await open();
         if(id===existing){
-          await login(other,number,password);
+          await login(other,number,password,200,'/catalog');
+          await openBuyerAccount(other);
           await navigate(other,'a[href="/password"]');
           assert.equal(await other.locator('button[value=sendSms]').isVisible(),true);
           assert.equal(await other.locator('input[name=password]').count(),0);
         }
-        await smsLogin(browser,number,sms,'/account');
+        await smsLogin(browser,number,sms,'/catalog');
+        await openBuyerAccount(browser);
         const role=id===existing?'breeder':'owner';
         assert.equal(await browser.locator('.ll-home').getAttribute('data-home'),role);
         if(id===guest){
@@ -604,7 +618,8 @@ test('Покупатели V2 в браузере',async t=>{
           await login(other,number,password,401);
           assert.equal((await other.request.get('/purchases')).status(),403);
         }
-        await login(other,number,secret);
+        await login(other,number,secret,200,'/catalog');
+        await openBuyerAccount(other);
         assert.equal(await other.locator('.ll-home').getAttribute('data-home'),role);
       });
 

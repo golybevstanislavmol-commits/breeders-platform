@@ -183,7 +183,8 @@ function Review({ desk }: { desk: Desk }) {
   useLayoutEffect(() => { if (!review.hidden) enter(review); }, [review, state.empty]);
   function inspect() {
     if (!form.querySelector<HTMLInputElement>('[name=subject]')?.value && find) return focus(find);
-    const invalid = [...form.querySelectorAll<HTMLInputElement>(':invalid')].find(e => e.willValidate && e.getClientRects().length);
+    const invalid = [...form.querySelectorAll<HTMLElement>(':invalid, #df-add-address')].find(e =>
+      (e.id === 'df-add-address' || ('willValidate' in e && e.willValidate)) && e.getClientRects().length);
     const issue = !get('blocked').hidden && cart.querySelector('.df-lot-block .df-warning')?.parentElement;
     focus(invalid || issue || summary);
   }

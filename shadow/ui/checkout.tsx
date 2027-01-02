@@ -3,6 +3,7 @@ import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {useMutation} from '@tanstack/react-query';
 import {query} from './query';
+import {addressEntry} from './addressEntry';
 
 type Form = HTMLFormElement;
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -61,6 +62,9 @@ function restore(form: Form, old: Form) {
     }
     const next = form.querySelector<HTMLInputElement>('#df-full-address');
     if (next) next.value = line;
+    if (id === 'new' && find<HTMLDetailsElement>(old, '#df-address-editor').open) {
+      find<HTMLDetailsElement>(form, '#df-address-editor').open = true;
+    }
   }
   const method = selected(old, 'method')?.value;
   for (const el of form.querySelectorAll<HTMLInputElement>('[name=method]')) {
@@ -122,6 +126,7 @@ function connectAddress(form: Form, refresh: Refresh) {
 
 function connect(form: Form, refresh: Refresh) {
   common.deskPhone?.bind(form);
+  const entry = addressEntry(form);
   const {fields, line, close} = connectAddress(form, refresh);
   const hints = common.deliveryAddress;
   const dynamic = !!form.querySelector('[data-delivery-checkout]');
@@ -157,7 +162,7 @@ function connect(form: Form, refresh: Refresh) {
       amount: pending && !goods ? 'Цена уточняется' : money((Math.round(goods * 100) + Math.round((fee || 0) * 100)) / 100)
     };
   }
-  return {form, fields, line, close, calculator, summary};
+  return {form, fields, line, close, calculator, summary, entry};
 }
 type Checkout = ReturnType<typeof connect>;
 type Summary = ReturnType<Checkout['summary']>;
@@ -221,6 +226,7 @@ function AddressBook({checkout, book, other, refresh}: {
       const next = first();
       if (next) find(next.closest<HTMLElement>('.addr-item')!, '[data-primary]').hidden = false;
       choose(next || fresh);
+      if (!book.querySelector('.addr-item')) checkout.entry?.('add');
     },
     onSettled() {
       form.inert = false;
@@ -262,8 +268,9 @@ function AddressBook({checkout, book, other, refresh}: {
 
   useLayoutEffect(() => {
     form.dataset.savedAddress = previous?.value || '';
-    editor.hidden = !editing && radio !== fresh;
-    fresh.closest('label')!.hidden = !book.querySelector('.addr-item');
+    const hasAddresses = !!book.querySelector('.addr-item');
+    if (hasAddresses) checkout.entry?.(editing || radio === fresh ? 'editor' : 'saved');
+    fresh.closest('label')!.hidden = !hasAddresses;
     find(editor, '[data-address-heading]').hidden = !editing;
     find(editor, '[data-address-actions]').hidden = !editing && !first();
     find(editor, '[data-address-delete]').hidden = !editing;

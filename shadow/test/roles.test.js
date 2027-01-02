@@ -201,6 +201,9 @@ test('Шесть изолированных логинов. Доступы вы�
       assert.match((await check('/team',200)).body,/Заказы отдела/);
     }
     if(roles.shopper(role)){
+      assert.equal(auth.to,'/catalog');
+      for(const entry of ['/','/login','/access','/roles/'+role])
+        assert.equal((await check(entry,303)).to,'/catalog',entry);
       const catalog=await check('/catalog?basic=1',200);
       assert.match(catalog.body,/action="\/cart\/add"/);
       await check('/catalog?kind='+(role==='owner'?'breeder':'owner'),403);

@@ -59,6 +59,7 @@ test('Повтор берёт действующую скидку, подтве�
     await page.goto(origin+base+'/new?repeat='+record.id);
     if(role==='lead')await by('[name=order_manager]').selectOption(manager.value);
     await by('[name=orderWarehouse]').selectOption('Варшавка');
+    await by('#df-add-address').click();
     await by('[name=street]').fill('Пример, 42');
     assert.equal(await amount(),'584₽');
     assert.match(await by('.df-discount').innerText(),/20%/);

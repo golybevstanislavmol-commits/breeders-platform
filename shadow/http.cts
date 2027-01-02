@@ -579,11 +579,11 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(training)return enter(identity,'/');
       if(intake&&identity.live&&identity.role==='applicant')return enter(identity,resume===invitePath?invitePath:'/application');
       if(logistics?.matches(resume)||resume==='/admin/staff'||resume==='/preview'||resume==='/history/review'||resume===catalogPreferences.path)return enter(identity,resume);
-      if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:'/account');
+      if(resume===invitePath)return enter(identity,identity.role==='applicant'?invitePath:roles.accountStart(identity.role));
       if(isProfilePath(resume)||['/history/report','/favorites','/app/site','/clients',discountAdmin.path].includes(resume))return enter(identity,roles.allowed(identity.role,resume,false)?resume:null);
       if(dest==='manager')return enter(identity,resume||v2.base);
       if(dest==='auto')return enter(identity,'/catalog');
-      return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?'/account':null);
+      return enter(identity,dest?'/catalog?kind='+dest:b.start==='account'?roles.accountStart(identity.role):null);
     }
     if(!session&&!post&&manager)return send(200,loginPage(false,'manager'));
     if(!session&&query)return send(200,loginPage(false,query.get('kind')||'auto'));
@@ -619,7 +619,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         res.setHeader('Set-Cookie',cookie(sid,maxAge));
     };
     const {role,profile}=session;
-    if(invited&&role!=='applicant')return redirect('/account');
+    if(invited&&role!=='applicant')return redirect(roles.accountStart(role));
     let currentDiscounts;
     const discounts=()=>currentDiscounts??=training?[]:discountPrice.active(store,now);
     const assortment=()=>require('./catalog.cts').orderable(catalog());

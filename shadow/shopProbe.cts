@@ -94,7 +94,7 @@ async function check({desk,status,catalog}: { desk: Row; status: () => Row; cata
         const choices=await visit('choices','/preview');
         const token=choices.match(/name="token" value="([\w-]{43})"/)?.[1];
         ensure(token&&new RegExp('<button(?=[^>]*name="role")(?=[^>]*value="'+kind+'")[^>]*>').test(choices));
-        await visit('switch','/preview',{token,role:kind,action:'start'},'/account');
+        await visit('switch','/preview',{token,role:kind,action:'start'},'/catalog');
         const home=await visit('home','/account');
         ensure(home.includes('data-home="'+kind+'"')&&home.includes('class="ll-preview-bar"'));
       }else await visit('login','/login',{phone:loginName(kind),password,role:kind,catalog:kind},url);

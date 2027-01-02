@@ -1,4 +1,5 @@
 import { AddressPaste } from './AddressPaste';
+import type { ReactNode } from 'react';
 import { NoteField } from './CheckoutTermsNote';
 import type {
   Address, CheckoutConfig, CheckoutRepeat, CheckoutRules, Destinations, Point, Previous, Settings
@@ -87,6 +88,20 @@ export function CustomerAddressFields({ fields, address, profile = false }: {
   </>;
 }
 
+function AddressEntry({ children, address, saved = false, selected = false }: {
+  children: ReactNode; address: Address; saved?: boolean; selected?: boolean;
+}) {
+  // City alone is a default from the profile or warehouse, not a delivery address.
+  const empty = !saved && !['street', 'flat', 'entrance', 'floor', 'intercom', 'addr_label', 'addr_note']
+    .some(key => address[key]?.trim());
+  return <details id="df-address-editor" hidden={selected} open={!empty && !selected} className="ll-address-add">
+    <summary id="df-add-address" className="df-link" role="button" hidden={!empty}>
+      <span aria-hidden="true">+ </span>Добавить адрес
+    </summary>
+    <fieldset>{children}</fieldset>
+  </details>;
+}
+
 function DestinationsForm({ book, fields, values }: { book: Destinations; fields: CheckoutRules['fields']; values: Address }) {
   const { addresses = [], addressVersion, addressCity } = book;
   const selected = addresses.find(a => a.id === values.addr);
@@ -119,7 +134,7 @@ function DestinationsForm({ book, fields, values }: { book: Destinations; fields
         </label>
       </div>
     </div>
-    <fieldset id="df-address-editor" hidden={!!selected && !editing}>
+    <AddressEntry address={current} saved={!!addresses.length} selected={!!selected && !editing}>
       <b data-address-heading="" hidden={!editing}>Изменить адрес</b>
       <CustomerAddressFields fields={fields} address={current} />
       <small data-address-info="">Адрес сохранится после оформления заказа.</small>
@@ -128,7 +143,7 @@ function DestinationsForm({ book, fields, values }: { book: Destinations; fields
         <button type="button" data-address-delete="" hidden={!editing}>Удалить адрес</button>
       </div>
       <small role="alert" data-address-error="" hidden />
-    </fieldset>
+    </AddressEntry>
   </>;
 }
 
@@ -148,7 +163,9 @@ function Courier({ settings, previous, changing, rules, book, method }: TermsPro
         <div id="df-address-list" aria-live="polite" />
         <small>Проверьте адрес у клиента. После оформления адрес покупателя можно будет выбрать снова.</small>
       </div>
-      <AddressInputs fields={rules.fields} address={address} />
+      <AddressEntry address={address}>
+        <AddressInputs fields={rules.fields} address={address} />
+      </AddressEntry>
     </>}
     <fieldset id="df-schedule">
       {dynamic ? <div className="dc" data-delivery-checkout="" data-initial-date={initial}>

@@ -21,10 +21,10 @@ const legacyKindSQL="CASE WHEN count(DISTINCT details->>'kind')=1 THEN min(detai
 const legacyBuyerRole = (kind: unknown): ShopperRole => shopper(kind)?kind:'breeder';
 const manager = (role: unknown): role is ManagerRole => role==='manager'||role==='lead';
 const staff = (role: unknown): role is StaffRole => role==='admin'||manager(role);
-const home = (role: unknown) => valid(role)?({
-  admin:'/account',lead:'/',manager:'/',applicant:'/application',
-  breeder:'/account',owner:'/account'
-})[role]:null;
+// A regular sign-in and the administrator's role preview share the same entry.
+const accountStart = (role: unknown) => shopper(role)?'/catalog':'/account';
+const home = (role: unknown) => !valid(role)?null:
+  manager(role)?'/':role==='applicant'?'/application':accountStart(role);
 const shopPaths=new Set(['/cart','/cart/add','/checkout','/purchases']);
 const desk='/manager/v2-orders';
 const shortcuts=/^\/(?:manager\/orders\/new|admin\/desk\/new|manager\/v2-orders\/create)\/?(?:\?|$)/;
@@ -68,4 +68,4 @@ function visible(record: Review | null | undefined, role: unknown): boolean {
   return !!record&&!record.shopPricing?.issued&&(role==='admin'||role==='lead'&&['lead','manager'].includes(record.reviewRole ?? '')||
     role==='manager'&&record.reviewRole==='manager');
 }
-export {legacyKindSQL,legacyBuyerRole,names,valid,loginName,title,shopper,manager,staff,home,shopPaths,shortcuts,allowed,visible};
+export {legacyKindSQL,legacyBuyerRole,names,valid,loginName,title,shopper,manager,staff,accountStart,home,shopPaths,shortcuts,allowed,visible};

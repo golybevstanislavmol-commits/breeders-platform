@@ -25,7 +25,7 @@ function handle({session,store,history,post,b,send,redirect,replace,trialAccess=
     const next={origin:session.origin,expires:session.expires,token:randomBytes(32).toString('base64url'),
       profile,workspaces,application:application||{},role:identity.role,identity,...scope};
     replace(next);
-    return redirect('/account');
+    return redirect(roles.accountStart(identity.role));
   }
   if(b.action==='exit'&&session.admin&&fields())return switchTo(admin);
   if(b.action==='search'&&fields('q')){

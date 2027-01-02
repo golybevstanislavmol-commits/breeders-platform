@@ -238,6 +238,12 @@ for(const alias of [null,'manager','lead'])test(
     await by('#df-products .df-add').click();
     await by('#df-products .dd-input').fill('8017,15');
     await by('#df-picker-done').click();
+    assert.ok(await by('[name=street]').isHidden());
+    await resize(390);
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await by('.desk-review button').click();
+    assert.ok(await by('#df-add-address').evaluate(el=>el===document.activeElement));
+    await by('#df-add-address').click();
     await by('[name=city]').fill('Москва');
     await by('[name=street]').fill('Мира, 12');
     await by('.dc-status').filter({hasText:/выберите склад Москва/i}).waitFor();
@@ -290,6 +296,7 @@ for(const alias of [null,'manager','lead'])test(
     await page.goto(origin+base+'/new?repeat=a45388&subject='+guest.subject);
     await by('[name=order_manager]').selectOption('7:1');
     await by('[name=orderWarehouse]').selectOption(warehouse);
+    await by('#df-add-address').click();
     await by('[name=city]').fill('Москва');
     await by('[name=street]').fill('Мира, 12');
     const money=async selector=>(await by(selector).innerText()).replace(/\s+/gu,'');
@@ -322,6 +329,7 @@ for(const alias of [null,'manager','lead'])test(
     assert.equal(await by('script[src^="/deskBuyerLookup.js"]').count(),0);
     await by('#df-create').click();
     await by('#df-new [name=name]').fill('Мария');
+    await by('#df-add-address').click();
     await by('[name=street]').fill('Мира, 12');
     const phone=by('#df-new [name=phone]');
     const panel=by('#df-buyer-lookup');
@@ -370,6 +378,7 @@ for(const alias of [null,'manager','lead'])test(
     await by('.desk-kennel summary').click();
     await by('[name=kennel_names]').fill(kennel);
     await by('[name=orderWarehouse]').selectOption(warehouse);
+    await by('#df-add-address').click();
     await by('[name=city]').fill('Москва');
     await by('[name=street]').fill('Мира, 12');
     await by('[name=payment]').selectOption('online');
@@ -468,6 +477,7 @@ async function checkAddresses(page,client){
     const subject=new URLSearchParams(route.request().postData()).get('subject');
     subjects.push(subject);
     if(subject==='u28'){delayed=route;return}
+    if(subject==='u29')return route.fulfill({json:{items:[]}});
     return route.fulfill({json:{items:[saved]}});
   });
   await page.route('**'+base+'/addresses/suggest',route=>route.fulfill({json:{choices:[]}}));
@@ -480,6 +490,8 @@ async function checkAddresses(page,client){
   await page.reload();
   const row=by('#df-address-list .df-address');
   await row.waitFor();
+  const add=page.getByRole('button',{name:'Добавить адрес',exact:true});
+  assert.ok(await add.isHidden());
   assert.deepEqual(subjects,[client.subject]);
   assert.equal((await read()).street,'');
   assert.ok(!(await row.textContent()).includes(saved.intercom));
@@ -504,6 +516,19 @@ async function checkAddresses(page,client){
   assert.deepEqual(await read(),draft);
   assert.match(await row.textContent(),/Почтовая/);
   await change();
+  await select({...client,subject:'u29',city:'Омск'});
+  await add.waitFor();
+  assert.ok(await by('[name=street]').isHidden());
+  await add.click();
+  assert.ok(await by('#df-full-address').evaluate(el=>el===document.activeElement));
+  assert.equal(await by('[name=city]').inputValue(),'Омск');
+  await by('[name=street]').fill('Лесная, 7');
+  await change();
+  await select({...client,subject:'u29',city:'Омск'});
+  assert.ok(await by('[name=street]').isVisible());
+  assert.equal((await read()).street,'Лесная, 7');
+  await change();
+  await add.click();
   await by('[name=street]').fill('Ввели вручную, 8');
   await select();
   assert.equal((await read()).street,'Ввели вручную, 8');
@@ -535,6 +560,10 @@ async function checkAddresses(page,client){
   await by('#df-create').click();
   assert.equal((await read()).street,'');
   assert.equal(subjects.length,count);
+  assert.ok(await add.isVisible());
+  assert.equal(await by('[name=street]').evaluate(el=>el.reportValidity()),false);
+  assert.ok(await by('[name=street]').isVisible());
+  assert.ok(await add.isHidden());
   await change();
   await select();
   await row.click();

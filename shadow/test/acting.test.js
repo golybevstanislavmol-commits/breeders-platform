@@ -23,7 +23,7 @@ test('Только авторизованный администратор мо�
   let current=token;
   for(const role of roles.names.filter(roles.loginName)){
     const start=await request('/preview',303,{token:current,action:'start',role});
-    assert.equal(start.to,'/account');
+    assert.equal(start.to,roles.shopper(role)?'/catalog':'/account');
     const view=await request(start.to);
     assert.ok(view.token&&view.token!==current);
     assert.match(view.html,/ll-preview-bar/);

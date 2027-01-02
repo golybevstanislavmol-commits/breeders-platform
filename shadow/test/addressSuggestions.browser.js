@@ -106,6 +106,8 @@ test('Присоединение React сохраняет начатый вво�
     await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1">'+html);
     const initial='Москва, ул. Мира, 12, кв. 5, домофон 123';
     const input=page.locator('#df-full-address');
+    assert.ok(await input.isHidden());
+    await page.getByRole('button',{name:'Добавить адрес',exact:true}).click();
     await input.fill(initial);
     await input.evaluate(el=>{window.original=el;el.setSelectionRange(3,6)});
     for(const entry of ['runtime','address','delivery'])await page.addScriptTag({content:read(entry)});

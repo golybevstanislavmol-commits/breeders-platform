@@ -8,6 +8,7 @@ const onec:import('../v2Onec.cts').Module=require('../v2Onec.cts');
 const {projection}:import('../v2Import.cts').Module=require('../v2Import.cts');
 const {tables}:import('../v2Tables.cts').Module=require('../v2Tables.cts');
 const env=process.env;
+export let confirmedKM:string|null=null;
 let stage='connections';
 try{
   const from=env.V1_COMPARE_URL,to=env.V2_COMPARE_URL;
@@ -74,6 +75,29 @@ try{
         }
         console.log('Cutover fields '+JSON.stringify({name,left,right,changes}));
       }
+      stage='sites';
+      for(const name of ['kennel_sites','animals','site_litters','offspring','photos']){
+        const columns=name==='kennel_sites'?'id,user_id,slug,published':name==='photos'?
+          "id,user_id,kennel_id,sha256(data),sha256(thumb)":'id,user_id,kennel_id';
+        async function sites(db:typeof src,schema:string){
+          const {rows:[r]}=await db.query<{n:number;sig:string}>(`SELECT count(*)::int AS n,
+            encode(sha256(convert_to(string_agg(jsonb_build_array(${columns})::text,',' ORDER BY id),'UTF8')),'hex') AS sig FROM ${schema}.${name}`);
+          return r!;
+        }
+        const old=await sites(src,'public'),next=await sites(dst,'ll_sites');
+        console.log('Cutover sites '+JSON.stringify({name,before:old.n,after:next.n,same:old.sig===next.sig}));
+        if(old.sig!==next.sig)process.exitCode=1;
+      }
+      stage='trials';
+      const flags=await dst.query(`SELECT
+        (SELECT count(*)::int FROM v2.state_trials) AS trials,
+        (SELECT count(*)::int FROM v2.state_changes) AS changes,
+        (SELECT count(*)::int FROM v2.client_accounts) AS clients,
+        (SELECT count(*)::int FROM v2.client_applications WHERE status='approved') AS approved,
+        (SELECT count(*)::int FROM v2.client_accounts WHERE name ~* '(тест|test|проверка)' OR phone LIKE '+700000%') AS suspected,
+        (SELECT count(*)::int FROM v2.desk_clients) AS guests,
+        (SELECT count(*)::int FROM public.users WHERE name ~* '(тест|test|проверка)' OR phone LIKE '700000%') AS legacy`);
+      console.log('Cutover trials '+JSON.stringify(flags.rows[0]));
       stage='customers';
       try{
         const clients:import('../v2CustomersDelta.cts').Module=require('../v2CustomersDelta.cts');
@@ -89,7 +113,9 @@ try{
   const settings=await onec.inspect(env);
   console.log('Cutover 1C '+JSON.stringify(settings));
   stage='numbers';
-  console.log('Cutover KM '+JSON.stringify(await onec.inspectNumbers(env,result.id,result.ref)));
+  const km=await onec.inspectNumbers(env,result.id,result.ref);
+  console.log('Cutover KM '+JSON.stringify(km));
+  if(km.confirmed&&km.nextFree&&settings.configured&&settings.retail)confirmedKM=km.highest;
 }catch{
   console.error('Cutover incomplete '+stage);
   process.exitCode=1;

@@ -15,7 +15,7 @@ const keys={
   onec_series_stock:['item','variant','warehouse']
 } satisfies Partial<Record<keyof typeof tables,string[]>>;
 type Name=keyof typeof keys;
-type Binding={origin:string;destination:string};
+type Binding={origin:string;destination:string;guestIds?:ReadonlyMap<number,number>};
 type Plan={name:Name;selection:NonNullable<Awaited<ReturnType<typeof projection>>>;temp:string;count:number};
 type Counts={count:number;inserted:number;updated:number;addedColumns:string[]};
 const names=Object.keys(keys) as Name[];
@@ -53,19 +53,32 @@ async function stage(src:Db,dst:Db,name:Name):Promise<Plan>{
   return {name,selection,temp,count};
 }
 
-// Check the owner of every imported order by both V1 id and phone. Orders
-// anonymized at the source have no account to validate. No contact is logged.
-async function buyers(src:Db,dst:Db,orders:Plan){
-  const sql=(path:string)=>`SELECT DISTINCT o.user_id AS id,
-      sha256(convert_to(nullif(u.phone,''),'UTF8')) AS phone
+// Re-key only the incoming orders of verified, login-less guests. The map
+// is supplied by customers.guestIds under the same transaction's locks.
+// Match every order to an exact id and phone, not just a set of buyers.
+async function buyers(src:Db,dst:Db,orders:Plan,guestIds:ReadonlyMap<number,number>=new Map()){
+  if(guestIds.size){
+    const from=[...guestIds.keys()],to=[...guestIds.values()];
+    check(new Set(to).size===from.length&&from.every((id,i)=>Number.isInteger(id)&&id>0&&
+      Number.isInteger(to[i])&&to[i]!>id&&!guestIds.has(to[i]!)),'guest_map');
+    const already=await src.query('SELECT FROM public.users WHERE id=ANY($1::int[]) LIMIT 1',[to]);
+    check(already.rowCount===0,'guest_overlap');
+    await dst.query(`UPDATE ${orders.temp} o SET user_id=m.new_id
+      FROM unnest($1::int[],$2::int[]) m(old_id,new_id) WHERE o.user_id=m.old_id`,[from,to]);
+  }
+  const sql=(path:string)=>`SELECT o.id,o.user_id AS uid,
+      sha256(convert_to(nullif(u.phone,''),'UTF8')) AS phone,
+      (u.desk_guest AND u.role='breeder' AND NOT u.is_admin AND u.staff_login IS NULL
+        AND u.source='manager' AND u.password_hash='!' AND u.phone ~ '^7[0-9]{10}$') AS guest
     FROM ${path} o LEFT JOIN public.users u ON u.id=o.user_id
-    WHERE o.user_id IS NOT NULL ORDER BY o.user_id`;
-  type Customer={id:number;phone:Buffer|null};
+    WHERE o.user_id IS NOT NULL ORDER BY o.id`;
+  type Customer={id:number;uid:number;phone:Buffer|null;guest:boolean};
   const left=await src.query<Customer>(sql('public.orders'));
   const right=await dst.query<Customer>(sql(orders.temp));
-  check(left.rows.length===right.rows.length&&left.rows.every(({id,phone},i)=>{
-    const row=right.rows[i];
-    return row&&id===row.id&&phone&&row.phone&&phone.equals(row.phone);
+  check(left.rows.length===right.rows.length&&left.rows.every(({id,uid,phone,guest},i)=>{
+    const row=right.rows[i],mapped=guestIds.get(uid);
+    return row&&id===row.id&&(mapped??uid)===row.uid&&(mapped==null||guest&&row.guest)&&
+      phone&&row.phone&&phone.equals(row.phone);
   }),'buyer');
 }
 
@@ -84,7 +97,7 @@ async function merge(dst:Db,{name,selection,temp,count}:Plan):Promise<Counts>{
   const key=keys[name],match=key.map(k=>'t.'+quote(k)+'=p.'+quote(k)).join(' AND ');
   const absent='p.'+quote(key[0]!)+' IS NULL';
   // No DELETE, orphaning, key reassignment or implicit recreation of orders.
-  const linked=name==='archive_orders'?'ref':
+  const linked=name==='orders'?'user_id':name==='archive_orders'?'ref':
     name==='order_payment_links'||name==='order_events'?'order_id':null;
   const conflict=linked?' OR t.'+quote(linked)+' IS DISTINCT FROM p.'+quote(linked):'';
   const {rows:[before]}=await dst.query(`SELECT count(*)::int AS n,
@@ -136,7 +149,7 @@ async function apply(src:Db,dst:Db,binding:Binding){
       AND c.relname=ANY($1::text[]) AND (c.relkind<>'r' OR c.relhasrules OR c.relhastriggers OR c.relhassubclass)`,[names]);
     check(rowCount===0,'unsafe_schema');
     step='buyers';
-    await buyers(src,dst,plans[0]!);
+    await buyers(src,dst,plans[0]!,binding.guestIds);
     const report={} as Record<Name,Counts>;
     for(const plan of plans){
       step='merge.'+plan.name;

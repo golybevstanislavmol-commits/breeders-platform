@@ -6,21 +6,37 @@ const {compare}:import('../v2Compare.cts').Module=createRequire(import.meta.url)
 
 try{
   if(process.argv.length!==2)throw Error('arguments');
-  const result=await compare(process.env);
-  if (process.env.RAILWAY_SERVICE_NAME !== 'll-cutover-check') {
-    console.log(JSON.stringify(result));
-  } else {
-    const {tables,...summary}=result;
-    console.log('Cutover comparison '+JSON.stringify({...summary,tableCount:Object.keys(tables).length}));
-    for(const [name,diff] of Object.entries(tables)){
-      if(diff.changed||diff.sourceOnly||diff.targetOnly||diff.schemaChanged)
-        console.log('Cutover difference '+JSON.stringify({name,...diff}));
+  const privateJob=process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check';
+  const mode=privateJob&&process.env.CUTOVER_RUN;
+  if(mode==='ready'){
+    await import('./releaseReady.mts');
+  }else{
+    const result=await compare(process.env);
+    if (process.env.RAILWAY_SERVICE_NAME !== 'll-cutover-check') {
+      console.log(JSON.stringify(result));
+    } else {
+      const {tables,...summary}=result;
+      console.log('Cutover comparison '+JSON.stringify({...summary,tableCount:Object.keys(tables).length}));
+      for(const [name,diff] of Object.entries(tables)){
+        if(diff.changed||diff.sourceOnly||diff.targetOnly||diff.schemaChanged)
+          console.log('Cutover difference '+JSON.stringify({name,...diff}));
+      }
     }
+    if(process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check'&&process.env.CHECK_READINESS==='1'){
+      // Report-only mode also checks the legacy queue, 1C assignments and KM.
+      const {confirmedKM}=await import('./releaseStatus.mts');
+      if(mode==='rehearse'||mode==='commit'){
+        if(process.exitCode||!confirmedKM||result.activated||confirmedKM!==result.v1.lastKM)throw Error('preflight');
+        if(mode==='commit'){
+          if(process.env.CUTOVER_LAST_KM!==confirmedKM||!(await import('./releaseReady.mts')).offline)throw Error('offline');
+          const stopped=await fetch('https://www.ligalap.ru/',{redirect:'error',signal:AbortSignal.timeout(10000)});
+          if(stopped.status!==503||stopped.headers.get('retry-after')!=='120'||
+            !(await stopped.text()).includes('Приём заказов временно приостановлен.'))throw Error('gateway');
+        }
+        await import('./mergeSnapshot.mts');
+      }
+    }else if(!result.same||!result.numberMatches||result.activated)process.exitCode=2;
   }
-  if(process.env.RAILWAY_SERVICE_NAME==='ll-cutover-check'&&process.env.CHECK_READINESS==='1'){
-    // Report-only mode also checks the legacy queue, 1C assignments and KM.
-    await import('./releaseStatus.mts');
-  }else if(!result.same||!result.numberMatches||result.activated)process.exitCode=2;
 }catch{
   console.error('Сверка не завершена. Проверьте подключения V1 и V2, привязку снимка и структуру таблиц.');
   process.exitCode=1;

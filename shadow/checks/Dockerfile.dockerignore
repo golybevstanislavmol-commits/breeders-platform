@@ -11,3 +11,6 @@
 
 !public
 !public/*.js
+
+!shadow/checks/mergeSnapshot.mts
+!shadow/checks/releaseReady.mts

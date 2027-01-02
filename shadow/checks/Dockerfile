@@ -9,7 +9,8 @@ COPY shadow/checks/compareSnapshot.mts ./checks/
 COPY src /srv/src
 COPY public/deskRedemption.js public/loyaltyPoints.js public/productOffers.js public/shopOffers.js /srv/public/
 COPY shadow/v2Onec.cts shadow/phoneRules.mts shadow/v2CustomersDelta.cts ./
-COPY shadow/checks/releaseStatus.mts ./checks/
+COPY shadow/v2Delta.cts ./
+COPY shadow/checks/releaseStatus.mts shadow/checks/mergeSnapshot.mts shadow/checks/releaseReady.mts ./checks/
 RUN node -e "require('./v2Onec.cts');require('./v2CustomersDelta.cts')"
 USER node
 CMD ["node","checks/compareSnapshot.mts"]

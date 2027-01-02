@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomBytes}=require('node:crypto');
 const {Client}=require('pg');
-const {audit,apply}=require('../v2CustomersDelta.cts');
+const {audit,apply,guestIds}=require('../v2CustomersDelta.cts');
 const {tables}=require('../v2Tables.cts');
 const {copyOnce}=require('../v2Import.cts');
 const {install}=require('../v2Ledger.cts');
@@ -159,6 +159,59 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V1 custome
   await dst.query(legacy);
   assert.deepEqual(await audit(src,dst),report);
   assert.deepEqual(await apply(src,dst),report);
+  await dst.query('ROLLBACK');
+  await src.query('ROLLBACK');
+  await dst.query(legacy);
+  await src.query(`INSERT INTO users(phone,name,password_hash,referral_code,desk_guest,source)
+      VALUES ('79000000006','Иван','!','third',true,'manager');
+    INSERT INTO orders(user_id,items,address,total,manager_note,status)
+      VALUES (2,'[]','Новая, 2',100,'','new'),(3,'[]','Новая, 3',200,'','new')`);
+  await dst.query(`INSERT INTO v2.client_accounts(id,phone,password_hash,name,city,kennel,kind)
+      VALUES (2,'+79000000102','!','X','','','owner'),(3,'+79000000103','!','Y','','','breeder'),
+             (10,'+79000000110','!','Z','','','owner');
+    INSERT INTO v2.client_applications(id,user_id,epoch,identity_version,phone,name,city,kennel,kind,breeds,pet,email)
+      SELECT gen_random_uuid(),id,0,'signup/'||id||'/0',phone,name,'','',kind,'','','' FROM v2.client_accounts;
+    INSERT INTO v2.desk_clients(id,phone,name,city,kennel,kind,manager,actor,creation_key)
+      VALUES(2,'+79000000102','X','','','owner',7,7,gen_random_uuid())`);
+  const opts={mapGuests:true};
+  await src.query(read);
+  await dst.query(read);
+  assert.equal((await audit(src,dst)).users.conflicts,2);
+  const guestReport=await audit(src,dst,opts);
+  assert.equal(guestReport.conflicts,0,JSON.stringify(guestReport));
+  assert.equal(guestReport.users.mapped,2);
+  assert.equal(guestReport.users.accounts['v2.client_accounts.id'],2);
+  assert.equal(guestReport.users.accounts['v2.client_applications.id'],2);
+  assert.equal(guestReport.users.accounts['v2.desk_clients.id'],1);
+  assert.equal((await guestIds(dst)).size,0);
+  await dst.query('ROLLBACK');
+  await dst.query('BEGIN');
+  await assert.rejects(apply(src,dst),/CONFLICT/);
+  await dst.query("UPDATE v2.client_accounts SET phone='+79000000005' WHERE id=2");
+  await assert.rejects(apply(src,dst,opts),/CONFLICT/);
+  await dst.query('ROLLBACK');
+  await dst.query('BEGIN');
+  assert.deepEqual(await apply(src,dst,opts),guestReport);
+  assert.deepEqual([...await guestIds(dst)].sort(),[[2,11],[3,12]]);
+  const second=await apply(src,dst,opts);
+  assert.equal(second.users.mapped,2);
+  assert.equal(second.users.added,0);
+  assert.equal((await dst.query('SELECT count(*) AS n FROM v2.client_accounts')).rows[0].n,'3');
+  await dst.query("UPDATE public.users SET is_admin=true WHERE id=11");
+  await assert.rejects(guestIds(dst),/INVALID/);
+  await dst.query('ROLLBACK');
+  assert.equal((await guestIds(dst)).size,0);
+  await src.query('ROLLBACK');
+  await src.query(`INSERT INTO order_events(order_id,actor,status) VALUES (1,2,'new');
+    UPDATE orders SET created_by=3 WHERE id=1;`);
+  await src.query(read);
+  await dst.query('BEGIN');
+  const blocked=await audit(src,dst,opts);
+  assert.equal(blocked.users.reasons['reference.order_events.actor'],1);
+  assert.equal(blocked.users.reasons['reference.orders.created_by'],1);
+  assert.equal(blocked.users.mapped,0);
+  await assert.rejects(apply(src,dst,opts),/CONFLICT/);
+  assert.equal((await guestIds(dst)).size,0);
   await dst.query('ROLLBACK');
   await src.query('ROLLBACK');
 });

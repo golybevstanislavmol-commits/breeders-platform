@@ -23,17 +23,19 @@ const changed=(a:Row,b:Row)=>Object.keys(a).filter(k=>a[k]!==b[k]);
 // A guest is not a login. A mapping can never promote one, bind it to a
 // registered identity or consume another V1 user's key. Only orders.user_id
 // may be rewritten by the order import.
-const guest=(u:Row)=>u.role==='breeder'&&u.desk_guest===true&&u.is_admin===false&&!u.staff_login&&
+const guest=(u:Row)=>u.role==='breeder'&&u.desk_guest===true&&u.is_admin===false&&u.staff_login===null&&
   /^7\d{10}$/.test(String(u.phone))&&u.source==='manager'&&u.password_hash==='!';
 async function guestIds(dst:Db):Promise<Map<number,number>>{
   const ids=new Map<number,number>(),targets=new Set<number>();
   const {rows:[mode]}=await dst.query("SELECT to_regclass('v2.legacy_guest_ids') IS NOT NULL AS present");
   if(!mode?.present)return ids;
-  const saved=await dst.query<{legacy_id:number;user_id:number;valid:boolean}>(`SELECT m.*,
+  const saved=await dst.query<{legacy_id:number;user_id:number;valid:boolean}>(`SELECT m.legacy_id,m.user_id,
     (SELECT count(*)=1 AND bool_and(u.desk_guest AND u.role='breeder' AND NOT u.is_admin
       AND u.staff_login IS NULL AND u.password_hash='!' AND u.source='manager' AND u.phone ~ '^7[0-9]{10}$')
       FROM public.users u WHERE u.id=m.user_id) AND NOT EXISTS(SELECT FROM public.users WHERE id=m.legacy_id)
       AND NOT EXISTS(SELECT FROM v2.client_accounts WHERE id=m.user_id)
+      AND NOT EXISTS(SELECT FROM v2.client_applications WHERE user_id=m.user_id)
+      AND NOT EXISTS(SELECT FROM v2.client_credentials WHERE user_id=m.user_id)
       AND NOT EXISTS(SELECT FROM v2.desk_clients WHERE id=m.user_id) AS valid FROM v2.legacy_guest_ids m`);
   for(const {legacy_id:id,user_id:target,valid} of saved.rows){
     check(valid&&Number.isInteger(id)&&id>0&&Number.isInteger(target)&&target>id&&target<=2147483647&&
@@ -216,6 +218,14 @@ async function plan(src:Db,dst:Db,mask:boolean,options:Options){
   const contacts=await compare(src,dst,'archive_contacts',archive_contacts);
   const book=await compare(src,dst,'archive_contact_addresses',archive_contact_addresses);
   for(const row of people.local)if(row.source!=='staff-v2')conflict(users,'missing_source');
+  for(const target of mapped.values()){
+    const user=people.incoming.get(target);
+    check(user);
+    if(occupied(people.current,user).length||occupied(people.incoming,user).length||(await checkUser(dst,user,iam)).length)
+      conflict(users,'mapped_account');
+    if(user.desk_contact_id&&contacts.incoming.get(Number(user.desk_contact_id))?.phone!==canonical(user))
+      conflict(users,'contact_id');
+  }
   const candidates:Row[]=[];
   for(const {before,after} of people.changes){
     if(before){
@@ -297,6 +307,12 @@ async function apply(src:Db,dst:Db,options:Options={}){
     check(unsafe.rowCount===0);
     if(options.mapGuests===true){
       await dst.query('LOCK TABLE v2.client_accounts,v2.desk_clients,v2.client_applications,v2.client_credentials IN SHARE ROW EXCLUSIVE MODE');
+      const prior=await dst.query(`SELECT relkind='r' AND NOT relhasrules AND NOT relhastriggers AND NOT relhassubclass AS safe
+        FROM pg_catalog.pg_class WHERE oid=to_regclass('v2.legacy_guest_ids')`);
+      if(prior.rows.length){
+        check(prior.rows[0]?.safe);
+        await dst.query('LOCK TABLE v2.legacy_guest_ids IN SHARE ROW EXCLUSIVE MODE');
+      }
     }
     const {report,changes,pending}=await plan(src,dst,false,options);
     if(report.conflicts)throw Error('V2_CUSTOMERS_CONFLICT');

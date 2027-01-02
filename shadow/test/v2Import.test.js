@@ -159,6 +159,7 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
       await done();
       await blocked("UPDATE public.users SET phone='+79000000002'",/buyers/);
       await blocked("INSERT INTO public.orders(id) VALUES(555)",/merge.orders/);
+      await blocked("UPDATE public.orders SET user_id=77 WHERE id=1",/merge.orders/);
       await blocked("UPDATE public.archive_orders SET ref=gen_random_uuid()",/merge.archive_orders/);
       await blocked("UPDATE public.order_payment_links SET order_id=2",/merge.order_payment_links/);
       await blocked("INSERT INTO public.order_payment_links SELECT * FROM public.order_payment_links",/merge.order_payment_links/);
@@ -167,6 +168,14 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
       await blocked(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
         acting,user_id,kind,items,details,goods_cents,total_cents)
         VALUES(204,'KM-000204',gen_random_uuid(),repeat('0',64),'shop',1,'breeder',false,1,'breeder','[{}]','{}',100,100)`,/guard/);
+      await src.query(`INSERT INTO users(id,name,phone,password_hash,referral_code,role,desk_guest,source)
+         VALUES(1001,'Гость','79000000010','!','guest','breeder',true,'manager');
+         UPDATE orders SET user_id=1001 WHERE id=204`);
+      await db.query(`INSERT INTO public.users(id,name,phone,password_hash,role,desk_guest,source,is_admin)
+         VALUES(1101,'Гость','79000000010','!','breeder',true,'manager',false)`);
+      binding.guestIds=new Map([[1001,1101]]);
+      await blocked("UPDATE public.users SET phone='79000000011' WHERE id=1101",/buyers/);
+      await blocked("UPDATE public.users SET desk_guest=false WHERE id=1101",/buyers/);
       await src.query(`INSERT INTO products(brand,name,price,sku,onec_units,search_doc)
           SELECT 'Brand','Item',123.45,'L-'||n,6,to_tsvector('simple','sample')
           FROM generate_series(1,11000) n;`);
@@ -189,7 +198,9 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('V2 full sc
       }
       assert.equal((await db.query("SELECT name FROM public.users WHERE id=1")).rows[0].name,'Оставить');
       assert.equal((await db.query("SELECT value FROM public.settings WHERE key='custom'")).rows[0].value,'Оставить');
-      assert.equal((await db.query("SELECT payment_choice FROM public.orders WHERE id=204")).rows[0].payment_choice,true);
+      assert.deepEqual((await db.query("SELECT payment_choice,user_id FROM public.orders WHERE id=204")).rows[0],
+        {payment_choice:true,user_id:1101});
+      assert.equal((await src.query("SELECT user_id FROM public.orders WHERE id=204")).rows[0].user_id,1001);
       assert.deepEqual((await db.query("SELECT job FROM public.ut_orders")).rows[0].job,{number:'1'});
       assert.equal((await db.query('SELECT count(*) AS n FROM v2.queue')).rows[0].n,'0');
       assert.equal((await ledger.status(db)).activated,false);

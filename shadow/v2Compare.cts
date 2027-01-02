@@ -115,6 +115,6 @@ async function compare(env:Env){
     });
   });
 }
-const api={compare};
+const api={compare,compareTable};
 export type Module=typeof api;
 module.exports=api;

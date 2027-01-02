@@ -8,3 +8,6 @@
 !src
 !src/**
 !shadow/phoneRules.mts
+
+!public
+!public/*.js

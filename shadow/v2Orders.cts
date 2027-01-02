@@ -56,6 +56,8 @@ async function authorize(db:Db,{session,channel,buyer,record,archiveService}:Aut
   }else check(identity.live===true||role==='admin',denied);
   const actor=await access.validate(db,admin||identity,env);
   check(actor&&actor.is_admin===!!(admin||role==='admin'),denied);
+  const employee=session.employee?await access.validateEmployee(db,session):null;
+  check(!session.employee||employee,denied);
   const contact=desk&&buyer?.id===null&&buyer.kind==='breeder'&&positive(buyer.contactId)&&
     record?.buyerSubject==='c'+buyer.contactId;
   check((positive(buyer?.id)||contact)&&roles.shopper(buyer.kind)&&buyer.kind===record?.details?.kind,wrongBuyer);
@@ -100,7 +102,7 @@ async function authorize(db:Db,{session,channel,buyer,record,archiveService}:Aut
   }
   const name=(desk?buyer.name:user.name)?.trim();
   check(name&&name.length<=120&&normalize(user.phone)===user.phone,wrongBuyer);
-  return {actor,customer:{id:user.id,kind:buyer.kind,name,phone:user.phone}};
+  return {actor,employee,customer:{id:user.id,kind:buyer.kind,name,phone:user.phone}};
 }
 
 function text(value:unknown,max=200){
@@ -262,6 +264,9 @@ async function receiving(db:Db,{details:d,goods,fee}:Projection,actor:Actor,env:
     d.warehouseRef=ref(warehouseFor(d.orderWarehouse,{ONEC_PICKUP_WAREHOUSES:env.SHADOW_PICKUP_WAREHOUSES}));
     check(d.warehouseRef,'Выбранный склад не связан с 1С.');
   }
+  return needsDeliveryReview(d,fee);
+}
+function needsDeliveryReview(d:OrderDetails,fee:number|null){
   // An unknown fee, date or source warehouse is a request for review,
   // never a zero-priced delivery or automatic dispatch to a guessed site.
   // The retail agreement has no confirmed 1C service item for delivery.
@@ -290,9 +295,12 @@ async function submit(db:Db,ctx:Submission,env:Env=process.env){
       ctx={...ctx,buyer:{id:guest.id,phone:guest.phone,name:guest.name,kind:guest.kind},
         record:{...ctx.record,buyerSubject:'u'+guest.id}};
     }
-    const {actor,customer}=await authorize(db,ctx,env);
+    const {actor,employee,customer}=await authorize(db,ctx,env);
     const data=project(ctx);
     const {items,details,goods,fee,total}=data;
+    // A lead can assign another 1C manager. Retain both their ordinary
+    // author permissions and the administrator's separate audit identity.
+    if(employee)details.deskEmployee=employee.id;
     if(ctx.pricing){
       const p=ctx.pricing;
       check(channel==='desk'&&p.shopPricing?.live===true&&!p.shopPricing.issued&&p.id===key&&
@@ -317,7 +325,7 @@ async function submit(db:Db,ctx:Submission,env:Env=process.env){
       return {id:existing.id,number:existing.number,total_cents:Number(existing.total_cents),duplicate:true};
     }
     await catalog(db,items,packages,{activeDiscounts:ctx.activeDiscounts,kind:customer.kind,channel,previous:ctx.pricing?.items});
-    const review=await receiving(db,data,actor,env,channel);
+    const review=await receiving(db,data,employee??actor,env,channel);
     applyBuyer(details,customer);
     const state=await status(db);
     check(state.enabled&&state.lastId!==null&&state.lastId<2147483647,locked);
@@ -331,14 +339,17 @@ async function submit(db:Db,ctx:Submission,env:Env=process.env){
       [id,km,key,fingerprint,channel,actor.id,session.role,acting,customer.id,customer.kind,
         JSON.stringify(items),JSON.stringify(details),goods,fee,total]);
     await require('./staffTasks.cts').orderPlaced(db,'u'+customer.id,id);
+    // A shop checkout is ready for staff review, even when its delivery
+    // terms already validate. Only explicit confirmation can release it.
+    const hold=channel==='shop'?'manager_confirmation':review?'delivery_review':null;
     await db.query(`INSERT INTO v2.queue(order_id,target,job_key,state,reason)
-      VALUES($1,'onec',$2,$3,$4)`,[id,'onec/'+km,review?'held':'queued',review?'delivery_review':null]);
+      VALUES($1,'onec',$2,$3,$4)`,[id,'onec/'+km,hold?'held':'queued',hold]);
     if(details.payment==='online')await holdBank(db,id,km);
     return {id,number:km,total_cents:total,duplicate:false};
   });
   if(guest)ctx.archiveService?.clientAdded?.(guest);
   return result;
 }
-const api={managerFor,install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,applyBuyer,holdBank};
+const api={managerFor,install,status,activate,heartbeat,submit,authorize,project,catalog,receiving,needsDeliveryReview,applyBuyer,holdBank};
 export type Module=typeof api;
 module.exports=api;

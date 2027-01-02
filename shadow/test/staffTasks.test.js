@@ -167,4 +167,21 @@ test('Задачи после одобрения, замещения и конв
     await db.query("UPDATE v2.orders SET status='cancelled' WHERE id=17");
     assert.match((await get(4)).page,/0 %<\/b>Конверсия/);
   });
+  await t.test('«Войти как» работает с задачами и телефоном сотрудника, в журнале остаётся администратор',async()=>{
+    const task=await activate(7);
+    for(const id of [2,3,4]){
+      const admin=session[1].identity,{role,identity:employee}=session[id];
+      session['as'+id]={role,admin,employee,identity:{role,owner:admin,id:'acting.'+role},token:randomUUID()};
+      assert.equal(await service.count(session['as'+id]),await service.count(session[id]));
+    }
+    await post('as2',{action:'phone',phone:phone(99)});
+    assert.deepEqual(await service.contact('u7'),{name:'Имя 2',phone:phone(99)});
+    await post('as3',result(0,'consulted',{task}),403);
+    await post('as2',result(0,'consulted',{task}));
+    assert.equal(await service.count(session[2]),0);
+    assert.equal((await one('SELECT actor FROM v2.contact_events WHERE application_id=$1',[task])).actor,1);
+    await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=2');
+    await post('as2',{action:'phone',phone:''},403);
+    assert.equal((await service.contact('u7')).phone,phone(99));
+  });
 });

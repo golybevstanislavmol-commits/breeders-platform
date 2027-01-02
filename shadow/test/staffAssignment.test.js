@@ -19,6 +19,25 @@ test('В фильтре «Мои» используется учётная за�
     assert.equal(current(index,invalid),null);
 });
 
+test('Вход за сотрудника открывает его фильтр «Мои», выбор менеджера 1С и сохранённый склад',()=>{
+  const defaults=require('../deskDefaults.mts'),store={profiles:new Map()};
+  const index=make(),options={managers:managers.map(m=>({...m,value:m.id+':1'})),warehouses:[{id:'Москва'}]};
+  for(const role of ['manager','lead']){
+    const direct=login(1,role),admin={id:'2',epoch:'0',role:'admin'};
+    direct.identity.version='staff-1';
+    const delegated={role,admin,identity:{id:'acting.'+role,role,owner:admin},employee:direct.identity};
+    assert.deepEqual(current(index,delegated),current(index,direct));
+    assert.equal(defaults.key(delegated),defaults.key(direct));
+    assert.equal(defaults.read(store,delegated),null);
+    defaults.write(store,delegated,'Москва','2:1');
+    const state=defaults.resolve(store,direct,options);
+    assert.deepEqual(defaults.resolve(store,delegated,options),state);
+    assert.equal(state.manager.id,role==='lead'?2:1);
+    assert.equal(state.warehouse.id,'Москва');
+    assert.equal(defaults.read(store,{...delegated,employee:{...direct.identity,version:'staff-2'}}),null);
+  }
+});
+
 test('Клиент закреплён последним действием по его ключу, независимо от менеджера заказа',()=>{
   const index=make(),user={id:11,subject:'u11',phone:'+79000000000',orders:[{managerRef:ref(1)}]};
   const mine=current(index,login(1));

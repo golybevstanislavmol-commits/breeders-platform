@@ -6,7 +6,7 @@ import type { Balance, Bank, Offer } from './v2Bank.cts';
 import type { Access, Db, Env, Order, OrderLine, QueueState, Scope, Snapshot, Viewer } from './v2Types.cts';
 import type { Markup } from './uiAssets.mts';
 
-export type ReceiptContext={paymentOnly?:boolean;paymentMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
+export type ReceiptContext={paymentOnly?:boolean;paymentMessage?:string|undefined;confirmationMessage?:string|undefined;index?:Index;session?:Session;snapshot?:Snapshot};
 type SummaryRow=Pick<Order,'id'|'number'|'channel'|'checkout_key'|'created_at'|'status'|'total_cents'|'fee_cents'>&{
   exchange_state:QueueState;exchange_reason:string|null;payment_reason:string|null;
   count?:number;doc_ref?:string;doc_number?:string;bank_observation?:import('./paymentDisplay.mts').Reading|null;payment_snapshot?:PaymentSnapshot|null;
@@ -40,6 +40,11 @@ async function viewer(db:Db,scope:Scope|null,env:Env,index?:Index):Promise<Viewe
   if(!actor)return null;
   if(roles.staff(role)){
     if(!access.orderScope(scope)||actor.is_admin!==!!(admin||role==='admin'))return null;
+    if(scope.employee){
+      const employee=await access.validateEmployee(db,scope);
+      if(!employee)return null;
+      return {staff:true,id:actor.id,role,employeeId:employee.id};
+    }
     return {staff:true,id:actor.id,role};
   }
   const id=admin?Number(/^u([1-9]\d{0,9})$/.exec(customer?.subject??'')?.[1]):identity.customerId;
@@ -87,9 +92,10 @@ function ownerSQL(who:Viewer){
         AND ${require('./staffTasks.cts').activeCoverage('x')}
       WHERE old.result IS DISTINCT FROM 'stop' AND $1 IN (coalesce(a.manager,old.manager),x.substitute)))`;
   return `(o.actor_id=$1 OR o.details->>'onec_manager_id'=$1::integer::text OR
+    (o.channel='desk' AND o.acting AND o.details->>'deskEmployee'=$1::integer::text) OR
     (o.channel='shop' AND ${assigned}))`;
 }
-const params=(who:Viewer)=>who.staff?[who.id]:who.decision?
+const params=(who:Viewer)=>who.staff?[who.employeeId??who.id]:who.decision?
   [who.id,who.role,who.decision,who.phone,who.matchedContact??null]:[who.id,who.role];
 // Department visibility is independent of the order owner's permissions.
 // Editing and repeating keep the narrower ownerSQL policy.
@@ -105,9 +111,12 @@ const projection=`${orderFields},
 const docJoin=`LEFT JOIN v2.onec_documents doc ON doc.order_id=o.id AND doc.external=o.number
   AND doc.request_hash=o.request_hash AND doc.ref IS NOT NULL`;
 function summary(o:SummaryRow){
+  const awaiting=o.channel==='shop'&&o.status==='new'&&o.exchange_state==='held'&&o.exchange_reason==='manager_confirmation';
   return {id:o.id,number:o.number,path:path(o.checkout_key),status:o.status,
-    label:o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
-      o.status==='new'&&o.exchange_state==='done'?'В обработке':
+    ...(awaiting&&{awaitingConfirmation:true}),
+    label:awaiting?'Ожидает подтверждения':
+      o.status==='new'&&['held','review'].includes(o.exchange_state)?'На проверке у менеджера':
+      o.status==='new'&&(o.exchange_state==='done'||o.channel==='shop'&&['queued','processing'].includes(o.exchange_state))?'В обработке':
       Object.hasOwn(statusNames,o.status)?statusNames[o.status]:'В обработке',
     created_at:o.created_at,count:o.count,total_cents:Number(o.total_cents),fee_cents:o.fee_cents==null?null:Number(o.fee_cents)};
 }
@@ -132,7 +141,9 @@ async function paymentOrder(db:Db,scope:Scope,key:string,index:Index,env:Env){
   const who=await viewer(db,scope,env,index);
   if(!who?.staff)return;
   const {rows:[order]}=await db.query<Order>(`SELECT o.* FROM v2.orders o
-    WHERE ${readable(who)} AND o.checkout_key=$1 AND o.details->>'payment'='online'`,[key]);
+    WHERE ${readable(who)} AND o.checkout_key=$1 AND o.details->>'payment'='online'
+      AND NOT EXISTS (SELECT FROM v2.queue q WHERE q.order_id=o.id AND q.target='onec'
+        AND q.state='held' AND q.reason='manager_confirmation')`,[key]);
   if(!order||unavailable(receiptEntry(order,index),index))return;
   return {actor:who.id,order};
 }
@@ -184,7 +195,7 @@ const holdReasons:Record<string,string>={
 function deliveryReview(row:ReceiptRow,fee:number|null){
   if(row.status!=='new'||!['held','review'].includes(row.exchange_state))return '';
   const d=row.details,reason=row.exchange_reason;
-  const delivery=reason==='delivery_review',issues=[];
+  const delivery=reason==='delivery_review'||reason==='manager_confirmation',issues=[];
   if(delivery&&!d.warehouseRef||reason==='ONEC_WAREHOUSE')
     issues.push(d.orderWarehouse?'Проверьте привязку склада заказа.':'Склад заказа не указан.');
   if(d.method==='delivery'){
@@ -222,9 +233,9 @@ function balance({paid,amount,expiresAt}:Balance){
 function paymentPanel(offer:Offer|false|null,staff:boolean,nonce?:string,controls?:object,resume?:string):Markup{
   return reactScreen('paymentPanel',{...(offer&&{balance:balance(offer),url:offer.url,expiresAt:offer.expiresAt}),...(resume&&{url:resume,resume:true}),staff,nonce,controls});
 }
-function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:boolean,
+function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,
   token:string|undefined,offer:Offer|false|null,nonce:string|undefined,
-  changes:ChangeModel|false,{index,session,snapshot,paymentOnly}:ReceiptContext={},controls?:object,resume?:string):string{
+  changes:ChangeModel|false,{index,session,snapshot,paymentOnly,confirmationMessage}:ReceiptContext={},controls?:object,resume?:string):string{
   const o=summary(row),d=row.details,pickup=d.method==='pickup',point=d.pickup_location;
   const p=require('./staffOrder.mts').project(entry,index);
   const title='Заказ № '+p.number;
@@ -236,7 +247,13 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
   let items:PublicItem[]=row.items,actions:Markup|undefined;
   if(!hidden&&who.staff){
     const repeat=row.can_act&&((changes===false?undefined:changes?.canRepeat)??require('./orderActions.mts').canRepeat(row.items));
-    actions=reactScreen('staffReceiptActions',{subject:p.subject,href:repeat?card.repeatUrl('v2-'+row.checkout_key):null});
+    const issue=entry.awaitingConfirmation&&
+      (require('./v2Orders.cts') as import('./v2Orders.cts').Module).needsDeliveryReview(d,o.fee_cents)&&
+      (deliveryReview(row,o.fee_cents)||'Уточните склад, дату и стоимость доставки.');
+    const confirmation=entry.awaitingConfirmation&&!issue&&token?
+      {path:o.path+'/confirm',token,version:row.request_hash}:undefined;
+    actions=reactScreen('staffReceiptActions',{subject:p.subject,href:repeat?card.repeatUrl('v2-'+row.checkout_key):null,
+      confirmation,notice:issue?'Перед подтверждением проверьте условия получения. '+issue:confirmationMessage});
   }else if(!paymentOnly&&!hidden&&session&&entry.uid===who.id){
     const buyer=require('./customerHistory.cts');
     const order=require('./history.cts').customerOrder(entry,require('./catalog.cts').ready(snapshot)&&
@@ -244,13 +261,13 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
     actions=buyer.actions(session,order,snapshot);
     items=buyer.items(order,snapshot).map((item:PublicItem,i:number)=>({...item,supply:row.items[i]!.supply}));
   }
-  const accounting=who.role==='admin'&&d.payment==='online'?accountingFields(row.onec_snapshot??
+  const accounting=who.role==='admin'&&!entry.awaitingConfirmation&&d.payment==='online'?accountingFields(row.onec_snapshot??
     (row.payment_snapshot?.source!=='bank'?row.payment_snapshot:undefined)):[];
   const instructions=who.staff&&!hidden&&d.onecNotes&&(row.can_act?d.onecNotes:
     require('./legacyInstructions.cts').instructions(d.onecNotes,d.recipientOther&&d.recipientName));
   // A polling response can only replace the exact same buyer's order revision.
   // A changed total, order or session must never be paired with the old receipt.
-  const buyerPayment=!who.staff&&!hidden&&!delegated&&d.payment==='online'&&token?{
+  const buyerPayment=!who.staff&&!hidden&&!entry.awaitingConfirmation&&d.payment==='online'&&token?{
     revision:require('node:crypto').createHash('sha256').update(JSON.stringify(
       [token,who.id,row.checkout_key,row.request_hash,row.total_cents])).digest('base64url'),
     waiting:!offer&&!resume&&['new','confirmed','warehouse','to_ship','prepared'].includes(row.status)&&
@@ -265,7 +282,7 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
       ['Покупатель',!who.staff&&d.recipientOther&&d.buyerName],['Телефон покупателя',!who.staff&&d.recipientOther&&d.buyer_phone]],
     notices:who.staff&&require('./v2PaymentEdits.mts').editStatus(row.edit_request,row.details.payment==='online'),
     deliveryNote:pickup&&point?.note,
-    processing:[['Причина проверки',who.role==='admin'&&deliveryReview(row,o.fee_cents)],
+    processing:[['Причина проверки',who.role==='admin'&&!entry.awaitingConfirmation&&deliveryReview(row,o.fee_cents)],
       ['Обмен с 1С',who.role==='admin'&&stage[row.exchange_state]],
       ['Сверка оплаты',who.role==='admin'&&row.exchange_state==='done'&&row.exchange_reason&&
         (holdReasons[row.exchange_reason]||'Нужна повторная проверка документов 1С.')],
@@ -273,8 +290,7 @@ function render(row:ReceiptRow,who:Viewer,entry:Entry,hidden:boolean,delegated:b
     goods:Number(row.goods_cents),fee:o.fee_cents,
     settlement:({settled_in_onec:d.payment!=='online'&&who.role==='admin'&&'Зачтена в 1С',
       bank_repricing:'До подтверждения нового состава и суммы переход в банк приостановлен.'} as Record<string,string|false>)[row.payment_reason??''],
-    payment:!hidden&&(delegated&&!who.staff&&d.payment==='online'?reactScreen('paymentPanel',{preview:true,staff:false}):
-      (offer||controls||resume)&&paymentPanel(offer,who.staff,nonce,controls,resume))
+    payment:!hidden&&(offer||controls||resume)&&paymentPanel(offer,who.staff,nonce,controls,resume)
   });
   if(paymentOnly)return buyerPayment?body.content:'';
   return frame(title,body,token,false,who.role,session?require('./shop.cts').navigation(session,snapshot,o.path,nonce):0,who.staff?'orders':'purchases');
@@ -285,7 +301,7 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
   if(!scope||!ref(key))return null;
   return transaction(db,async()=>{
     const who=await viewer(db,scope,env,ctx?.index);
-    if(!who||ctx?.paymentOnly&&(who.staff||scope.admin))return null;
+    if(!who||ctx?.paymentOnly&&who.staff)return null;
     const state=editable&&who.staff&&await (require('./v2Changes.cts') as import('./v2Changes.cts').Module).inspect(db,who,key);
     const changes=state&&{...state,source:'ledger',id:key};
     const bind=[...params(who),key];
@@ -301,13 +317,15 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
     if(!row)return null;
     const entry=receiptEntry(row,ctx?.index);
     const hidden=unavailable(entry,ctx?.index);
-    const offer=!hidden&&(who.staff||!scope.admin)&&await payment(db,row,bank,env);
-    const expired=!hidden&&(who.staff||!scope.admin)&&row.details.payment==='online'&&row.payment_reason==='bank_expired'&&
+    if(ctx?.paymentOnly&&entry.awaitingConfirmation)return null;
+    const canPay=!hidden&&!entry.awaitingConfirmation&&row.details.payment==='online';
+    const offer=canPay&&await payment(db,row,bank,env);
+    const expired=canPay&&row.payment_reason==='bank_expired'&&
       (!row.bank_observation||row.bank_observation.state==='expired')&&row.payment_snapshot?.source==='bank'&&
       row.payment_snapshot.total===Number(row.total_cents)&&row.payment_snapshot.due>0;
     const page=expired&&await bank?.resumePage?.(db,row.id);
     const resume=page&&paymentLink(page,env)?page:undefined;
-    const canCheck=who.staff&&!hidden&&row.details.payment==='online'&&token&&bank?.staffState;
+    const canCheck=who.staff&&canPay&&token&&bank?.staffState;
     const paymentStatus=canCheck?await canCheck(db,row.id):undefined;
     const sms:import('./staffPaymentSms.cts').Module=require('./staffPaymentSms.cts');
     const canSend=!!(canCheck&&offer&&await sms.eligibleBuyer(db,row.user_id,row.details));
@@ -315,7 +333,7 @@ async function receipt(db:Db,scope:Scope|null,key:string,env:Env=process.env,tok
     const controls=canCheck&&require('./staffPayments.cts').controls(env,key,token,row.details,offer,paymentStatus,ctx?.paymentMessage,canSend,canSendRecipient);
     // Only the rendered document may contain delivery details and a live
     // payment link. The navigation summary has no contact data or bank token.
-    return {order:summary(row),rendered:render(row,who,entry,hidden,!!scope.admin,token,offer,nonce,changes,ctx,controls,resume)};
+    return {order:summary(row),rendered:render(row,who,entry,hidden,token,offer,nonce,changes,ctx,controls,resume)};
   });
 }
 const api={receipt,paymentPanel,paymentOrder,staffHistory,buyerHistory,products,balance,ownerSQL,viewer,docJoin,documentsAvailable};

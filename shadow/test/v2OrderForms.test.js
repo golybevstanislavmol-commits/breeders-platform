@@ -32,15 +32,16 @@ test('Формы магазина и отдела → штатный расчё�
     return {session,card,orderAccess:access.orderScope(session,card)};
   };
   const one=async(sql,params)=>(await db.query(sql,params)).rows[0];
+  const dispatch=id=>one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='onec'",[id]);
   const count=async()=>Number((await one('SELECT count(*) n FROM v2.orders')).n);
   const point={point:'Варшавка',city:'Москва',address:'Пример, 1',hours:'9–18',note:''};
   const manager={id:2,name:'Участник 2',revision:1,value:'2:1'};
   await db.exec('CREATE SCHEMA v2');
   await ledger.install(db);
   await require('../v2Onec.cts').install(db);
-  for(const [id,role] of [[2,'manager'],[4,'breeder'],[5,'breeder']])
-    await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
-      VALUES($1,$2,$3,$4,$5,$6)`,[id,phone(id),'Участник '+id,role,hash,'ref'+id]);
+  for(const [id,role] of [[1,'breeder'],[2,'manager'],[4,'breeder'],[5,'breeder']])
+    await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code,is_admin)
+      VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,phone(id),'Участник '+id,role,hash,'ref'+id,id===1]);
   await db.query("INSERT INTO ut_managers(uid,manager_ref,label) VALUES(2,$1,'Сотрудник')",[randomUUID()]);
   await db.query("INSERT INTO settings(key,value) VALUES('checkout',$1)",[JSON.stringify({
     courier:true,courier_price:250,pickup:true,pickup_locations:[{...point,enabled:true}]})]);
@@ -120,11 +121,19 @@ test('Формы магазина и отдела → штатный расчё�
     const pendingOrders=await runtime();
     assert.equal(changes.prepared(pendingOrders),!live);
     assert.equal(pendingOrders.health().enabled,live);
-    for(const id of [4,5]){
+    for(const [id,delegated] of [[4,false],[5,false],...(live?[[4,true]]:[])]){
       const before=await count();
       const jobs=async()=>Number((await one('SELECT count(*) n FROM v2.queue')).n);
       const previousJobs=await jobs();
-      const {session,orderAccess,card}=await identity(id),role=session.role,sid=randomUUID();
+      const {session,card}=await identity(id),role=session.role,sid=randomUUID();
+      if(delegated){
+        const owner={id:'1',epoch:'0'};
+        session.identity={id:'acting.'+role,owner,role};
+        session.admin={...owner,role:'admin'};
+        session.customer={role,subject:'u'+id,phone:card.phone,stamp:require('../history.cts').stamp(card)};
+      }
+      const orderAccess=access.orderScope(session,card);
+      assert.ok(orderAccess);
       session.personal={orderWarehouse:'Варшавка'};
       require('../shopCity.mts').prepare(session,(await desk.options()).warehouses);
       const go=(path,b,purchaseRef)=>shop.handle({session,role,kind:role,orderAccess,orders:pendingOrders,
@@ -142,6 +151,10 @@ test('Формы магазина и отдела → штатный расчё�
       assert.equal(accepted.location,'/purchases?order=q'+key,accepted.body?.match(/role="alert">([^<]+)/)?.[1]);
       assert.notEqual((await go('/checkout',post)).status,303);
       assert.equal(store.staffTrials('manager').filter(pricing.pending).length,1);
+      const request=store.trial(key);
+      assert.equal(request.buyerSubject,'u'+id);
+      assert.equal(request.shopPricing.actor,delegated?1:id);
+      assert.equal(!!request.shopPricing.acting,delegated);
       assert.equal(pricing.purchases(store,{...card,phone:phone(9)},role,view).length,0);
       const load=()=>session.purchases=pricing.purchases(store,card,role,view);
       assert.equal(load()[0].pendingPrice,true);
@@ -178,6 +191,9 @@ test('Формы магазина и отдела → штатный расчё�
         assert.equal(placed.items.find(x=>x.id===31).manual,true);
         assert.equal(placed.user_id,id);
         assert.equal(placed.actor_id,manager.id);
+        assert.equal(placed.details.priceRequestedBy,delegated?1:id);
+        // The manager just reviewed and priced this request at the desk.
+        assert.deepEqual(await dispatch(placed.id),{state:'queued',reason:null});
         assert.equal(await count(),before+1);
         assert.equal(await jobs(),previousJobs+2);
         assert.equal(load().length,0);
@@ -246,6 +262,7 @@ test('Формы магазина и отдела → штатный расчё�
     await client.go('/checkout',shipping);
     assert.equal(await count(),1);
     assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=101 AND target='bank'")).state,'held');
+    assert.deepEqual(await dispatch(101),{state:'held',reason:'manager_confirmation'});
   });
   await t.test('Владелец. Курьер с подтверждённым тарифом и временем, чек только для своего профиля',async()=>{
     const owner=await shopper(5);
@@ -270,7 +287,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.ok(personal.includes(result.location));
     assert.doesNotMatch(personal,/Заказ № 101|кв. 7/);
     assert.equal((await owner.go('/cart',{action:'repeatPurchase',ref:'v101'})).status,403);
-    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=102 AND target='onec'")).state,'held');
+    assert.deepEqual(await dispatch(102),{state:'held',reason:'manager_confirmation'});
   });
   const store={profiles:new Map(),currentOrders:()=>[],saveTrial:()=>assert.fail('Запись в пробный журнал запрещена')};
   const deskOrder=async changes=>{
@@ -308,7 +325,7 @@ test('Формы магазина и отдела → штатный расчё�
     assert.doesNotMatch(received,/Только отделу|Только курьеру|Комментарий к заказу|Менеджер 1С/);
     assert.equal((await one('SELECT count(*)::int n FROM public.orders')).n,2);
     assert.equal((await one('SELECT price FROM public.products WHERE id=32')).price,300.15);
-    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=104 AND target='onec'")).state,'held');
+    assert.deepEqual(await dispatch(104),{state:'held',reason:'delivery_review'});
     assert.equal(await count(),4);
     const list=(await client.go('/purchases')).body;
     assert.match(list,/Заказ № 104[\s\S]*Заказ № 103[\s\S]*Заказ № 101/);

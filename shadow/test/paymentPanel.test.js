@@ -64,7 +64,8 @@ test('При двух контактах выбирается один адре�
   assert.match(options[0], /checked/);
   assert.match(options[1], /value="recipient"/);
   assert.doesNotMatch(options[1], /checked/);
-  for (const props of [{preview:true}, {controls:{...both,proof:undefined}}, {staff:false}])
+  assert.equal(paymentPanel({...offer,staff:true,controls:both,preview:true}),html);
+  for (const props of [{controls:{...both,proof:undefined}}, {staff:false}])
     assert.doesNotMatch(paymentPanel({...offer, staff:true, controls:both, ...props}),
       /Получатель · …0002|Покупатель · …0001|name="recipient"|Подтвердить отправку/);
 });

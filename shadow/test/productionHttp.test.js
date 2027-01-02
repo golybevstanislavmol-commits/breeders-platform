@@ -92,7 +92,12 @@ test('Рабочие входы и просмотр администраторо
   await call('/history/access',403,{session:owner,fields:{action:'issue'}});
   const client=await call('/history/u15',200,{session:owner});
   assert.doesNotMatch(client.body,/action="\/history\/access"/);
-  await call('/preview',303,{session:owner,fields:{action:'start',role:'breeder'}});
+  const search=await call('/preview',200,{session:owner,fields:{action:'start',role:'breeder'}});
+  assert.match(search.body,/Найдите клиента/);
+  const matches=await call('/preview',200,{session:owner,fields:{action:'search',role:'breeder',q:ctx.buyer.phone}});
+  assert.match(matches.body,/name="subject" value="u15"/);
+  assert.doesNotMatch((await call('/preview',200,{session:owner,fields:{action:'search',role:'owner',q:ctx.buyer.phone}})).body,/value="u15"/);
+  await call('/preview',303,{session:owner,fields:{action:'start',role:'breeder',subject:'u15'}});
   const view=await call('/account',200,{session:owner});
   assert.match(view.body,/ll-preview-bar/);
   await call('/preview',303,{session:view,fields:{action:'exit'}});
@@ -134,6 +139,7 @@ test('Войти как · запросы по оплате в ролях мен
       assert.equal(scope.admin.id,'1');
       assert.equal(scope.identity.owner.id,scope.admin.id);
       assert.equal(scope.identity.owner.epoch,scope.admin.epoch);
+      assert.equal(scope.employee.id,scope.role==='manager'?'19':'20');
       calls.push([scope.role,key,body.action]);
       return 'Принято';
     }
@@ -145,7 +151,10 @@ test('Войти как · запросы по оплате в ролях мен
     ['manager','/orders/15/payment',{action:'sync'}],
     ['lead','/v2/orders/'+key+'/payment',{action:'sms',recipient:'buyer',proof:'a'.repeat(64)}]
   ]){
-    await call('/preview',303,{session,fields:{action:'start',role}});
+    const employee=role==='manager'?'19':'20';
+    const list=await call('/preview',200,{session,fields:{action:'start',role}});
+    assert.match(list.body,/Выберите сотрудника/);
+    await call('/preview',303,{session,fields:{action:'start',role,employee}});
     session=await call('/account',200,{session});
     await call(path,403,{session:admin,fields});
     const response=await call(path,303,{session,fields});
@@ -155,4 +164,41 @@ test('Войти как · запросы по оплате в ролях мен
   const buyer=await call('/account',200,{session});
   await call('/orders/15/payment',403,{session:buyer,fields:{action:'sync'}});
   assert.deepEqual(calls,[['manager','15','sync'],['lead',key,'sms']]);
+});
+
+test('Войти как · обычная адресная книга, уведомления, питомник и избранное одного покупателя',async t=>{
+  const {ctx,call,login}=await setup(t,{});
+  const logs=[];
+  t.mock.method(console,'info',line=>logs.push(line));
+  const admin=await login('administrator');
+  const select=(session,subject)=>call('/preview',303,{session,fields:{action:'start',role:'breeder',subject}});
+  await select(admin,'u15');
+  const session=await call('/account',200,{session:admin});
+  const addresses='/profile/addresses',notifications='/profile/notifications';
+  const {body}=await call(addresses,200,{session});
+  assert.doesNotMatch(body,/Клиент их не увидит/);
+  const addressVersion=body.match(/name="addressVersion" value="([^"]+)"/)[1];
+  await call(addresses,303,{session,fields:{action:'address-create',addressVersion,label:'Студия',city:'Москва',street:'Мира, 12'}});
+  const mail=await call(notifications,200,{session});
+  const revision=mail.body.match(/name="revision" value="([^"]+)"/)[1];
+  await call(notifications,303,{session,fields:{action:'notification-email',revision,email:'mail@example.invalid'}});
+  await call('/profile',303,{session,fields:{action:'save',name:'Северный ветер'}});
+  await call('/profile',303,{session,fields:{action:'favorite',id:'11',favoriteState:'1'}});
+  const direct=await login(ctx.buyer.phone);
+  assert.match((await call(addresses,200,{session:direct})).body,/Студия/);
+  assert.match((await call(notifications,200,{session:direct})).body,/mail@example.invalid/);
+  const saved=ctx.store.profiles.get('personal/live/15/breeder').data;
+  assert.equal(saved.name,'Северный ветер');
+  assert.deepEqual(saved.favorites,[11]);
+  assert.ok(logs.some(line=>line.includes('"admin":"1"')&&line.includes('"customer":"u15"')&&line.includes('address-create')));
+  assert.doesNotMatch(logs.join(' '),/Студия|Мира|mail@|Северный|7900000/);
+  await select(session,'u16');
+  await call('/profile',403,{session,fields:{action:'save',name:'Старая форма'}});
+  const other=await call('/account',200,{session});
+  assert.doesNotMatch((await call(addresses,200,{session:other})).body,/Студия/);
+  assert.doesNotMatch((await call(notifications,200,{session:other})).body,/mail@example.invalid/);
+  ctx.identities.delete(ctx.other.phone);
+  await call('/profile',409,{session:other,fields:{action:'save',name:'Отозван доступ'}});
+  await call('/preview',303,{session:other,fields:{action:'exit'}});
+  assert.match((await call('/account',200,{session:other})).body,/data-home="admin"/);
 });

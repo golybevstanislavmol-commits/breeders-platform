@@ -41,11 +41,12 @@ async function fixture(t){
   const samples=new Map(),offers=new Map();
   const total=628320;
   const item={id:11,sku:'SKU',name:'Корм для собак',brand:'Тест',pack:'10 кг',qty:2,unit:total/2};
-  for(const [id,uid,paid] of [[109,4,600000],[110,4,total+18000],[112,4,0],[113,4,total],[114,5,0],[115,5,total]]){
+  for(const [id,uid,paid] of [[109,4,600000],[110,4,total+18000],[112,4,0],[113,4,total],[114,5,0],[115,5,total],[116,4,0],[117,5,0]]){
     const buyer=customers.find(u=>u.id===uid),key=randomUUID(),settled=paid>=total;
     const details={kind:buyer.role,buyer_phone:buyer.phone,recipientOther:true,recipientName:'Получатель',
       recipientPhone:phone(9),payment:'online',paymentLabel:'Оплата по ссылке',method:'delivery',
-      city:'Москва',street:'Примерная, д. 1',orderWarehouse:'Варшавка',onec_manager_id:6,managerName:'Коллега'};
+      city:'Москва',street:'Примерная, д. 1',orderWarehouse:'Варшавка',onec_manager_id:6,managerName:'Коллега',
+      ...(id>=116&&{warehouseRef:randomUUID(),date:'2030-03-12'})};
     await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
       acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents)
       VALUES($1,$2,$3,repeat('a',64),'desk',6,'manager',false,$4,$5,$6,$7,$8,0,$8)`,
@@ -60,6 +61,10 @@ async function fixture(t){
         {total,paid:settled?0:total,due:settled?total:0,checkedAt},observed,'onec/'+id]);
     const path='/v2/orders/'+key;
     samples.set(id,path);
+    if(id>=116){
+      await db.query("UPDATE v2.orders SET channel='shop',actor_id=user_id,actor_role=kind WHERE id=$1",[id]);
+      await db.query("UPDATE v2.queue SET state='held',reason='manager_confirmation' WHERE order_id=$1 AND target='onec'",[id]);
+    }
     if(!settled)offers.set(id,{url:'https://'+productionHost+'/v2/pay/'+randomBytes(32).toString('base64url'),
       amount:total-paid,total,paid,expiresAt:Date.now()+3600000});
   }
@@ -110,7 +115,8 @@ test('Оплата по ссылке · список и карточка в ше
     (existsSync('/usr/bin/chromium')?'/usr/bin/chromium':undefined),
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   t.after(()=>browser.close());
-  for(const width of [390,1440])for(const [role,id] of Object.entries(ids))await t.test(role+' '+width,async t=>{
+  const scenarios=[...Object.entries(ids),['owner',ids.owner,true],['breeder',ids.breeder,true]];
+  for(const width of [390,1440])for(const [role,id,selected] of scenarios)await t.test((selected?'Войти как · ':'')+role+' '+width,async t=>{
     const mobile=width===390,staff=roles.staff(role);
     const page=await browser.newPage({baseURL:origin,viewport:{width,height:900},isMobile:mobile,
       hasTouch:mobile,locale:'ru-RU',serviceWorkers:'block',reducedMotion:mobile?'reduce':'no-preference'});
@@ -140,10 +146,17 @@ test('Оплата по ссылке · список и карточка в ше
           window.scrollTo({top,behavior:'instant'});
         });
       }
-      await page.screenshot({fullPage:!mobile,animations:'disabled',path:screenshots+'/'+role+'-'+width+'-'+name+'.png'});
+      await page.screenshot({fullPage:!mobile,animations:'disabled',path:screenshots+'/'+(selected?'as-':'')+role+'-'+width+'-'+name+'.png'});
     };
-    const login=await page.request.post('/login',{form:{phone:phone(id),password},headers:{origin},maxRedirects:0});
+    const login=await page.request.post('/login',{form:{phone:phone(selected?ids.admin:id),password},headers:{origin},maxRedirects:0});
     assert.equal(login.status(),303);
+    if(selected){
+      await page.goto('/account');
+      const token=await page.locator('.ll-preview-roles [name=token]').inputValue();
+      const result=await page.request.post('/preview',{headers:{origin},maxRedirects:0,
+        form:{token,action:'start',subject:'u'+id,role}});
+      assert.equal(result.status(),303);
+    }
     const order=role==='owner'?114:112,detail=samples.get(order),paid=samples.get(order+1);
     const deny=async(path,status)=>{
       const res=await page.request.get(path,{maxRedirects:0});
@@ -152,7 +165,7 @@ test('Оплата по ссылке · список и карточка в ше
     };
     if(!staff){
       await page.goto('/account');
-      const token=await page.locator('.ll-account-exit [name=token]').inputValue();
+      const token=await page.locator(selected?'.ll-preview-bar [name=token]':'.ll-account-exit [name=token]').inputValue();
       for(const action of ['sms','sync']){
         const res=await page.request.post(detail+'/payment',{form:{token,action},headers:{origin},maxRedirects:0});
         assert.equal(res.status(),403);
@@ -173,7 +186,10 @@ test('Оплата по ссылке · список и карточка в ше
     const row=path=>page.locator('li.sl-orders').filter({has:target(path)});
     await page.goto(list);
     await target(detail).waitFor();
-    assert.equal(await page.locator('li.sl-orders').count(),staff?6:role==='owner'?2:4);
+    assert.equal(await page.locator('li.sl-orders').count(),staff?8:role==='owner'?3:5);
+    const held=samples.get(role==='owner'?117:116);
+    assert.match(await row(held).innerText(),/Ожидает подтверждения/);
+    assert.match(await row(held).locator('.sl-pay').innerText(),/Ссылка после подтверждения/);
     assert.match(await row(detail).locator('.sl-pay').innerText(),/Ожидает оплаты/);
     assert.match(await row(paid).locator('.sl-pay').innerText(),/Оплачено/);
     const partial=samples.get(109),extra=samples.get(110);
@@ -183,6 +199,21 @@ test('Оплата по ссылке · список и карточка в ше
     }
     assert.doesNotMatch(await page.content(),/\/v2\/pay\//);
     await capture('list');
+    await press(target(held));
+    await page.waitForURL(origin+held);
+    assert.equal(await page.locator('.oc-title .tag').innerText(),'Ожидает подтверждения');
+    assert.equal(await page.locator('[data-tbank-open],#order-payment,[data-payment-watch]').count(),0);
+    const approve=page.getByRole('button',{name:'Подтвердить заказ',exact:true});
+    assert.equal(await approve.count(),staff?1:0);
+    if(staff){
+      const form=page.locator('form[action="'+held+'/confirm"]');
+      assert.ok(await approve.isVisible());
+      assert.equal(await form.getAttribute('method'),'post');
+      assert.equal(await form.locator('[name=version]').inputValue(),'a'.repeat(64));
+      assert.ok(await form.locator('[name=token]').inputValue());
+    }
+    await capture('approval');
+    await page.goto(list);
     if(!staff)await db.query("UPDATE v2.queue SET reason='awaiting_reconciliation' WHERE target='bank' AND order_id=$1",[order]);
     await press(target(detail));
     await page.waitForURL(origin+detail);

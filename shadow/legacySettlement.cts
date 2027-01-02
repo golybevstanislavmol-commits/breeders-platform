@@ -60,14 +60,16 @@ async function read(row:Row,total:number,env:Env,force=false,request:typeof fetc
   return result;
  }catch{return}
 }
-// Only the authenticated owner of this exact imported order can follow an
-// already active offer. Do not keep a DB transaction open during the read.
+// Revalidate the actual principal and the order owner before and after the
+// bridge read. Do not keep a DB transaction open during the read.
 async function customer(connect:Connect,env:Env,scope:Scope,entry:Row):Promise<Offer|undefined>{
  const {row,total,uid}=entry,o=row?.order,buyer=row?.related?.buyer;
- if(!scope?.identity?.live||scope.admin||scope.customer||!require('./roles.mts').shopper(scope.role)||
+ const owner=scope?.admin?scope.customer?.subject==='u'+uid:
+   scope?.identity?.live&&!scope.customer&&scope.identity.customerId===uid;
+ if(!owner||!require('./roles.mts').shopper(scope.role)||
     entry.origin!=='site'||entry.duplicate||!o||!Number.isSafeInteger(o.id)||entry.ref!==String(o.id)||
     String(row.id)!==entry.ref||row.training||row.removed||row.localChange||o.cancel_request_id||
-    !Number.isSafeInteger(uid)||uid!==scope.identity.customerId||uid!==o.user_id||
+    !Number.isSafeInteger(uid)||uid!==o.user_id||
     buyer?.id!==uid||buyer.stopped||buyer.unavailable||row.related.ut?.closed||
     [row.related.page,row.related.payment].some(ref=>ref?.order_id!=null&&String(ref.order_id)!==entry.ref)||
     !Object.hasOwn(ORDER_STATUS,orderStatus(o))||['cancelled','delivered'].includes(orderStatus(o)))return;

@@ -80,7 +80,7 @@ const visibility=`FROM v2.first_contacts t JOIN v2.client_assignments a USING(su
 const allowed=`($3::boolean OR coalesce(x.substitute,a.manager)=$1) AND
   (SELECT result FROM public.analytics_actions WHERE subject=t.subject ORDER BY id DESC LIMIT 1)
     IS DISTINCT FROM 'stop'`;
-const visibilityArgs=(who: Row,at: Date)=>[who.id,at,lead(who)];
+const visibilityArgs=(who: Row,at: Date)=>[who.employeeId??who.id,at,lead(who)];
 const orderMatch=`LEFT JOIN LATERAL (
   SELECT * FROM (
     SELECT o.created_at,o.id,o.number,o.checkout_key FROM v2.orders o
@@ -170,12 +170,13 @@ async function record(db: Db,who: Row,b: Fields,at: Date){
   return t.subject;
 }
 async function phone(db: Db,who: Row,value: string | undefined){
-  check(who.role!=='admin'&&await one(db,`SELECT 1 FROM public.users u WHERE ${eligible} AND id=$1`,[who.id]),denied,403);
-  if(!value)return db.query('DELETE FROM v2.staff_contact_numbers WHERE manager=$1',[who.id]);
+  const manager=who.employeeId??who.id;
+  check(who.role!=='admin'&&await one(db,`SELECT 1 FROM public.users u WHERE ${eligible} AND id=$1`,[manager]),denied,403);
+  if(!value)return db.query('DELETE FROM v2.staff_contact_numbers WHERE manager=$1',[manager]);
   const number=normalize(value);
   check(number,'Введите рабочий номер полностью или очистите поле.');
   await db.query(`INSERT INTO v2.staff_contact_numbers(manager,phone) VALUES($1,$2)
-    ON CONFLICT(manager) DO UPDATE SET phone=excluded.phone`,[who.id,number]);
+    ON CONFLICT(manager) DO UPDATE SET phone=excluded.phone`,[manager,number]);
 }
 async function board(db: Db,who: Row,at: Date,employee?: string){
   const args=visibilityArgs(who,at);
@@ -202,7 +203,7 @@ async function board(db: Db,who: Row,at: Date,employee?: string){
   // If a purchase is recorded later it always counts.
   for(const t of tasks)t.excluded=!t.purchased&&t.events?.find((e: Row)=>['include','exclude'].includes(e.action))?.action==='exclude';
   const personal=await one(db,`SELECT n.phone FROM public.users u LEFT JOIN v2.staff_contact_numbers n ON n.manager=u.id
-    WHERE ${eligible} AND u.id=$1`,[who.id]);
+    WHERE ${eligible} AND u.id=$1`,[who.employeeId??who.id]);
   const covers=(await db.query(`SELECT x.*,m.name AS owner,s.name AS replacement,x.starts_at>$2 AS planned
     FROM v2.staff_absences x LEFT JOIN public.users m ON m.id=x.manager LEFT JOIN public.users s ON s.id=x.substitute
     WHERE x.ended_at IS NULL AND x.until_at>$2 AND ($3::boolean OR $1 IN (x.manager,x.substitute))

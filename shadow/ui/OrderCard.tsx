@@ -168,8 +168,19 @@ export function orderCard(card: Card) {
 export function orderProducts(props: { products: Product[] }) {
   return renderToStaticMarkup(<OrderProducts {...props} />);
 }
-export function staffReceiptActions({ subject, href }: { subject?: string; href: string | null }) {
+type StaffActions = {
+  subject?: string; href: string | null; notice?: string;
+  confirmation?: { path: string; token: string; version: string };
+};
+export function staffReceiptActions({ subject, href, confirmation, notice }: StaffActions) {
   return renderToStaticMarkup(<>
+    {notice && <p className="shop-note" role="status">{notice}</p>}
+    {confirmation && <form className="oc-confirm" action={confirmation.path} method="post">
+      <Token value={confirmation.token} />
+      <input type="hidden" name="version" value={confirmation.version} />
+      <button type="submit">Подтвердить заказ</button>
+      <small>После подтверждения заказ уйдёт в 1С.</small>
+    </form>}
     {subject && <a href={'/history/' + subject}>История клиента</a>}
     {href && <OrderRepeat href={href} />}
   </>);

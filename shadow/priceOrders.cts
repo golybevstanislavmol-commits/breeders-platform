@@ -28,6 +28,9 @@ function save(store:TrialStore,{customer,actor,key,record,live=false}:Pricing){
   // Never overwrite edits or return another buyer's result on a retry.
   const fingerprint=createHash('sha256').update(JSON.stringify(order)).digest('hex');
   order.shopPricing.request=fingerprint;
+  // The validated admin placed this request for the buyer. Keep its original
+  // actor for audit and preserve the checkout fingerprint for older retries.
+  if(actor.is_admin)order.shopPricing.acting=true;
   const sameRequest=()=>{
     const prior=store.trial?.(key);
     return prior?.buyerSubject===subject&&prior.shopPricing?.actor===actor.id&&

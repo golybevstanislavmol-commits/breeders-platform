@@ -82,6 +82,8 @@ test('V2 до отправки. Редактор и способ оплаты р
   const save=params=>changes.save(db,{session,key,...params},env);
   const denied=params=>assert.rejects(save(params),{public:true});
   const bank=()=>one("SELECT state,reason,attempts FROM v2.queue WHERE order_id=$1 AND target='bank'",id);
+  const pending=async id=>assert.deepEqual(await one("SELECT state,reason,attempts FROM v2.queue WHERE order_id=$1 AND target='onec'",id),
+    {state:'held',reason:'manager_confirmation',attempts:0});
   const first=await load();
   assert.equal(first.canRepeat,true);
   assert.equal(first.canEdit,true);
@@ -90,6 +92,15 @@ test('V2 до отправки. Редактор и способ оплаты р
   assert.equal(first.record.items[0].shortage,1);
   assert.equal(first.record.items[0].seriesChoice[0].packs,1);
   assert.equal(first.record.items[0].base_price,0);
+  await t.test('При входе за менеджера доступны те же действия по его заказу',async()=>{
+    const admin={id:'1',epoch:'0',role:'admin'},role='manager';
+    const acting=employee=>orderScope({role,admin,employee,identity:{role,id:'acting.manager',owner:admin}});
+    const own=acting(session.identity);
+    assert.deepEqual(await load(own),first);
+    assert.equal(await load(acting(another.identity)),null);
+    assert.equal(await load(acting({...session.identity,staffEpoch:'8'})),null);
+    await denied({session:acting(another.identity),version:1,payment:'online'});
+  });
   await t.test('Нет разрешения у покупателя, постороннего менеджера и фиктивной роли',async()=>{
     for(const s of [null,another,client,{role:'manager',identity:{id:'shadow.manager',role:'manager'}}]){
       assert.equal(await load(s),null);
@@ -229,6 +240,7 @@ test('V2 до отправки. Редактор и способ оплаты р
     for(const k of ['seriesChoice','manual','manualPrice','base_price','shortage'])delete line[k];
     const accepted=await submit(db,order,env);
     const command={key:order.key,version:1,payment:'online'};
+    await pending(accepted.id);
     await denied(command);
     await denied({...command,session:acting});
     const model=await changes.load(db,staff,order.key,env);
@@ -238,6 +250,12 @@ test('V2 до отправки. Редактор и способ оплаты р
     const current=await one('SELECT channel,details FROM v2.orders WHERE id=$1',accepted.id);
     assert.equal(current.channel,'shop');
     assert.equal(current.details.payment,'online');
+    await pending(accepted.id);
+    assert.deepEqual(await one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='bank'",accepted.id),
+      {state:'held',reason:'awaiting_reconciliation'});
+    await save({...command,session:staff,version:2,payment:'qr_cash'});
+    await pending(accepted.id);
+    assert.equal(await one("SELECT 1 FROM v2.queue WHERE order_id=$1 AND target='bank'",accepted.id),undefined);
     assert.equal(await changes.load(db,client,order.key,env),null);
   });
   await t.test('Личный заказ из магазина. Смену ответственного проверяем при сохранении и сохраняем автора',async()=>{
@@ -275,11 +293,30 @@ test('V2 до отправки. Редактор и способ оплаты р
     assert.equal(stored.details.deskEditor,2);
     assert.equal(stored.details.orderNote,order.record.details.orderNote);
     assert.equal(Number(stored.total_cents),801700);
+    await pending(accepted.id);
     assert.equal((await get(session)).version,2);
     assert.equal(await get(client),null);
     const view=await require('../v2Receipts.cts').receipt(db,client,order.key,env,'token',null,null,true);
     assert.ok(view.rendered.includes('Заказ № '+accepted.id));
     assert.doesNotMatch(view.rendered,/Исключить|deskEditor|Изменить заказ|Изменить оплату/);
+    // Initial review, an unresolved delivery, then fully resolved pickup.
+    // The order is not released by a valid delivery method or a retry.
+    const delivery=structuredClone(record);
+    Object.assign(delivery.details,{method:'delivery',city:'Казань',street:'Улица 5',feeCents:null});
+    await save({...params,record:delivery,version:2});
+    await pending(accepted.id);
+    await save({...params,version:3});
+    await pending(accepted.id);
+    assert.ok((await submit(db,order,env)).duplicate);
+    await pending(accepted.id);
+    // A previously released order retains the ordinary delivery checks.
+    await db.query("UPDATE v2.queue SET state='queued',reason=NULL WHERE target='onec' AND order_id=$1",[accepted.id]);
+    await save({...params,record:delivery,version:4});
+    assert.deepEqual(await one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='onec'",accepted.id),
+      {state:'held',reason:'delivery_review'});
+    await save({...params,version:5});
+    assert.deepEqual(await one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='onec'",accepted.id),
+      {state:'queued',reason:null});
   });
   await t.test('QR после передачи в 1С. Задание правки хранится на исходной очереди 1С',async()=>{
     const order=structuredClone(initial);

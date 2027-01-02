@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const bcrypt=require('bcryptjs');
 const {openMemory}=require('../v2Memory.cts');
-const {create,validate,validateBuyer}=require('../liveAccess.cts');
+const {create,validate,validateBuyer,orderScope,validateEmployee}=require('../liveAccess.cts');
 
 const phone=id=>'+7900000'+String(id).padStart(4,'0');
 // Only the configuration check sees this synthetic URL. All reads are injected
@@ -83,6 +83,24 @@ test('Доступ к рабочей учётной записи в изолир
     assert.equal(await login(phone(4),'неверный'),null);
     assert.equal(await login('CHIEF.200',''),null);
     assert.equal(await login(null),null);
+  });
+  await t.test('«Войти как» выбирает только действующих сотрудников своей роли и проверяет их повторно',async()=>{
+    assert.deepEqual(await access.employees('manager'),[3,14].map(id=>({id,name:'Тест',role:'manager'})));
+    assert.deepEqual(await access.employees('lead'),[{id:2,name:'Тест',role:'lead'}]);
+    assert.deepEqual(await access.employees('admin'),[]);
+    for(const id of [1,2,4,6,7,9,10,'shadow.manager'])assert.equal(await access.employeeIdentity(id,'manager'),null);
+    const employee=await access.employeeIdentity('14','manager');
+    assert.deepEqual(employee,{...await login('employee'),name:'Тест'});
+    assert.ok(await access.current(employee));
+    const admin={id:'1',epoch:'0',role:'admin'},role='manager';
+    const delegated={admin,role,identity:{role,id:'acting.manager',owner:admin},employee};
+    const scope=orderScope(delegated);
+    assert.equal((await lock(db=>validateEmployee(db,scope))).id,14);
+    for(const invalid of [{admin:null},{customer:{}},{employee:{...employee,role:'lead'}},
+      {identity:{...delegated.identity,owner:{id:'5',epoch:'0'}}}])assert.equal(orderScope({...delegated,...invalid}),null);
+    await db.query('UPDATE users SET staff_epoch=staff_epoch+1 WHERE id=14');
+    assert.equal(await access.current(employee),false);
+    assert.equal(await lock(db=>validateEmployee(db,scope)),null);
   });
   await t.test('Зарезервированные логины, гости, отключённые, закрытые и чужие администраторы недоступны',async()=>{
     const start=sql.length;

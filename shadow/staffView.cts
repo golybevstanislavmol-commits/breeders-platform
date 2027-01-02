@@ -72,7 +72,7 @@ function list(m: Row & {state: Row; choices: Row},{buyers,session,phoneNonce,sta
   kind,title,token,listKey:listKey(token),state,config,counts,pages,size,total,choices,today,tomorrow,
   showScope:!!m.mine||state.scope==='mine'||!clients&&!admin,
   partial,sourceError:admin&&status?.source==='error',failed:admin?status?.failed:0,
-  missingManager:!clients&&state.scope==='mine'&&!m.mine,live:!!session.identity?.live,
+  missingManager:!clients&&state.scope==='mine'&&!m.mine,live:!!(session.employee??session.identity)?.live,
   chips:chips(m),byNumber:!!rows[0]?.matchedOrders,
   rows:clients?rows.map((r: Row)=>clientProps(r,buyers.get(r.subject),showDate)):rows.map((r: Row)=>orderProps(r)),
   extra:clients?null:{

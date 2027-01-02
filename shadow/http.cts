@@ -376,7 +376,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
     const link=!training&&!post&&path.match(/^\/roles\/([a-z]+)$/)?.[1];
     // Both entry points use the same SMS flow after their usual CSRF checks.
     // The opaque challenge ID is useless without the original browser binding.
-    function registration(binding: string | undefined,csrf: string,current=()=>true,signin=false){
+    function registration(binding: string | undefined,csrf: string,current=()=>true,signin=false,principal=session?.identity){
       const key=(secure?'__Host-':'')+(signin?'ll_access':'ll_registration');
       const destination=signin?(session?'/password':'/access'):'/application';
       const id=(req.headers.cookie||'').split(/;\s*/).find((s: string)=>s.startsWith(key+'='))?.slice(key.length+1);
@@ -426,7 +426,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           if(Object.keys(b).some(k=>!['action','token',...(!session?['phone']:[])].includes(k)))return send(422);
           try{
             const phone=require('./phoneRules.mts').normalize(b.phone);
-            const challenge=await smsAccess.issue({binding,ip,phone,identity:session?.identity});
+            const challenge=await smsAccess.issue({binding,ip,phone,identity:principal});
             proofs.delete(binding);
             return current()?begin(challenge):send(403);
           }catch(e){return failure(e,409)}
@@ -465,7 +465,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
             saveCookie('');
             const until=clock()+15*60000;
             if(session){
-              if(!require('./liveAccess.cts').same(session.identity,result))return send(403);
+              if(!require('./liveAccess.cts').same(principal,result))return send(403);
               session.smsUntil=until;
               return redirect('/password');
             }
@@ -630,6 +630,19 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         res.setHeader('Set-Cookie',cookie(sid,maxAge));
     };
     const {role,profile}=session;
+    const openSession=()=>session===sessions.get(sid)&&session.expires>clock();
+    if(production&&post&&(session.admin||role==='admin'&&path==='/preview')){
+      // Never log a query string, a payment URL, a phone or the submitted form.
+      res.once('finish',()=>{
+        const subject=activeSession.admin?activeSession:session;
+        console.info('Acting action '+JSON.stringify({
+          admin:(session.admin||session.identity).id,role:subject.role,
+          customer:subject.customer?.subject,employee:subject.employee?.id,
+          route:path.split('?')[0]!.split('/').slice(0,5).map((s:string)=>/^[a-z-]{1,24}$|^v2$/.test(s)?s:'').join('/'),
+          action:/^[a-zA-Z-]{1,32}$/.test(b?.action||'')?b.action:undefined,status:res.statusCode
+        }));
+      });
+    }
     if(invited&&role!=='applicant')return redirect(roles.accountStart(role));
     let currentDiscounts;
     const discounts=()=>currentDiscounts??=training?[]:discountPrice.active(store,now);
@@ -646,20 +659,40 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       path==='/cart/add'||path==='/cart'&&['more','less'].includes(b.action)||
       path==='/profile'&&b.action==='favorite'&&['0','1'].includes(b.favoriteState)
     )))return send(400);
-    // Temporary roles are scoped to this admin session, even when the
-    // in-memory workspace was lost while another role was selected.
-    const personalVersion=session.identity.temporary&&store.sessions?
-      store.sessions.previewId(sid):session.identity.version;
-    const personalKey=session.identity.live?'personal/live/'+session.identity.id+'/'+role:
-      session.identity.temporary?'personal/'+session.identity.id+'/'+personalVersion:
-      session.identity.customerId?'personal/member/'+session.identity.customerId:'personal/'+role;
     if(!post&&(path==='/login'||path==='/access'))return redirect(training?'/':roles.home(role));
     if(!training){
       if(session.admin)preview=session;
-      if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,trialAccess:!production,
+      if(path==='/preview')return acting.handle({session,store,history,post,b,send,redirect,trialAccess:!production,liveAccess,current:openSession,
         replace:(next: () => void)=>{sessions.set(sid,next);activeSession=next}});
       if(link)return role===link?redirect(roles.home(role)):send(403,'Сначала выйдите из открытого кабинета.','text/plain');
       if((!site||editor)&&!roles.allowed(role,path,post,query))return send(403,'Раздел недоступен в этом кабинете.','text/plain');
+      // Authorize the administrator separately from the subject. Delegated
+      // profile reads and writes use the same key and version as direct login.
+      let selected:Row|undefined,principal=session.identity;
+      if(session.employee){
+        if(!session.admin||!roles.manager(role)||session.employee.role!==role||
+           !await liveAccess?.current(session.employee)||!openSession())
+          return send(409,require('./actingView.cts').page({token:t,role,error:'Данные сотрудника изменились. Выберите сотрудника заново.'}));
+      }
+      if(production&&session.admin&&roles.shopper(role)&&!session.customer)
+        return send(post?409:200,require('./actingView.cts').page({token:t,role,selection:role}));
+      if(session.customer){
+        selected=acting.customer(store,session,history,!history&&catalogMode!=='suggest'?pricedCatalog():null,production);
+        if(selected&&production){
+          const buyer=selected.index?.users.get(Number(selected.subject.slice(1)));
+          principal=buyer&&await liveAccess.customerIdentity(buyer);
+          if(!openSession())return send(403);
+          if(!principal||!selected.current())selected=undefined;
+        }
+        if(!selected)return send(409,require('./actingView.cts').page({
+          token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
+      }
+      const isolated=!!session.customer&&!production;
+      const personalSession=production&&session.customer?{identity:principal,role,profile}:session;
+      const personalVersion=principal.temporary&&store.sessions?store.sessions.previewId(sid):principal.version;
+      const personalKey=principal.live?'personal/live/'+principal.id+'/'+role:
+        principal.temporary?'personal/'+principal.id+'/'+personalVersion:
+        principal.customerId?'personal/member/'+principal.customerId:'personal/'+role;
       if(path===breedReview.path)return breedReview.handle({session,profiles:store.profiles,post,b,send,redirect,publish:publishBreeds});
       if(reviewNames){
         const {review,Changed}=require('./kennelReview.mts');
@@ -710,18 +743,23 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         return redirect(path);
       }
       if(path==='/password'){
-        if(!smsAccess||session.admin||!session.identity.live||!require('./smsAccess.cts').client(role))return send(403);
-        const current=()=>session===sessions.get(sid)&&session.expires>clock();
+        if(!smsAccess||!principal.live||!require('./smsAccess.cts').client(role))return send(403);
+        const current=()=>openSession()&&(!selected||selected.current());
         const recent=session.smsUntil>clock();
-        const flow=registration(sid,t,current,true);
+        const flow=registration(sid,t,current,true,principal);
         if(flow.active&&!(recent&&!post))return flow.handle();
         if(!post)return send(200,accessView.password({session,recent}));
         if(!recent||b.action!=='save'||Object.keys(b).length!==3||session.resetting)return send(403);
         session.resetting=true;
         try{
-          const {identity,phone}=await smsAccess.change(session.identity,b.password);
+          const {identity,phone}=await smsAccess.change(principal,b.password);
           liveAccess.resetFailures?.(phone);
           if(!current())return send(403);
+          if(session.admin){
+            delete session.smsUntil;
+            session.passwordSaved=true;
+            return redirect('/account');
+          }
           sessions.delete(sid);
           return enter(identity,'/account',{passwordSaved:true});
         }catch(cause){const e=cause as Error & Row;
@@ -830,14 +868,9 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         (!!session.identity.live||!!session.customer||['shadow.breeder','acting.breeder'].includes(session.identity.id));
       profile.role=role;
       profile.token=t;
-      let selected: Row | undefined;
-      if(session.customer){
-        selected=acting.customer(store,session,history,!history&&catalogMode!=='suggest'?pricedCatalog():null);
-        if(!selected)return send(409,require('./actingView.cts').page({
-          token:t,role,error:'Данные клиента изменились. Выберите клиента заново.'}));
-      }else if(roles.shopper(role)){
+      if(!isolated&&roles.shopper(role)){
         let own=store.profiles.get(personalKey);
-        if(!own&&session.identity.temporary){
+        if(!own&&principal.temporary){
           // Carry over existing favourites only for the matching pre-update workspace.
           const oldKey='personal/'+session.identity.id;
           const old=store.profiles.get(oldKey);
@@ -866,14 +899,14 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       }
       if(liveAccess){
         orderAccess=require('./liveAccess.cts').orderScope(session,registered);
-        if(session.identity.live&&roles.shopper(role)&&!orderAccess)
+        if(principal.live&&roles.shopper(role)&&!orderAccess)
           return send(409,'История недоступна. Обновите страницу.','text/plain');
       }
       const savePersonal=(data: Row)=>{
-        if(!session.customer)store.profiles.set(personalKey,{version:personalVersion,data});
+        if(!isolated)store.profiles.set(personalKey,{version:personalVersion,data});
       };
       const latestPersonal=()=>{
-        const stored=session.customer?undefined:store.profiles.get(personalKey);
+        const stored=isolated?undefined:store.profiles.get(personalKey);
         return stored&&stored.version===personalVersion?stored.data:profile.personal;
       };
       const section=profileSection(path,post?b?.action??'':undefined);
@@ -896,7 +929,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         // A link belongs only to this card response. Never put it in the
         // projected purchases, session, account summary or repeat payload.
         if(!training&&!partial&&purchaseRef&&/^[1-9]\d{0,9}$/.test(purchaseRef)&&
-           orderAccess&&orders?.legacyBuyerPayment&&session.identity.live&&!session.admin&&!session.customer){
+           orderAccess&&orders?.legacyBuyerPayment&&(orderAccess.identity.live||orderAccess.customer?.subject==='u'+uid)){
           const entry=index.byId.get(purchaseRef);
           if(entry?.origin==='site'&&entry.uid===uid&&entry.row?.order?.details?.payment==='online'&&
              visible.byId.get(purchaseRef)===entry&&visible.forUser(uid).includes(entry)){
@@ -906,21 +939,21 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
             };
             if(valid()){
               purchaseOffer=await orders.legacyBuyerPayment(orderAccess,entry);
-              if(!current()||session.admin||session.customer||session.role!==role||
-                 session.identity.customerId!==uid||!session.identity.live)return send(403);
+              if(!current()||session.role!==role||!(session.identity.live&&session.identity.customerId===uid||
+                 session.customer?.subject==='u'+uid&&orderAccess.customer?.subject==='u'+uid))return send(403);
               if(history.current()!==index||!valid())return send(409,'Обновляем историю. Обновите страницу.','text/plain');
             }
           }
         }
         requestCatalog=pricedCatalog();
-        customerData={purchases:require('./history.cts').purchases(visible,uid,requestCatalog,!!session.customer)};
+        customerData={purchases:require('./history.cts').purchases(visible,uid,requestCatalog,isolated)};
         if(orderAccess)customerData.purchases.push(...require('./priceOrders.cts').purchases(store,registered,role,requestCatalog));
       }
       let notification;
       if(roles.shopper(role)&&notificationPage||role==='applicant'&&path==='/application'){
         try{
           notification=await require('./notificationContact.mts').open({
-            session,profiles:store.profiles,personalKey,personalVersion,liveAccess,current});
+            session:personalSession,profiles:store.profiles,personalKey,personalVersion,liveAccess,current});
         }catch{return send(503,'Не удалось загрузить настройки уведомлений. Попробуйте ещё раз.','text/plain')}
         if(!current())return send(403);
         if(roles.shopper(role)){
@@ -929,6 +962,11 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         }
       }
       if(roles.shopper(role)&&addressPage){
+        if(addressOwner&&!profile.personal.addresses&&!isolated&&orders?.addressSync){
+          await orders.addressSync.firstBook(addressOwner);
+          if(!current())return send(403);
+          profile.personal=latestPersonal();
+        }
         const fromBook=registered&&!registered.guest&&desk?.buyers?.personalAddresses;
         let imported=[];
         if(fromBook&&!profile.personal.addresses){
@@ -939,10 +977,12 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
           profile.favorites=profile.personal.favorites;
         }
         const initial=!profile.personal.addresses;
-        if(initial)require('./shopAddresses.mts').seed(profile.personal,imported,!!(session.customer&&fromBook));
+        if(initial)require('./shopAddresses.mts').seed(profile.personal,imported,!!(isolated&&fromBook));
         const filled=addressOwner&&require('./addressImport.mts').importBook(
-          store.profiles,addressOwner,profile.personal,!!session.customer);
-        if(initial||filled)savePersonal(profile.personal);
+          store.profiles,addressOwner,profile.personal,isolated);
+        const synced=addressOwner&&require('./deskAddressBook.mts').consume(
+          store.profiles,addressOwner,profile.personal,isolated);
+        if(initial||filled||synced)savePersonal(profile.personal);
       }
       const rememberAddress=(version: string,fields: Row,id: string)=>{
         const data=latestPersonal();
@@ -955,7 +995,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
       if(roles.shopper(role)&&(!site||editor)){
         const cities=require('./shopCity.mts');
         cities.prepare(profile,desk?.warehouses,registered);
-        if(!['suggest','filters'].includes(catalogMode as string)||!query)storage=attachCart(session,personalKey,personalVersion);
+        if(!['suggest','filters'].includes(catalogMode as string)||!query)storage=attachCart(personalSession,personalKey,personalVersion);
         if(path==='/shop-city'){
           if(storage?.busy())return send(409,'Дождитесь завершения оформления заказа.','text/plain');
           return cities.change({profile,b,send,redirect,save:savePersonal});
@@ -979,6 +1019,18 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         snapshot,profile,role,token:t,id:b.id,detail:detailAction,
         availability:detailAction&&path==='/profile'?desk?.availability?.(snapshot):availability
       }).content):redirect(to);
+      const approval=post&&/^\/v2\/orders\/([a-f0-9-]{36})\/confirm$/.exec(path);
+      if(approval){
+        if(!roles.staff(role)||!orderAccess||!orders?.confirm||session.customer)return send(403);
+        if(!/^[a-f0-9]{64}$/.test(b.version)||Object.keys(b).some(k=>!['token','version'].includes(k)))return send(400);
+        let message;
+        try{message=await orders.confirm({scope:orderAccess,key:approval[1],version:b.version,current})}
+        catch{message='Не удалось проверить результат подтверждения. Обновите карточку заказа.'}
+        if(!current()||!message)return send(403);
+        const back=path.slice(0,-8);
+        profile.confirmationFlash={path:back,message};
+        return redirect(back);
+      }
       const payAction=post&&/^\/(orders|v2\/orders)\/([a-f0-9-]+)\/payment$/.exec(path);
       if(payAction){
         if(!orderAccess||!roles.staff(role)||!orders?.staffPayment||session.customer)return send(403);
@@ -1023,12 +1075,15 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         res.setHeader('Referrer-Policy','no-referrer');
         const index=history?.current(),sessionView=roles.shopper(role)?profile:null;
         const paymentOnly=req.headers['x-ligalap-section']==='payment';
-        if(paymentOnly&&(!sessionView||orderAccess.admin))return send(404);
+        if(paymentOnly&&!sessionView)return send(404);
         productPhotos=true;
         if(sessionView)res.setHeader('Content-Security-Policy',String(res.getHeader('Content-Security-Policy')||'')+"; connect-src 'self'");
         const flash=profile.paymentFlash as {path:string;message:string}|undefined;
+        const approval=profile.confirmationFlash as {path:string;message:string}|undefined;
+        if(approval?.path===path)delete profile.confirmationFlash;
         if(flash?.path===path)delete profile.paymentFlash;
         const saved=await orders.receipt(orderAccess,path.slice(11),t,scriptNonce(),{
+          confirmationMessage:approval?.path===path?approval.message:undefined,
           paymentMessage:flash?.path===path?flash.message:undefined,
           paymentOnly,index,session:sessionView,snapshot:paymentOnly?undefined:pricedCatalog()});
         if(!current())return send(403);
@@ -1067,8 +1122,8 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         const snapshot=pricedCatalog();
         const staffTasks=orders?.tasks,extras: Row={};
         if(role==='lead')extras.allowDiscounts=!!(session.identity.live||session.admin);
-        if(path==='/account'&&smsAccess&&!session.admin){
-          if(session.identity.live&&require('./smsAccess.cts').client(role)){
+        if(path==='/account'&&smsAccess){
+          if(principal.live&&require('./smsAccess.cts').client(role)){
             extras.canSetPassword=true;
             extras.passwordSaved=!!session.passwordSaved;
             delete session.passwordSaved;
@@ -1105,11 +1160,11 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
         const previousBreed=profile.personal?.breed;
         const saveProfile=(data: Row)=>{
           savePersonal(data);
-          if(b.action==='save'&&!session.admin&&!session.customer&&!session.identity.temporary)
+          if(b.action==='save'&&(principal.live||!session.admin&&!session.customer&&!session.identity.temporary))
             breedReview.propose(store.profiles,data.breed,undefined,previousBreed);
         };
         const saveTitles=post&&path==='/profile'&&b.action==='save'&&role==='breeder'&&
-          store.withProfile&&session.identity.live&&registered&&orderAccess&&!session.admin&&!session.customer;
+          store.withProfile&&principal.live&&registered&&orderAccess;
         const display=saveTitles?{...profile,personal:{...profile.personal}}:customerProfile();
         const response=require('./dashboard.cts').show({path,profile:Object.keys(extras).length?{...display,...extras}:display,post,b,store,snapshot,applicationBox,send,cityNonce,notification,
           index:staffIndex,partial,trials:staffAccount&&staffTrials(),phoneNonce:staffAccount&&scriptNonce(),
@@ -1118,7 +1173,7 @@ function web({store,desk,logistics,history,kennelReview=false,status,catalog=()=
             if(saveTitles){
               const {name,breed,kennelBreeds,legacyBreedNote}=display.personal;
               try{
-                const saved=await require('./kennelImport.mts').editTitles(store,history,session.identity,registered,
+                const saved=await require('./kennelImport.mts').editTitles(store,history,principal,registered,
                   name,current,()=>saveProfile({...latestPersonal(),name,breed,kennelBreeds,legacyBreedNote}));
                 if(!saved||!current())return send(403);
               }catch{return send(503,'Не удалось сохранить питомники и породы. Повторите попытку.','text/plain')}

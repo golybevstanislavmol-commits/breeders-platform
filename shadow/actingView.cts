@@ -18,8 +18,9 @@ function customer({subject,name,phone,city,role,count,guest}: { subject: string;
   return {subject,name,info,...roles.shopper(role)&&{role,title:roles.title(role)}};
 }
 
-function page({token,q='',results,error,role='admin'}: { token: string; q?: string; results: Parameters<typeof customer>[0][]; error: string; role?: string }){
-  return frame('Войти как',reactScreen('actingPage',{token,q,error,choices,results:results?.map(customer)}),token,false,role);
+function page({token,q='',results,error,role='admin',selection,employees}: { token: string; q?: string; results?: Parameters<typeof customer>[0][]; error?: string; role?: string; selection?: string; employees?: {id:number;name:string}[] }){
+  return frame('Войти как',reactScreen('actingPage',{token,q,error,choices,selection,employees,
+    results:results?.map(customer)}),token,false,role);
 }
 
 function banner({token,role,name}: { token: string; role: string; name: string }){

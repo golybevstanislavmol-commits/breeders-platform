@@ -385,7 +385,12 @@ test('№ 112 · действующая ссылка доступна тольк
   const scope=access.orderScope({identity,role:'breeder'},buyer);
   const get=(s,e)=>legacy.customer(fn=>fn(db),env,s,e);
   const entry={...x.entry,uid:4};
+  const admin=scopes[1].identity,role=buyer.role,owner={id:admin.id,epoch:admin.epoch};
+  const selected=access.orderScope({admin,role,identity:{role,id:'shadow.'+role,owner},
+    customer:{subject:'u4',phone:buyer.phone,role,stamp:require('../history.cts').stamp(buyer)}},buyer);
   for(const s of [scopes[1],scopes[2],{...scope,admin:scopes[1].identity},{...scope,customer:{}},
+    {...selected,customer:undefined},{...selected,customer:{...selected.customer,subject:'u5'}},
+    {...selected,customer:{...selected.customer,stamp:'stale'}},
     {...scope,identity:{...identity,customerId:5}},{...scope,identity:{...identity,version:'old'}}])
     assert.equal(await get(s,entry),undefined);
   for(const e of [{...entry,uid:5},{...entry,total:total+1},{...entry,row:{...row,localChange:true}},
@@ -421,7 +426,9 @@ test('№ 112 · действующая ссылка доступна тольк
     return offer;
   }};
   const liveAccess=access.create(env,{read:fn=>fn(db)});
-  const server=require('../http.cts').web({store,history,liveAccess,orders,access:liveAccess,status:store.status});
+  const adminAccess={login:async(name,pass)=>name===phone(1)&&pass===password?owner:null,
+    current:async user=>user.id===owner.id&&user.epoch===owner.epoch};
+  const server=require('../http.cts').web({store,history,liveAccess,orders,access:adminAccess,status:store.status});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(()=>{server.close();server.closeAllConnections();store.close()});
   const origin='http://127.0.0.1:'+server.address().port;
@@ -472,8 +479,17 @@ test('№ 112 · действующая ссылка доступна тольк
   refresh=true;
   await visit(path,409);
   refresh=false;
+  const cookie=await login({phone:phone(1)});
+  const token=/name="token" value="([^"]+)"/.exec(await visit('/preview',200,cookie))[1];
+  const switchRole=await localFetch(origin+'/preview',{redirect:'manual',headers:{origin,cookie},method:'POST',
+    body:new URLSearchParams({token,action:'start',subject:'u4',role})});
+  assert.equal(switchRole.status,303);
+  const asBuyer=await visit(path,200,cookie);
+  assert.ok(asBuyer.includes(data.url));
+  assert.match(asBuyer,/Перейти к оплате/);
+  assert.doesNotMatch(asBuyer,/Отправить СМС|data-tbank-copy|data-tbank-url|Проверить оплату/);
   revoke();
-  assert.ok(!(await visit(path)).includes(data.url));
-  assert.equal(reads(),3);
+  assert.ok(!(await visit(path,200,cookie)).includes(data.url));
+  assert.equal(reads(),4);
   assert.deepEqual(requests,[]);
 });

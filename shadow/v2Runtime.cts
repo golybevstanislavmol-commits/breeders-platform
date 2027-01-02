@@ -9,6 +9,7 @@ import type { Change } from './v2Changes.cts';
 import type { ArchiveService, CheckoutPack, Connect, Db, Env, Scope, Snapshot, Submission, Target } from './v2Types.cts';
 
 type Options={
+  addressSync?:ReturnType<typeof import('./deskAddressBook.mts').create>;
   archiveService?:ArchiveService;store?:TrialStore&{summary?:Summary};smsRequest?:typeof fetch;
   connect?:Connect;onecApi?:import('./v2Onec.cts').Module;bankApi?:import('./v2Bank.cts').Module;
   timers?:Pick<typeof globalThis,'setTimeout'|'clearTimeout'>;
@@ -16,6 +17,7 @@ type Options={
 type Counts={
   orders:number;jobs:number;review:number;awaiting:number;polling:number;repeated:number;
   oldest_seconds:number;payments:number;documents:number;
+  onec_done:number;onec_pending:number;onec_delivery:number;onec_review:number;manager_confirmation:number;
 };
 type Health=Partial<Counts>&{
   enabled:boolean;settings?:string|undefined;prepared?:boolean;confirmed?:boolean;configured?:boolean;
@@ -44,7 +46,7 @@ function onecSettings(env:Env){
     V2_ONEC_VAT_RATES:env.V2_ONEC_VAT_RATES||env.SHADOW_VAT_RATES};
 }
 
-async function create(env:Env,{archiveService,store,smsRequest,connect=work=>database.connect(env,work),
+async function create(env:Env,{archiveService,store,addressSync,smsRequest,connect=work=>database.connect(env,work),
   onecApi=require('./v2Onec.cts'),bankApi=require('./v2Bank.cts'),timers=globalThis}:Options={}){
   if(database.mode(env)!=='v2')throw Error('V2_CONFIG');
   // The V2-only service can run indefinitely on its own DB before cutover.
@@ -70,6 +72,13 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
       count(*) FILTER(WHERE state='held' AND reason='awaiting_reconciliation')::int AS awaiting,
       count(*) FILTER(WHERE state='processing' AND target='bank' AND attempts=1)::int AS polling,
       count(*) FILTER(WHERE attempts>1)::int AS repeated,
+      count(*) FILTER(WHERE target='onec' AND state='done')::int AS onec_done,
+      count(*) FILTER(WHERE target='onec' AND state IN ('queued','processing'))::int AS onec_pending,
+      count(*) FILTER(WHERE target='onec' AND state='held' AND reason='delivery_review')::int AS onec_delivery,
+      count(*) FILTER(WHERE target='onec' AND (state='review' OR
+        state='held' AND reason IS DISTINCT FROM 'delivery_review'
+          AND reason IS DISTINCT FROM 'manager_confirmation'))::int AS onec_review,
+      count(*) FILTER(WHERE target='onec' AND state='held' AND reason='manager_confirmation')::int AS manager_confirmation,
       greatest(0,extract(epoch FROM now()-min(created_at) FILTER(WHERE state IN ('held','queued','processing'))))::int AS oldest_seconds,
       (SELECT count(*)::int FROM v2.bank_payments) AS payments,
       (SELECT count(*)::int FROM v2.onec_documents) AS documents FROM v2.queue`);
@@ -149,12 +158,22 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
         .then(result=>{inspection=result}).catch(()=>{inspection={failed:true}});
       return ()=>task;
     }
-    if(!configured)return ()=>{};
+    let previous='';
+    function reportExchange(){
+      if(!dispatch)return;
+      // Log only aggregate state, after the same heartbeat that controls submit().
+      const {enabled,confirmed,consistent,configured,onec_done,onec_pending,onec_delivery,onec_review}=last;
+      const state=JSON.stringify({enabled,confirmed,consistent,configured,onec_done,onec_pending,onec_delivery,onec_review,
+        manager_confirmation:last.manager_confirmation});
+      if(state!==previous)console.log('V2 exchange status '+state);
+      previous=state;
+    }
+    if(!configured){reportExchange();return ()=>{}}
     function loop(){
       task=cycle().catch(()=>{
         last={...last,enabled:false};
         console.error('V2 exchange requires review');
-      }).finally(()=>{if(!stopped)timer=timers.setTimeout(loop,20000)});
+      }).finally(()=>{reportExchange();if(!stopped)timer=timers.setTimeout(loop,20000)});
     }
     if(!task&&!stopped)loop();
     return ()=>{stopped=true;timers.clearTimeout(timer);return task};
@@ -171,6 +190,8 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
     if(!last.enabled)throw Object.assign(Error('Приём заказов ещё не открыт. Состав и выбранные товары сохранены в форме.'),{public:true});
     const saved=await connect(db=>orderWriter.submit(db,{...ctx,archiveService,packages:forCheckout(snapshot),
       activeDiscounts:()=>require('./discountPrice.mts').active(store)},env));
+    if(ctx.channel==='desk'&&ctx.record.details.method==='delivery'&&!ctx.record.details.recipientOther)
+      await addressSync?.committed(saved.id);
     return {...saved,path:'/v2/orders/'+ctx.key};
   }
   const staffHistory=(scope:Scope,index:Index)=>scope&&index?connect(db=>receipts.staffHistory(db,scope,index,env)):Promise.resolve(index);
@@ -193,10 +214,16 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
       if(model?.linked&&!model.canEdit)throw Object.assign(
         Error('Изменение недоступно. Сначала склад должен распровести свои расходные ордера.'),{public:true});
     }
-    return connect(db=>changes.save(db,{...ctx,archiveService,
+    const saved=await connect(db=>changes.save(db,{...ctx,archiveService,
       ...(snapshot&&{packages:forCheckout(snapshot)})},env));
+    if(ctx.record?.details.method==='delivery'&&!ctx.record.details.recipientOther)
+      await addressSync?.committed(saved.id);
+    return saved;
   }
   const payment=(ctx:PaymentRequest)=>last.enabled&&bank?paymentPage(ctx,connect,bank):ctx.send(404);
+  const confirm=(input:import('./v2Confirmation.cts').Confirmation)=>last.enabled?
+    connect(db=>(require('./v2Confirmation.cts') as import('./v2Confirmation.cts').Module).confirm(db,input,env)):
+    'Обмен временно недоступен. Заказ ожидает подтверждения.';
   const sms=registrationSms.create({connect,env,request:smsRequest});
   const intake=require('./clientIntake.cts').create({connect,env,archiveService,sms});
   const tasks=require('./staffTasks.cts').create({connect,env,archiveService,store});
@@ -222,7 +249,7 @@ async function create(env:Env,{archiveService,store,smsRequest,connect=work=>dat
   const watchPayments=(history:import('./serverTypes.cts').HistoryService)=>
     configured&&production(env)&&env.LL_PAYMENT_BRIDGE?
       require('./legacySettlement.cts').watch(history,env,connect):undefined;
-  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,legacyBuyerPayment,watchPayments,start,health:()=>({...last,inspection}),submit,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
+  return {intake,sms,smsAccess,tasks,employees,staffPayment,legacyPayment,legacyBuyerPayment,watchPayments,addressSync,start,health:()=>({...last,inspection}),submit,confirm,staffHistory,buyerHistory,receipt,payment,loadChange,saveChange,legacyInstructions};
 }
 const api={create};
 export type Module=typeof api;

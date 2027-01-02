@@ -100,6 +100,15 @@ async function installChanges(db:Db){
   await require('./staffTasks.cts').install(db);
   await require('./registrationSms.cts').install(db);
   await require('./smsAccess.cts').install(db);
+  await db.query(`CREATE TABLE IF NOT EXISTS v2.order_confirmations (
+    order_id integer PRIMARY KEY REFERENCES v2.orders(id),
+    request_hash text NOT NULL CHECK(length(request_hash)=64),
+    actor_id integer NOT NULL CHECK(actor_id>0),
+    actor_role text NOT NULL CHECK(actor_role IN ('admin','lead','manager')),
+    acting boolean NOT NULL,
+    employee_id integer CHECK(employee_id>0),
+    confirmed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+  )`);
   await db.query(`CREATE TABLE IF NOT EXISTS v2.order_changes (
     order_id integer NOT NULL REFERENCES v2.orders(id),
     version integer NOT NULL CHECK(version>1),

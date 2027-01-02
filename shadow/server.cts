@@ -55,7 +55,9 @@ async function start(env: NodeJS.ProcessEnv){
   }):openStore(file,env.SHADOW_KEY);
   if(store.summary)console.log('V2 storage '+JSON.stringify(store.summary));
   const history=env.SHADOW_MODE==='mirror'?require('./historySync.cts').create(store,env):null;
-  const orders=snapshot?await require('./v2Runtime.cts').create(env,{archiveService:history,store}):null;
+  const addressSync=production(env)&&env.V2_ORDER_MODE==='live'&&snapshot&&history
+    ?require('./deskAddressBook.mts').create(store,history):undefined;
+  const orders=snapshot?await require('./v2Runtime.cts').create(env,{archiveService:history,store,addressSync}):null;
   if(snapshot&&env.V2_STAFF_IMPORT_URL&&env.V2_STAFF_IMPORT_URL!=='off'){
     try{
       if(env.V2_STAFF_IMPORT_URL!=='verify'){

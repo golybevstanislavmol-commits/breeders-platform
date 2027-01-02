@@ -227,13 +227,14 @@ function CheckoutForm(props: Checkout) {
         </div>
         <aside className="df-box df-total">
           <h2>{pending ? 'Предварительный расчёт' : 'Сумма заказа'}</h2>
-          {pending > 0 && <p>Менеджер назначит цены на {pending} поз. Итог с доставкой появится в «Моих заказах» без повторного подтверждения.</p>}
+          {pending > 0 && <p>Менеджер назначит цены на {pending} поз. и проверит заказ. Итог с доставкой появится в «Моих заказах».</p>}
           <div aria-live="polite">
             <div className="df-row"><span>{count}</span><b>{total}</b></div>
             <div className="df-row" id="df-delivery-cost"><span id="df-method">Доставка</span><b id="df-fee" /></div>
             <div className="df-row df-sum"><span id="df-caption">{pending ? 'Сумма позиций с ценой' : 'Итого'}</span>
               <strong id="df-amount">{total}</strong></div>
           </div>
+          {working && !pending && <small>После оформления менеджер проверит и подтвердит заказ. Статус появится в «Моих заказах».</small>}
           {!working && <small className="desk-safety">Заказ не передаётся в обработку. Оплаты и резерва не будет.</small>}
           <noscript>Для расчёта доставки и оформления включите JavaScript.</noscript>
           <button type="submit" className="df-submit" disabled>{working ? 'Оформить заказ' : 'Сохранить черновик'}</button>

@@ -13,10 +13,10 @@ export type Connect=<T>(work:(db:Db)=>Promise<T>)=>Promise<T>;
 export type Target='bank'|'onec';
 export type QueueState='queued'|'held'|'processing'|'review'|'done'|'cancelled';
 export type Channel='desk'|'shop';
-export type Scope=Pick<Session,'identity'|'role'|'admin'>&{
+export type Scope=Pick<Session,'identity'|'role'|'admin'|'employee'>&{
   customer?:(NonNullable<Session['customer']>&{phone?:string})|undefined;
 };
-export type Viewer={staff:true;id:number;role:StaffRole}|{
+export type Viewer={staff:true;id:number;role:StaffRole;employeeId?:number}|{
   staff:false;id:number;role:ShopperRole;phone?:string;decision?:string;matchedContact?:string;
 };
 type Quote=Parameters<typeof import('./checkoutQuote.mts').place>[0];
@@ -28,6 +28,7 @@ export type CheckoutPack=Pack&{
 export type Actor={id:number;role:string;name:string;is_admin:boolean};
 type User=Actor&{phone:string;access_epoch:number|string;decision?:string};
 export type Access={
+  validateEmployee(db:Db,scope:Scope):Promise<User|null>;
   validate(db:Db,identity:Scope['identity']|NonNullable<Scope['admin']>,env:Env):Promise<User|null>;
   validateBuyer(db:Db,id:number|null,role:ShopperRole):Promise<User|null>;
   orderScope(scope:Scope,buyer?:{id:number;phone:string;role:ShopperRole|null;epoch:string|number}):Scope|null;
@@ -43,7 +44,7 @@ export type OrderDetails=Address&{
   date?:string;deskDate?:string|undefined;interval?:string;addr?:Address;
   point?:string;pickup_location?:Point;requestedDate?:boolean;route?:string;zoneId?:string;
   orderWarehouse?:string|undefined;warehouseRef?:string|null;managerRef?:string;managerName?:string;
-  onec_manager_id?:number;managerRevision?:number;deskEditor?:number;priceRequestedBy?:number;
+  onec_manager_id?:number;managerRevision?:number;deskEmployee?:number;deskEditor?:number;priceRequestedBy?:number;
   onecNotes?:{order:string;delivery?:string};discount?:number;applied?:unknown[];
   sberLink?:string;sberNumberLink?:string;
 };
@@ -63,7 +64,7 @@ export type OrderRecord={
   id:string;details:OrderDetails;items:CheckoutLine[];total:number;buyerSubject:string;
   draft?:boolean;points_used?:number;buyer?:string;phone?:string;version?:number;
   created?:string;previousTotal?:number;reviewRole?:StaffRole;
-  shopPricing?:{actor:number;live?:boolean;request?:string;issued?:boolean};
+  shopPricing?:{actor:number;acting?:boolean;live?:boolean;request?:string;issued?:boolean};
 };
 export type Order={
   id:number;number:string;checkout_key:string;request_hash:string;channel:Channel;

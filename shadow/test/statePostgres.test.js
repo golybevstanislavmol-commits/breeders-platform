@@ -239,6 +239,117 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL){
     }finally{await again.close()}
   });
 
+  test('PostgreSQL V2 · адреса заказов менеджера сохраняются в своём кабинете один раз',async t=>{
+    const {db,open}=await setup(t);
+    const ledger=require('../v2Ledger.cts');
+    const {lookup}=require('../liveAccess.cts');
+    const {seed,update}=require('../shopAddresses.mts');
+    await require('../../src/db').applySchema(db,true);
+    await ledger.install(db);
+    const phone=id=>'+790000000'+id;
+    const hash=require('bcryptjs').hashSync(randomUUID(),4);
+    for(const id of [61,62,63])await db.query(`INSERT INTO users(id,phone,name,role,password_hash,referral_code)
+      VALUES($1,$2,'Тест',$3,$4,$5)`,[id,phone(id),id===63?'manager':'breeder',hash,'ref'+id]);
+    const address={city:'Москва',street:'Лесная, 7',flat:'1',floor:'',entrance:'',intercom:''};
+    const legacy={method:'courier',kind:'breeder',phone:phone(61),addr:{...address,street:'Садовая, 5',label:'Дача'}};
+    await db.query(`INSERT INTO orders(id,user_id,created_by,items,address,total,details) VALUES
+      (10,61,63,'[]','',100,$1),(11,61,NULL,'[]','',100,$2),(12,62,NULL,'[]','',100,'{"kind":"owner"}')`,
+      [legacy,{...legacy,addr:{...address,street:'Не переносить, 11'}}]);
+    const users=new Map();
+    for(const id of [61,62]){
+      const {identity,user}=await lookup(db,{id});
+      users.set(id,{id,phone:user.phone,role:identity.role,epoch:user.access_epoch});
+    }
+    const owner=users.get(62);
+    assert.equal(owner.role,'owner');
+    const index={users,cards:users,byId:new Map(),forUser:uid=>(uid===61?[10,11]:[12]).map(id=>
+      ({uid,origin:'site',row:{order:{id,user_id:uid,created_by:id===10?63:null}}}))};
+    const history={current:()=>index};
+    const put=async(id,fields={},uid=61,{channel='desk',acting=false,status='confirmed'}={})=>{
+      const kind=users.get(uid).role;
+      const details={...address,kind,method:'delivery',buyerSubject:'u'+uid,buyer_phone:phone(uid),
+        recipientPhone:phone(uid),recipientOther:false,onecNotes:{delivery:'Служебное'},...fields};
+      await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,
+          acting,user_id,kind,items,details,goods_cents,fee_cents,total_cents,status)
+        VALUES($1,$2,$3,repeat('d',64),$4,63,'manager',$5,$6,$7,'[{}]',$8,10000,0,10000,$9)`,
+        [id,ledger.number(id),randomUUID(),channel,acting,uid,kind,details,status]);
+    };
+    await put(101,{addr_label:'Из заказа'});
+    await put(102,{flat:'2',addr_label:'Офис'},61,{acting:true});
+    await put(103,{flat:'2',addr_label:'',floor:'4'});
+    await put(104,{flat:'4',addr_label:'У родителей'},62);
+    await put(105,{flat:'5',recipientOther:true});
+    await put(106,{flat:'6',recipientPhone:phone(62)});
+    await put(107,{flat:'7',buyer_phone:phone(62)});
+    await put(108,{flat:'8',buyerSubject:'u62'});
+    await put(109,{flat:'9',method:'pickup'});
+    await put(110,{flat:'10'},61,{status:'cancelled'});
+    await put(111,{flat:'11'},61,{channel:'shop'});
+    const {sync,consume}=require('../deskAddressBook.mts');
+    const key='personal/live/61/breeder',second='personal/live/62/owner';
+    const {identity}=await lookup(db,{id:61});
+    const original={...address,id:'home',label:'Мой дом',note:'Позвонить у ворот'};
+    const store=await open();
+    try{
+      store.profiles.set(key,{version:identity.version,data:{favorites:[9],addressVersion:randomUUID(),
+        addresses:[original,{...address,id:'work',flat:'2',note:'',label:''}]}});
+      const counts=await sync(store,history);
+      assert.deepEqual([counts.eligible,counts.added,counts.enriched,counts.named,counts.queued],[5,1,1,2,1]);
+      const {data}=store.profiles.get(key);
+      assert.deepEqual(data.favorites,[9]);
+      assert.equal(data.addresses.length,3);
+      assert.deepEqual(data.addresses[0],original);
+      assert.deepEqual(data.addresses[1],{...address,id:'work',flat:'2',floor:'4',label:'Офис',note:''});
+      assert.equal(data.addresses[2].street,'Садовая, 5');
+      assert.equal(data.addresses[2].label,'Дача');
+      assert.doesNotMatch(JSON.stringify(data),/Служебное|У родителей/);
+      assert.equal(store.profiles.get(second),null);
+    }finally{await store.close()}
+    const restored=await open();
+    try{
+      const {profiles}=restored;
+      const fresh=()=>{const data={};seed(data);return data};
+      for(const patch of [{role:'breeder'},{epoch:owner.epoch+1},{phone:phone(61)}]){
+        const data=fresh();
+        consume(profiles,{...owner,...patch},data,false);
+        assert.deepEqual(data.addresses,[]);
+      }
+      for(const preview of [true,false]){
+        const data=fresh();
+        consume(profiles,owner,data,preview);
+        assert.deepEqual(data.addresses.map(a=>[a.flat,a.label]),[['4','У родителей']]);
+      }
+      const empty=fresh();
+      consume(profiles,owner,empty,false);
+      assert.deepEqual(empty.addresses,[]);
+      await put(112,{flat:'12',addr_label:'Питомник'});
+      await put(113,{flat:'13',for_other:true});
+      const saved=profiles.get(key);
+      const stale={...saved,version:'previous'};
+      profiles.set(key,stale);
+      assert.equal((await sync(restored,history,112)).skipped,1);
+      assert.deepEqual(profiles.get(key),stale);
+      profiles.set(key,saved);
+      assert.equal((await sync(restored,history,112)).added,1);
+      assert.equal((await sync(restored,history,113)).eligible,0);
+      const profile=profiles.get(key);
+      assert.deepEqual(profile.data.addresses.map(a=>a.flat),['1','2','1','12']);
+      const last=profile.data.addresses.at(-1);
+      assert.equal(last.label,'Питомник');
+      const preview=fresh();
+      assert.ok(consume(profiles,users.get(61),preview,true));
+      assert.equal(preview.addresses.at(-1).label,'Питомник');
+      assert.notEqual(preview.addresses.at(-1).id,last.id);
+      await sync(restored,history,112);
+      assert.deepEqual(profiles.get(key),profile);
+      assert.ok(update(profile.data,{action:'address-delete',id:last.id,addressVersion:profile.data.addressVersion}).to);
+      profiles.set(key,profile);
+      await sync(restored,history,112);
+      await sync(restored,history);
+      assert.deepEqual(profiles.get(key),profile);
+    }finally{await restored.close()}
+  });
+
   test('PostgreSQL V2 · породы клиента и решения администратора сохраняются после перезапуска',async t=>{
     const {open}=await setup(t);
     const review=require('../breedReview.mts');
@@ -337,4 +448,54 @@ if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Запус
   assert.equal(again.trial('after').buyerSubject,'u3');
   assert.equal(again.profiles.get('catalog/discounts/v1').revision,3);
   await again.close();
+});
+
+if(process.env.NODE_ENV==='test'&&process.env.TEST_DATABASE_URL)test('Подтверждение на двух соединениях выпускает только одну проверенную версию заказа',async t=>{
+  const {db,url}=await setup(t);
+  await require('../../src/db').applySchema(db,true);
+  const ledger=require('../v2Ledger.cts'),{confirm}=require('../v2Confirmation.cts');
+  await ledger.install(db);
+  await require('../v2Onec.cts').install(db);
+  await require('../v2Bank.cts').install(db);
+  const password=randomUUID(),hash=require('bcryptjs').hashSync(password,4);
+  const phone=i=>'+7900000000'+i;
+  for(const [id,role] of [[1,'breeder'],[2,'manager'],[3,'breeder']])
+    await db.query('INSERT INTO users(id,name,phone,role,password_hash,referral_code,is_admin) VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [id,'Тест '+id,phone(id),role,hash,'test-'+id,id===1]);
+  await db.query("INSERT INTO orders(id,user_id,items,total,address) VALUES(1,3,'[]',1,'')");
+  await ledger.heartbeat(db,'onec',true);
+  await ledger.heartbeat(db,'bank',true);
+  await ledger.activate(db,{confirmedStopped:true,finalNumber:'KM-000001'});
+  const key=randomUUID(),version='c'.repeat(64);
+  const env={SHADOW_PHONE:phone(1)};
+  const details={kind:'breeder',version:2,feeCents:0,payment:'online',method:'pickup'};
+  await db.query(`INSERT INTO v2.orders(id,number,checkout_key,request_hash,channel,actor_id,actor_role,acting,user_id,kind,
+    items,details,goods_cents,fee_cents,total_cents)
+    VALUES(2,'KM-000002',$1,$2,'shop',3,'breeder',false,3,'breeder','[{"qty":2,"unit":100}]',$3,200,0,200)`,
+    [key,version,JSON.stringify(details)]);
+  await db.query(`UPDATE v2.order_cutover SET last_id=2;
+    INSERT INTO v2.queue(order_id,target,job_key,state,reason) VALUES
+    (2,'onec','onec/KM-000002','held','manager_confirmation'),(2,'bank','bank/KM-000002','held','awaiting_reconciliation')`);
+  const {lookup}=require('../liveAccess.cts'),employee=(await lookup(db,{id:2})).identity;
+  const admin={id:'1',epoch:'0',role:'admin'};
+  const scope={admin,employee,role:'manager',identity:{role:'manager',id:'acting.manager',owner:{id:'1',epoch:'0'}}};
+  const command={scope,key,version,current:()=>true};
+  const run=(over={})=>confirm(db,{...command,...over},env);
+  const jobs=async()=>(await db.query('SELECT state,attempts FROM v2.queue ORDER BY target')).rows;
+  assert.equal(await run({current:()=>false}),null);
+  assert.equal(await run({scope:{role:'breeder',identity:(await lookup(db,{id:3})).identity}}),null);
+  assert.match(await run({version:'d'.repeat(64)}),/изменился/);
+  assert.match(await run(),/склад/);
+  assert.deepEqual(await jobs(),Array(2).fill({state:'held',attempts:0}));
+  await db.query('UPDATE v2.orders SET details=$1',[JSON.stringify({...details,warehouseRef:randomUUID()})]);
+  const other=new Client({connectionString:url});
+  await other.connect();
+  try{
+    const result=await Promise.all([run(),confirm(other,command,env)]);
+    assert.equal(result.filter(x=>x.includes('поставлен в очередь')).length,1);
+    assert.equal(result.filter(x=>x.includes('уже подтверждён')).length,1);
+    assert.deepEqual(await jobs(),[{state:'held',attempts:0},{state:'queued',attempts:0}]);
+    const audit=await db.query('SELECT actor_id,employee_id,acting,request_hash FROM v2.order_confirmations');
+    assert.deepEqual(audit.rows,[{actor_id:1,employee_id:2,acting:true,request_hash:version}]);
+  }finally{await other.end()}
 });

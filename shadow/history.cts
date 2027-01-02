@@ -253,8 +253,9 @@ function compile(data: Generation,store: Store,profiles=store.profiles){
       return word.length>=2&&words.every(term=>identity.includes(term)||phones.some(p=>p.includes(term)));
     });
   }
-  function search(q: string){
-    return matchPeople(q,[...cards.values()]).slice(0,20);
+  function search(q: string,eligible?: (user: Client)=>boolean){
+    const people=[...cards.values()];
+    return matchPeople(q,eligible?people.filter(eligible):people).slice(0,20);
   }
   function proof(e: ArchiveEntry,scope: string | undefined,u?: Client){
     const target=scope==='group'?groups.get(e.group)!:[e];

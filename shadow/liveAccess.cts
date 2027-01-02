@@ -101,7 +101,24 @@ async function withCredential(db: Db,mode: Row,record: Row | null,login: string 
   }
   return record;
 }
-async function lookup(db: Db,key: Row,{lock=false,owner=false}: { lock?: boolean; owner?: boolean }={}){
+// The staff picker and sign-in must agree, including for old phone-based
+// staff accounts. Project the list in a single query without password hashes.
+function available(mode: Row,owner: boolean){
+  return `${owner?'u.is_admin':'NOT u.is_admin'} AND NOT u.desk_guest AND u.role<>'staff_disabled'
+    AND u.password_hash ~ $2
+    ${mode.closed?'AND u.home_closed_at IS NULL':''}
+    ${mode.cases?`AND NOT EXISTS(SELECT FROM public.iam_identity_cases c
+      WHERE c.decision IS NULL AND (c.phone=u.phone OR c.old_phone=u.phone))`:''}
+    ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones p WHERE p.phone=u.phone)':''}`;
+}
+function validAccount(user: Row,owner: boolean){
+  if(!validId(user.id)||!validEpoch(user.access_epoch)||!validEpoch(user.staff_epoch)||
+     user.is_admin!==owner||user.desk_guest!==false||user.home_closed_at||user.role==='staff_disabled')return false;
+  if(user.staff_login!==null)return isStaff(user)&&user.phone===null&&!!user.staff_login&&
+    !reserved.test(user.staff_login)&&normalizeLogin(user.staff_login)===user.staff_login;
+  return !!user.phone&&normPhone(user.phone)===user.phone;
+}
+async function lookup(db: Db,key: Row,{lock=false,owner=false,includeName=false}: { lock?: boolean; owner?: boolean; includeName?: boolean }={}){
   const {rows:[mode]}=await db.query(schema);
   if(!mode)throw Error('ACCESS_SCHEMA');
   const login=key.login||key.phone;
@@ -109,25 +126,15 @@ async function lookup(db: Db,key: Row,{lock=false,owner=false}: { lock?: boolean
     key.phone?'u.phone=$1 AND u.staff_login IS NULL':'u.id=$1';
   const {rows}=await db.query(`SELECT u.id,u.role,u.is_admin,u.desk_guest,u.staff_login,u.phone,
       u.access_epoch,u.staff_epoch,u.source,${mode.closed?'u.home_closed_at':'NULL::timestamptz AS home_closed_at'}
-      ${lock?',u.name,u.city':''}${login?',u.password_hash AS hash':''}
+      ${lock?',u.name,u.city':includeName?',u.name':''}${login?',u.password_hash AS hash':''}
     FROM public.users u WHERE ${predicate}
-      AND ${owner?'u.is_admin':'NOT u.is_admin'} AND NOT u.desk_guest AND u.role<>'staff_disabled'
-      AND u.password_hash ~ $2
-      ${mode.closed?'AND u.home_closed_at IS NULL':''}
-      ${mode.cases?`AND NOT EXISTS(SELECT FROM public.iam_identity_cases c
-        WHERE c.decision IS NULL AND (c.phone=u.phone OR c.old_phone=u.phone))`:''}
-      ${mode.retired?'AND NOT EXISTS(SELECT FROM public.iam_retired_phones p WHERE p.phone=u.phone)':''}
+      AND ${available(mode,owner)}
       LIMIT 2${lock?' FOR SHARE OF u':''}`,[login||key.id,realHash.source]);
   if(!rows.length&&mode.intake&&!owner&&!key.login)
     return withCredential(db,mode,await signup(db,key,mode,lock),login,lock);
   if(rows.length!==1)return null;
   const user=rows[0]!;
-  if(!validId(user.id)||!validEpoch(user.access_epoch)||!validEpoch(user.staff_epoch)||
-     user.is_admin!==owner||user.desk_guest!==false||user.home_closed_at||user.role==='staff_disabled')return null;
-  if(user.staff_login!==null){
-    if(!isStaff(user)||user.phone!==null||!user.staff_login||reserved.test(user.staff_login)||
-       normalizeLogin(user.staff_login)!==user.staff_login)return null;
-  }else if(!user.phone||normPhone(user.phone)!==user.phone)return null;
+  if(!validAccount(user,owner))return null;
   if(owner)return {user};
   let access;
   if(isStaff(user)){
@@ -206,6 +213,23 @@ function create(env: NodeJS.ProcessEnv,{read,clock=Date.now}: { read?: Connect; 
     if(identity?.live!==true||!validId(identity.id))return false;
     return read!(async (db: Db)=>same(identity,await lookup(db,{id:identity.id})));
   }
+  async function employees(role: string){
+    if(!manager(role))return [];
+    return read!(async (db: Db)=>{
+      const {rows:[mode]}=await db.query(schema);
+      if(!mode)throw Error('ACCESS_SCHEMA');
+      const {rows}=await db.query(`SELECT u.id,u.name,u.role,u.is_admin,u.desk_guest,u.staff_login,u.phone,
+          u.access_epoch,u.staff_epoch FROM public.users u
+        WHERE u.role=$1 AND ${available(mode,false)} ORDER BY u.name,u.id`,
+        [role==='lead'?'lead_manager':'manager',realHash.source]);
+      return rows.filter(user=>validAccount(user,false)).map(({id,name})=>({id,name,role}));
+    });
+  }
+  async function employeeIdentity(id: string|number,role: string){
+    if(!manager(role)||!validId(id))return null;
+    const record=await read!((db: Db)=>lookup(db,{id},{includeName:true}));
+    return record?.identity?.role===role?{...record.identity,name:record.user.name}:null;
+  }
   async function login(name: string,password: string,network?: string){
     const key=credential(name);
     if(!key||typeof password!=='string'||!password||key.phone&&key.phone===owner)return null;
@@ -243,13 +267,23 @@ function create(env: NodeJS.ProcessEnv,{read,clock=Date.now}: { read?: Connect; 
     return next&&shopper(next.role)&&next.passwordRevision===identity.passwordRevision&&
       next.version.startsWith(identity.version+'/approved/')?next:null;
   }
-  return {login,current,isOwner,email,promoted,resetFailures:reserve.clear};
+  async function customerIdentity(buyer: Row){
+    if(!buyer||!shopper(buyer.role)||!validId(buyer.id)||buyer.guest||buyer.blocked)return null;
+    const account=await read!((db: Db)=>lookup(db,{id:buyer.id}));
+    const identity=account?.identity;
+    return !!account&&identity?.customerId===buyer.id&&identity.role===buyer.role&&
+      identity.epoch===String(buyer.epoch)&&account.user.phone===buyer.phone?identity:null;
+  }
+  return {login,current,isOwner,email,promoted,customerIdentity,employees,employeeIdentity,resetFailures:reserve.clear};
 }
 
 // Server-only projection for order submission. The transaction revalidates
 // these principals under locks. No phone, ID or role supplied in a form is used.
-function orderScope({role,identity,admin,customer}: { role: string; identity: Row; admin?: Row; customer?: Row },buyer?: Row){
+type Principal={ role: string; identity: Row; admin?: Row; customer?: Row; employee?: Row };
+function orderScope({role,identity,admin,customer,employee}: Principal,buyer?: Row){
   if(identity?.role!==role)return null;
+  if(employee&&(!admin||customer||!manager(role)||employee.live!==true||employee.role!==role||
+    !validId(employee.id)||employee.id===admin.id))return null;
   if(identity.live===true){
     if(admin||customer||!validId(identity.id)||!manager(role)&&!shopper(role))return null;
     const {id,epoch,staffEpoch,version,customerId}=identity;
@@ -265,7 +299,7 @@ function orderScope({role,identity,admin,customer}: { role: string; identity: Ro
   if(identity.owner?.id!==owner.id||identity.owner.epoch!==owner.epoch||
      !['shadow.'+role,'acting.'+role].includes(identity.id))return null;
   const scope={role,admin:principal,identity:{role,id:identity.id,owner}};
-  if(manager(role)&&!customer)return scope;
+  if(manager(role)&&!customer)return employee?{...scope,employee}:scope;
   if(!shopper(role)||!customer||!buyer||buyer.guest||buyer.blocked||!validId(buyer.id)||
     customer.subject!=='u'+buyer.id||customer.role!==role||customer.phone!==buyer.phone||
     customer.stamp!==require('./history.cts').stamp(buyer)||buyer.role&&buyer.role!==role)return null;
@@ -286,6 +320,13 @@ async function validate(db: Db,identity: Row,env=process.env){
   }
   return same(identity,record)?record.user:null;
 }
+// The caller validates the administrator as the author. Check the selected
+// employee separately under the same transaction before using their rights.
+async function validateEmployee(db: Db,scope: Principal){
+  if(!scope.employee||!orderScope(scope))return null;
+  const user=await validate(db,scope.employee);
+  return isStaff(user)?user:null;
+}
 async function validateBuyer(db: Db,uid: number,role: string){
   if(!validId(uid)||!shopper(role))return null;
   const record=await lookup(db,{id:uid},{lock:true});
@@ -299,4 +340,4 @@ async function canApprove(db: Db,row: Row){
   const {rows:[last]}=await db.query('SELECT result FROM public.analytics_actions WHERE subject=$1 ORDER BY id DESC LIMIT 1',['u'+u.id]);
   return last?.result!=='stop';
 }
-module.exports={create,validate,validateBuyer,orderScope,canApprove,applicantIdentity,lookup,same};
+module.exports={create,validate,validateEmployee,validateBuyer,orderScope,canApprove,applicantIdentity,lookup,same};

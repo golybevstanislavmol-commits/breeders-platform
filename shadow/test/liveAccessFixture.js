@@ -35,6 +35,13 @@ async function fixture(t,desk={}){
   }
   const logins=[],scopes=[];
   const liveAccess={
+    customerIdentity:async buyer=>identities.get(buyer.phone),
+    employees:async role=>[...identities.values()].filter(i=>i.role===role)
+      .map(i=>({role,id:Number(i.id),name:'Сотрудник '+i.id})),
+    employeeIdentity:async(id,role)=>{
+      const identity=[...identities.values()].find(i=>i.id===id&&i.role===role);
+      return identity&&{...identity,name:'Сотрудник '+id};
+    },
     isOwner:name=>name==='administrator',
     login:async (name,password)=>{logins.push(name);return password==='test'&&identities.get(name)||null},
     current:async user=>[...identities.values()].some(u=>user.id===u.id&&user.version===u.version)

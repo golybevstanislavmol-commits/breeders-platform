@@ -39,17 +39,29 @@ export function actingShortcut(preview: Preview) {
   </section>);
 }
 
-export function actingPage({ q, results, error, ...preview }: Preview & {
+export function actingPage({ q, results, error, selection, employees, ...preview }: Preview & {
   q: string; results?: Customer[]; error?: string;
+  selection?: string; employees?: {id:number; name:string}[];
 }) {
+  const title=preview.choices.find(item=>item.role===selection)?.title;
   return renderToStaticMarkup(<div className="ll-dash">
-    <a href="/account">← Мой кабинет</a>
-    <h1>Войти как</h1>
-    <p>Выберите роль или найдите клиента.</p>
+    {selection ? <a href="/preview">← Все роли</a> : <a href="/account">← Мой кабинет</a>}
+    <h1>{title || 'Войти как'}</h1>
+    {employees ? <>
+      <p>Выберите сотрудника, чтобы открыть его кабинет.</p>
+      <ul aria-label="Сотрудники">{employees.map(({id,name})=>
+        <li key={id} className="ll-preview-customer"><form method="post" action="/preview">
+          <Token value={preview.token} /><input type="hidden" name="action" value="start" />
+          <input type="hidden" name="role" value={selection} />
+          <b>{name}</b><button className="quiet" name="employee" value={id}>Открыть кабинет <Icon name="chevron-right" size={16} paths={preview.paths} /></button>
+        </form></li>)}</ul>
+    </> : <>
+    <p>{selection ? 'Найдите клиента, чтобы открыть его кабинет.' : 'Выберите роль или найдите клиента.'}</p>
     <form className="ll-preview-search" method="post" action="/preview" role="search" autoComplete="off">
       <Token value={preview.token} /><input type="hidden" name="action" value="search" />
+      {selection && <input type="hidden" name="role" value={selection} />}
       <label htmlFor="ll-preview-q">Имя, телефон или № заказа</label>
-      <input id="ll-preview-q" name="q" defaultValue={q} type="search" maxLength={120} placeholder="Например, № 100" required />
+      <input id="ll-preview-q" name="q" defaultValue={q} autoFocus={!!selection&&!q} type="search" maxLength={120} placeholder="Например, № 100" required />
       <button>Найти</button>
     </form>
     {error && <p role="alert">{error}</p>}
@@ -71,7 +83,8 @@ export function actingPage({ q, results, error, ...preview }: Preview & {
           </form>
         </li>)}
     </ul> : <p className="ll-hint" role="status">В истории заказов совпадений нет. Проверьте имя, телефон или номер заказа.</p>)}
-    <section className="ll-preview-choice"><h2>Кабинеты по ролям</h2><RoleChoices preview={preview} /></section>
+    {!selection && <section className="ll-preview-choice"><h2>Кабинеты по ролям</h2><RoleChoices preview={preview} /></section>}
+    </>}
   </div>);
 }
 

@@ -113,6 +113,8 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
 .order-card .oc-main-actions{margin:12px 0}
 .order-card .oc-main-actions:empty{display:none}
 .order-card .oc-main-actions>*{min-width:0;margin:0}
+.order-card .oc-main-actions>:is(.oc-confirm,.shop-note){flex-basis:100%}
+.order-card .oc-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .order-card .oc-main-actions>details[open]{flex-basis:100%}
 .order-card .oc-main-actions summary{cursor:pointer;font-weight:670;color:var(--accent)}
 .order-card .primary,.order-card .shop-repeat button{display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:white;border-radius:12px;padding:10px 15px;min-height:44px;text-decoration:none;font-weight:670}
@@ -156,6 +158,7 @@ body:has(.ll-nav){padding-bottom:var(--nav-height)}
  .order-card .products li>.oc-product{grid-column:1/-1}
  .order-card dl{font-size:14px;gap:8px 12px}
  .order-card .oc-main-actions .shop-repeat{width:100%}
+ .order-card .oc-confirm button{width:100%}
 }
 .order-card .oc-diagnostics>summary{cursor:pointer;color:var(--accent);font-weight:680}
 .order-card .oc-diagnostics>.panel{border:0;box-shadow:none;padding:8px 0}

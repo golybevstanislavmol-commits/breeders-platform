@@ -8,7 +8,7 @@ import type { Entry } from './staffOrder.mts';
 const require = createRequire(import.meta.url);
 type Manager = { id: number; name?: string; ref?: string | null; revision?: number };
 type Assignment = { key: string; name: string; ownerOnly?: boolean };
-type Viewer = Pick<Session, 'role' | 'identity' | 'admin'>;
+type Viewer = Pick<Session, 'role' | 'identity' | 'admin' | 'employee'>;
 type Defaults = typeof import('./deskDefaults.mts');
 type Preferences = Parameters<Defaults['read']>[0];
 export type Client = {
@@ -38,8 +38,8 @@ export const assignedSubjects = `WITH latest AS (
 // Selection keys only. They never grant access to a client or order.
 const staff = (user: Manager | null | undefined): Assignment | null => user ? { key: 'u' + user.id, name: user.name || 'Сотрудник № ' + user.id } : null;
 export function current(index: Index, session: Viewer) {
-  const identity = session?.identity;
-  if (!identity?.live || session.admin || identity.role !== session.role || !manager(session.role)) return null;
+  const identity = session?.admin ? session.employee : session?.identity;
+  if (!identity?.live || identity.role !== session.role || !manager(session.role)) return null;
   return staff(index?.managers?.get(Number(identity.id)));
 }
 
@@ -47,7 +47,7 @@ export function current(index: Index, session: Viewer) {
 // has no employee ID. Its own saved, revision-checked choice can filter orders.
 export function orderViewer(index: Index, session: Viewer, store?: Preferences | null) {
   const mine = current(index, session);
-  if (mine || !store || session.identity?.live || !manager(session.role)) return mine;
+  if (mine || !store || session.employee || session.identity?.live || !manager(session.role)) return mine;
   // Resolve lazily because desk defaults use the shared view.
   const { read }: Defaults = require('./deskDefaults.mts');
   const choice = read(store, session)?.manager;

@@ -21,7 +21,7 @@ type Options = {
 };
 
 // The applicant and the approved customer share a contact only for the
-// same live principal. Review logins, impersonation and demos stay separate.
+// same live principal. Review logins and isolated demos stay separate.
 // Never infer verification or marketing consent from the V1 users.email.
 export async function open({ session, profiles, personalKey, personalVersion, liveAccess, current }: Options) {
   const { identity, profile } = session;

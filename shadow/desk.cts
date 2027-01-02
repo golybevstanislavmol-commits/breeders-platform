@@ -17,7 +17,7 @@ async function optionsFor(desk: Row){
   return options.settings?options:{...options,settings:await desk.terms?.settings()};
 }
 const stamp=(value: unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('base64url');
-const writer=(session: Session)=>stamp([session.token,session.role,session.identity?.id,session.admin?.id]);
+const writer=(session: Session)=>stamp([session.token,session.role,session.employee?.id??session.identity?.id,session.admin?.id]);
 
 // A reopened form must match the authorized revision and writer even if
 // the encrypted session carried the edit through a process restart.
@@ -77,7 +77,7 @@ function page(options: Row,session: Session,client: Row | null=null,repeat: Row 
   const pickup=options.pickup||[];
   const settings=options.settings;
   const managers=options.managers||[];
-  const own=managers.find((m: Row)=>m.id&&m.id===Number(session.identity?.id));
+  const own=managers.find((m: Row)=>m.id&&m.id===Number(session.employee?.id??session.identity?.id));
   const changing=repeat?.editVersion;
   if(!changing&&repeat?.lines&&discounts?.length)
     repeat={...repeat,lines:repeat.lines.map((l: Row)=>({...l,p:lookup.withDiscounts(l.p,discounts)}))};

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mergeAddresses } = require('../addressMerge.mts');
+const { mergeAddresses, mergeDeskAddresses } = require('../addressMerge.mts');
 
 function address(fields = {}) {
   return Object.freeze({
@@ -111,4 +111,55 @@ test('Дополненная адресная запись не оставляе
   assert.deepEqual(mergeAddresses([], history), [
     history[0], history[1], address({ flat: '1', entrance: '2', floor: '1' }), history[4]
   ]);
+});
+
+test('Адрес от менеджера попадает в книгу один раз с новым ID, без служебных комментариев', () => {
+  const home = address({ id: 'home', label: 'Дом', note: 'У арки' });
+  const latest = address({ city: 'г. Орёл', street: 'ул. Ленина, 1к2', label: 'Работа', intercom: '187' });
+  const older = address({ city: 'Орёл', street: 'Ленина улица д. 1 корпус 2', label: 'Офис',
+    id: 'previous', flat: '1', entrance: '7', intercom: '555', note: 'Для менеджера' });
+  const incoming = Object.freeze([latest, older]);
+  const result = mergeDeskAddresses(Object.freeze([home]), incoming);
+  const next = result.addresses[1];
+  assert.ok(next.id && !['previous', 'home'].includes(next.id));
+  assert.deepEqual(result, { addresses: [home, { ...older, id: next.id, label: 'Работа', intercom: '187', note: '' }],
+    added: 1, enriched: 0, named: 1 });
+  assert.deepEqual(mergeDeskAddresses(result.addresses, incoming), { addresses: result.addresses, added: 0, enriched: 0, named: 0 });
+});
+
+test('Менеджер заполняет пропуски, сохраняя название, данные, заметку и основной адрес клиента', () => {
+  const primary = address({ id: 'home', label: 'Наш дом', note: 'У арки', intercom: '777', flat: '2' });
+  const office = address({ id: 'office', flat: '7' });
+  const result = mergeDeskAddresses([primary, office], [
+    address({ street: 'Ленина улица, 12', flat: '7', floor: '3' }),
+    address({ flat: '2', entrance: '1', label: 'Подменить', intercom: '123', note: 'Внутренний' }),
+    address({ flat: '7', label: 'Питомник', note: 'Внутренний' })
+  ]);
+  assert.deepEqual(result, { addresses: [{ ...primary, entrance: '1' }, { ...office, label: 'Питомник', floor: '3' }],
+    added: 0, enriched: 2, named: 1 });
+  assert.deepEqual(mergeDeskAddresses(result.addresses, [address({ flat: '2' }), address({ flat: '7' })]),
+    { addresses: result.addresses, added: 0, enriched: 0, named: 0 });
+});
+
+test('Неоднозначный заказ не связывает квартиры, существующие ID сохраняются при любом совпадении', () => {
+  const partial = address({ id: 'old' });
+  const other = address({ id: 'detail', flat: '3' });
+  const incomplete = address({ label: 'Неизвестный адрес', intercom: 'не переносить' });
+  const third = address({ flat: '4', label: 'Мастерская' });
+  const result = mergeDeskAddresses([partial, other], [incomplete, third]);
+  assert.deepEqual(result, { addresses: [partial, other, { ...third, id: result.addresses[2].id }],
+    added: 1, enriched: 0, named: 1 });
+  const legacy = address({ id: 'alias', street: 'Ленина 12', flat: '3', label: 'Подпись клиента' });
+  assert.deepEqual(mergeDeskAddresses([other, legacy], [incomplete]),
+    { addresses: [other, legacy], added: 0, enriched: 0, named: 0 });
+});
+
+test('Дополнительный подъезд делает адрес по одному этажу неоднозначным', () => {
+  const first = address({ id: 'a', flat: '1', entrance: '1', floor: '3' });
+  const second = address({ id: 'b', flat: '2', entrance: '1', floor: '2' });
+  const third = address({ entrance: '2' });
+  const ambiguous = address({ floor: '2', label: 'Чей адрес?', intercom: '777' });
+  const result = mergeDeskAddresses([first, second], [ambiguous, third]);
+  assert.deepEqual(result, { addresses: [first, second, { ...third, id: result.addresses[2].id }],
+    added: 1, enriched: 0, named: 0 });
 });

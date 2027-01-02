@@ -124,7 +124,8 @@ async function reason(db:Db,o:Order,write:boolean){
     // refusal is distinct from expiration or our own confirmed link closure.
     if(bank&&!bank.payable)return reconciliation;
   }else if(o.status!=='new'||ut.attempts!==0||
-    !(ut.state==='queued'&&ut.reason===null||ut.state==='held'&&ut.reason==='delivery_review')||
+    !(ut.state==='queued'&&ut.reason===null||ut.state==='held'&&
+      (ut.reason==='delivery_review'||o.channel==='shop'&&ut.reason==='manager_confirmation'))||
     bank&&!(bank.state==='held'&&bank.reason==='awaiting_reconciliation'&&bank.attempts===0))return blocked;
   const {rows:[cutover]}=await db.query(`SELECT c.confirmed_at IS NOT NULL AND o.created_at>=c.confirmed_at
       AND o.id>c.imported_through AND o.id<=c.last_id AS eligible
@@ -145,7 +146,7 @@ async function read(db:Db,who:Viewer|null,key:string,write:boolean,{includeNumbe
   const documents=includeNumber&&await documentsAvailable(db);
   const {rows:[o]}=await db.query<Order&{doc_number?:string}>(`SELECT o.*${documents?',doc.number AS doc_number':''}
     FROM v2.orders o ${documents?docJoin:''} WHERE ${ownerSQL(who)}
-    AND o.checkout_key=$2 ${write?'FOR UPDATE OF o':'FOR SHARE OF o'}`,[who.id,key]);
+    AND o.checkout_key=$2 ${write?'FOR UPDATE OF o':'FOR SHARE OF o'}`,[who.employeeId??who.id,key]);
   if(!o)return null;
   const {rows:events}=await db.query<Revision>(`SELECT version,after_hash,created_at AS at,actor_name AS actor,label
     FROM v2.order_changes WHERE order_id=$1 ORDER BY version DESC`,[o.id]);
@@ -220,7 +221,7 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
       record.details?.payment===d.payment&&(!d.onec_manager_id&&o.channel==='shop'||
         record.details.onec_manager_id===d.onec_manager_id),
       'Изменение покупателя, менеджера или способа оплаты в составе заказа недоступно.');
-    const {actor,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer,archiveService:ctx.archiveService},env);
+    const {actor,employee,customer}=await orders.authorize(db,{session,channel:'desk',record,buyer,archiveService:ctx.archiveService},env);
     let data;
     if(payment){
       const option=model.options.find(p=>p.key===ctx.payment);
@@ -232,6 +233,7 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
       if(details.payment==='online')await orders.holdBank(db,o.id,o.number);
     }else{
       data=orders.project({record,channel:'desk'});
+      if(o.channel==='desk'&&o.acting&&d.deskEmployee)data.details.deskEmployee=d.deskEmployee;
       // Like desk.compose, keep the agreed terms on edits. Only a new or
       // repeated order is quoted against the currently running campaigns.
       await orders.catalog(db,data.items,ctx.packages,{previous:o.items});
@@ -250,7 +252,7 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
         check(saved.rows.length===1,stale);
         return {id:o.id,number:o.number};
       }
-      const review=await orders.receiving(db,data,actor,env,'desk');
+      const review=await orders.receiving(db,data,employee??actor,env,'desk');
       check(d.managerRef?data.details.managerRef===d.managerRef:o.channel==='shop'&&!d.onec_manager_id,
         'Привязка менеджера изменилась. Проверьте заказ.');
       if(o.channel==='shop'){
@@ -265,8 +267,11 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
       // change the label or 1C form on a composition edit.
       data.details.paymentLabel=d.paymentLabel;
       data.details.onecPaymentForm=d.onecPaymentForm;
+      // Fixing the contents or delivery never confirms the customer order.
+      // Preserve the original hold, including when the last issue is resolved.
       await db.query(`UPDATE v2.queue SET state=$2,reason=$3,due_at=clock_timestamp()
-        WHERE order_id=$1 AND target='onec'`,[o.id,review?'held':'queued',review?'delivery_review':null]);
+        WHERE order_id=$1 AND target='onec' AND reason IS DISTINCT FROM 'manager_confirmation'`,
+        [o.id,review?'held':'queued',review?'delivery_review':null]);
     }
     const {items,details,goods,fee,total}=data;
     const label=changeLabel(model.record,{items,details,total:total/100});
@@ -280,6 +285,6 @@ async function save(db:Db,ctx:Change,env:Env=process.env){
     return {id:o.id,number:o.number};
   });
 }
-const api={load,save,inspect,changeLabel,changePayment};
+const api={load,save,inspect,reason,changeLabel,changePayment};
 export type Module=typeof api;
 module.exports=api;

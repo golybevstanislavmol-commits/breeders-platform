@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { manager as isManager, type Role } from './roles.mts';
 import type { Session } from './sessions.mts';
 
-type Account = Pick<Session, 'role' | 'identity'>;
+type Account = Pick<Session, 'role' | 'identity' | 'employee'>;
 type User = Account & Pick<Session, 'token' | 'profile'>;
 type Defaults = { version: string; warehouse: string; manager: string };
 type Store = {
@@ -38,7 +38,8 @@ type Renderer = {
 const require = createRequire(import.meta.url);
 const { reactScreen, frame }: Renderer = require('./view.cts').helpers;
 
-function binding({ role, identity }: Account) {
+function binding({ role, identity, employee }: Account) {
+  identity = employee ?? identity;
   if (!isManager(role) || !identity?.id || identity.role !== role || !identity.version) return null;
   return { id: 'order-defaults/' + role + '/' + identity.id, version: identity.version };
 }
@@ -60,13 +61,13 @@ export function write(store: Store, session: Account, warehouse: string, manager
 // Keep the selectable list for leads and independent preview accounts.
 const unlinked = 'Попросите администратора привязать ваш аккаунт к пользователю 1С.';
 export function pin(session: Account, own?: Manager): Manager | Missing | null | undefined {
-  if (session.role === 'manager') return own || (session.identity?.live ? { name: unlinked, unlinked: true } : null);
+  if (session.role === 'manager') return own || ((session.employee ?? session.identity)?.live ? { name: unlinked, unlinked: true } : null);
 }
 // Do not carry an old binding across a change to the accounting directory.
 export function resolve(store: Store, session: Account, options: Options) {
   if (!key(session)) return null;
   const saved = read(store, session);
-  const pinned = pin(session, options.managers.find(m => m.id === Number(session.identity.id)));
+  const pinned = pin(session, options.managers.find(m => m.id === Number((session.employee ?? session.identity).id)));
   const manager = pinned?.unlinked ? null : pinned || options.managers.find(m => m.value === saved?.manager);
   const warehouse = options.warehouses.find(w => w.id === saved?.warehouse);
   return { manager, pinned, warehouse, first: !saved, stale: !!saved && (!manager || !warehouse) };

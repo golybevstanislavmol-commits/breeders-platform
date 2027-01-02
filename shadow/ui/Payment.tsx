@@ -43,11 +43,10 @@ function Sms({ controls }: { controls: StaffControls }) {
 }
 
 type PanelProps = {
-  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; resume?: boolean; controls?: StaffControls; preview?: boolean;
+  balance?: BalanceProps; staff: boolean; url?: string; expiresAt?: number; nonce?: string; resume?: boolean; controls?: StaffControls;
 };
 
-export function PaymentPanel({ balance, staff, url, expiresAt, nonce, controls, preview, resume }: PanelProps) {
-  if (preview) return <p role="status">В режиме «Войти как» в кабинете покупателя оплата недоступна. Откройте заказ в кабинете менеджера или администратора.</p>;
+export function PaymentPanel({ balance, staff, url, expiresAt, nonce, controls, resume }: PanelProps) {
   return <>
     {staff && controls && <div id="order-payment">
       {controls.checked && <small>{controls.checked}</small>}

@@ -19,7 +19,7 @@ type Personal = AddressBook & { addressImportStamp?: string };
 type Profile = { version: string; data: Personal };
 type Pending = { stamp: string; addresses: BookAddress[] };
 type Purchase = { uid: number; at: string; address: BookAddress };
-type Row = DeliveryAddress & { uid: number; at: string; raw?: string; source: 'site' | 'v2' };
+type Row = DeliveryAddress & { id: number; label?: string; uid: number; at: string; raw?: string; source: 'site' | 'v2' };
 type Extract = { address: string | null; note: string | null; delivery: string | null; extra: string | null };
 type Archived = Extract & { id: number; kennel: string | null; uid: number; at: string };
 const require = createRequire(import.meta.url);
@@ -28,7 +28,7 @@ const { eligibleDeliveries, deliveryFields }: { eligibleDeliveries(): string; de
 
 const marker = 'address-import/orders/v1';
 const pendingKey = (id: number) => marker + '/' + id;
-const liveKey = (buyer: Buyer) => 'personal/live/' + buyer.id + '/' + buyer.role;
+export const liveKey = (buyer: Buyer) => 'personal/live/' + buyer.id + '/' + buyer.role;
 
 export type { Db, Store, History, Buyer, Index, Entry };
 export function singleOwner(o: Archive, phone: string) {
@@ -37,9 +37,9 @@ export function singleOwner(o: Archive, phone: string) {
 
 // Start with the same visible purchases as /purchases. Never attach orders
 // by a name, address, secondary telephone or unverified contact match.
-export function scope(index: Index) {
+export function scope(index: Index, buyers: Iterable<Buyer> = index.cards.values()) {
   const people = [], archive = [], direct: Purchase[] = [];
-  for (const buyer of index.cards.values()) {
+  for (const buyer of buyers) {
     const { id: uid, phone, role, guest } = buyer;
     const ids: number[] = [];
     for (const entry of index.forUser(uid)) {
@@ -62,14 +62,20 @@ export function scope(index: Index) {
   return { people, archive, direct };
 }
 
-export const v2BuyerOrders = `JOIN v2.orders o ON o.kind=p.kind AND (o.user_id=p.uid OR
+const buyerOrders = (staff: boolean) => `JOIN v2.orders o ON o.kind=p.kind AND (o.user_id=p.uid OR
       o.user_id IS NULL AND o.channel='desk' AND o.details->>'buyerSubject'=p.contact
         AND o.details->>'buyer_phone'=p.phone AND coalesce(o.details->>'kind',o.kind)=o.kind)
-    WHERE NOT o.acting AND o.status IN ('new','confirmed','warehouse','to_ship','prepared','shipped','delivered')`;
+    WHERE ${staff ? "o.channel='desk'" : 'NOT o.acting'} AND o.status IN ('new','confirmed','warehouse','to_ship','prepared','shipped','delivered')`;
+
+export const v2BuyerOrders = buyerOrders(false);
 
 // Only selected fields leave PostgreSQL. For V1, include local corrections
 // from the very same order projection as the customer history.
-const siteSql = `WITH selected AS (
+function siteSql(staff: boolean, single: boolean) {
+  // A confirmed desk order placed by an acting staff member is a real
+  // delivery. Preview carts and drafts never reach the ledger.
+  const label = staff ? `coalesce(nullif(trim(d->>'addr_label'),''),CASE WHEN source='site' THEN a->>'label' END)` : 'NULL::text';
+  return `WITH selected AS (
     SELECT * FROM jsonb_to_recordset($1::jsonb)
       AS p(subject text, uid int, phone text, kind text, guest boolean, ids int[], contact text)
   ), edits AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS e(id int, details jsonb)),
@@ -80,16 +86,20 @@ const siteSql = `WITH selected AS (
     FROM selected p JOIN public.orders o ON o.user_id=p.uid AND o.id=ANY(p.ids)
     LEFT JOIN edits e ON e.id=o.id
     WHERE o.status IN ('new','confirmed','shipped','delivered') AND o.cancel_request_id IS NULL
+      ${staff ? "AND o.created_by IS NOT NULL AND coalesce(o.details->>'kind',p.kind)=p.kind" : ''}
+      ${single ? 'AND false' : ''}
     UNION ALL
     SELECT CASE WHEN o.user_id IS NULL THEN p.contact ELSE p.subject END,
       p.uid,p.phone,o.id,o.created_at,o.details,false,'v2',NULL
-    FROM selected p ${v2BuyerOrders}
+    FROM selected p ${buyerOrders(staff)} ${single ? 'AND o.id=$3' : ''}
   ), ${eligibleDeliveries()}
-  SELECT uid,source,created_at AS at,${deliveryFields},NULL::text AS raw FROM eligible
+  SELECT uid,id,source,created_at AS at,${label} AS label,${deliveryFields},NULL::text AS raw FROM eligible
   UNION ALL
-  SELECT uid,source,created_at AS at,NULL,NULL,NULL,NULL,NULL,NULL,coalesce(nullif(d->>'address',''),line)
+  SELECT uid,id,source,created_at AS at,${label} AS label,NULL,NULL,NULL,NULL,NULL,NULL,coalesce(nullif(d->>'address',''),line)
   FROM deliveries WHERE source='site' AND coalesce(d->>'method','courier') IN ('courier','delivery')
-    AND (nullif(trim(a->>'street'),'') IS NULL OR nullif(trim(a->>'city'),'') IS NULL)`;
+    AND (nullif(trim(a->>'street'),'') IS NULL OR nullif(trim(a->>'city'),'') IS NULL)
+  ORDER BY at DESC, id DESC`;
+}
 
 // Read the original fields for every linked order. The legacy extraction
 // table covered only a subset and kept a single delivery per destination.
@@ -112,8 +122,8 @@ export async function* archiveRows(db: Db, orders: { uid: number; phone: string;
   }
 }
 
-function fill(personal: Personal, book: Pending) {
-  const saved = (personal.addresses ?? []).map(address => {
+export function normaliseSaved(personal: Personal) {
+  return (personal.addresses ?? []).map(address => {
     if (address.city) return address;
     const parsed = parse(address.street);
     if (!parsed || !read(parsed)) return address;
@@ -121,7 +131,10 @@ function fill(personal: Personal, book: Pending) {
       entrance: address.entrance || parsed.entrance, floor: address.floor || parsed.floor,
       intercom: address.intercom || parsed.intercom };
   });
-  const combined = mergeAddresses(saved, book.addresses);
+}
+
+function fill(personal: Personal, book: Pending) {
+  const combined = mergeAddresses(normaliseSaved(personal), book.addresses);
   replace(personal, combined.map(a => ({ ...a, id: a.id || randomUUID() })));
   personal.addressImportStamp = book.stamp;
 }
@@ -147,10 +160,9 @@ export function importBook(profiles: Profiles, buyer: Buyer, personal: Personal,
   return true;
 }
 
-type Existing = { version: string; book: Pending };
-type Plan = { pending: Map<number, Pending>; saved: Map<string, Existing>; counts: Record<string, number> };
-async function plan(db: Db, store: Store, index: Index, original: Index): Promise<Plan> {
-  const { people, archive, direct } = scope(index);
+export async function orderRows(db: Db, index: Index, original: Index,
+    people: ReturnType<typeof scope>['people'], staff = false, orderId?: number) {
+  if (!people.length) return [];
   const edits: { id: number; details: unknown }[] = [];
   if (index !== original) {
     for (const { uid } of people) {
@@ -162,10 +174,19 @@ async function plan(db: Db, store: Store, index: Index, original: Index): Promis
       });
     }
   }
+  const args = [JSON.stringify(people), JSON.stringify(edits)];
+  if (orderId !== undefined) args.push(String(orderId));
+  return (await db.query<Row>(siteSql(staff, orderId !== undefined), args)).rows;
+}
+
+type Existing = { version: string; book: Pending };
+type Plan = { pending: Map<number, Pending>; saved: Map<string, Existing>; counts: Record<string, number> };
+async function plan(db: Db, store: Store, index: Index, original: Index): Promise<Plan> {
+  const { people, archive, direct } = scope(index);
   const purchases = [...direct];
   const counts = { site: 0, v2: 0, archive: 0, fromComments: 0, direct: direct.length,
     archiveOrders: archive.length, clients: 0, unique: 0, saved: 0, initial: 0, combined: 0 };
-  const { rows } = await db.query<Row>(siteSql, [JSON.stringify(people), JSON.stringify(edits)]);
+  const rows = await orderRows(db, index, original, people);
   for (const row of rows) {
     const parsed = row.raw && parse(row.raw);
     const address = read(parsed || row);

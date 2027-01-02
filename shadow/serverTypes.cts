@@ -38,7 +38,7 @@ export type Client = {id: number; name: string; phone: string; role?: Role | nul
 export type HistoryEntry = { id: string; order: Row; lines: Row[]; origin: string; date: string } & Row;
 export type HistoryIndex = {
   users: Map<number, Client>; cards: Map<number, Client>; visible: HistoryEntry[];
-  forUser(id: number): HistoryEntry[]; search(q: string): Client[];
+  forUser(id: number): HistoryEntry[]; search(q: string,eligible?: (user: Client)=>boolean): Client[];
 } & Row;
 export type HistoryService = { current(): HistoryIndex | null } & Row;
 export type Request = IncomingMessage & { url: string; method: string };

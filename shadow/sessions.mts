@@ -30,6 +30,7 @@ type Binding = {
   token: string;
   admin?: (Owner & { role: 'admin' }) | undefined;
   customer?: Customer | undefined;
+  employee?: (Identity & { name?: string }) | undefined;
 };
 type Payload = Binding & { edits?: Edit[] };
 type Cipher = {
@@ -102,10 +103,10 @@ export function vault(db: DatabaseSync, { seal, open, hash }: Cipher){
       }
       return restored;
     },
-    save(sid: string, { origin, identity, role, token, expires, admin, customer, forms }: Stored, now = Date.now()) {
+    save(sid: string, { origin, identity, role, token, expires, admin, customer, employee, forms }: Stored, now = Date.now()) {
       const id=index(sid);
       const login=!admin&&loginName(role)===identity.id?trial(identity.id):null;
-      const data: Payload = {origin,identity,role,token,admin,
+      const data: Payload = {origin,identity,role,token,admin,...(employee && {employee}),
         customer:customer&&{role,subject:customer.subject,stamp:customer.stamp}};
       // Only the bounded, parsed edit payload and its binding. Never store
       // the original POST, form keys, checkout rights or rendered profiles.
@@ -156,7 +157,7 @@ export function create({ storage, training, clock }: Options) {
       s={...saved,profile:{}};
       if(s.admin){
         s.application={};
-        if(!s.customer){
+        if(!s.customer&&!s.employee){
           const {version,temporary}=s.identity;
           s.workspaces=new Map([[s.role,{version,profile:s.profile,temporary:temporary&&version}]]);
         }

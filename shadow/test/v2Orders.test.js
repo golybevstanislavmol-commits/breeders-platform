@@ -102,8 +102,9 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal(results.filter(r=>!r.duplicate).length,1);
     assert.deepEqual(results[0],{id:101,number:'KM-000101',total_cents:60030,duplicate:false});
     assert.ok(results.every(r=>r.id===101));
-    const jobs=await local.query('SELECT target,state FROM v2.queue WHERE order_id=101 ORDER BY target');
-    assert.deepEqual(jobs.rows,[{target:'bank',state:'held'},{target:'onec',state:'queued'}]);
+    const jobs=await local.query('SELECT target,state,reason,attempts FROM v2.queue WHERE order_id=101 ORDER BY target');
+    assert.deepEqual(jobs.rows,[{target:'bank',state:'held',reason:'awaiting_reconciliation',attempts:0},
+      {target:'onec',state:'held',reason:'manager_confirmation',attempts:0}]);
     const saved=await one('SELECT * FROM v2.orders WHERE id=101');
     assert.equal(saved.details.orderNote,ctx.record.details.orderNote);
     assert.equal(saved.details.recipientName,'Покупатель 4');
@@ -132,7 +133,8 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal(saved.details.managerRef,managerRef);
     assert.equal(saved.items[0].supply,3);
     assert.equal(saved.items[0].base_price,0);
-    assert.equal((await one('SELECT count(*)::int n FROM v2.queue WHERE order_id=$1',[result.id])).n,1);
+    assert.deepEqual((await local.query('SELECT target,state,reason FROM v2.queue WHERE order_id=$1',[result.id])).rows,
+      [{target:'onec',state:'queued',reason:null}]);
     assert.equal((await one('SELECT price FROM products WHERE id=31')).price,0);
     assert.equal((await one('SELECT count(*)::int n FROM orders')).n,2);
     ctx.key=randomUUID();ctx.record.details.onec_manager_id=6;
@@ -141,6 +143,23 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal((await save(ctx)).duplicate,false);
     ctx.key=randomUUID();ctx.record.details.managerRevision=2;
     await error(()=>save(ctx),/менеджера/);
+  });
+  await t.test('Выбранный сотрудник сохраняет обычные полномочия по заказу, автором остаётся администратор',async()=>{
+    const ctx=order(true),acting=employee=>access.orderScope({...switched(employee.role),employee});
+    ctx.session=acting(manager);
+    const {id}=await save(ctx);
+    assert.ok((await save(ctx)).duplicate);
+    assert.deepEqual(await one('SELECT actor_id,actor_role,acting,details->>\'onec_manager_id\' AS manager FROM v2.orders WHERE id=$1',[id]),
+      {actor_id:1,actor_role:'manager',acting:true,manager:'2'});
+    const another=await login(6);
+    ctx.session=acting(another);
+    await error(()=>save(ctx),/другого заказа/);
+    ctx.key=randomUUID();
+    await error(()=>save(ctx),/менеджера/);
+    ctx.session=acting({...manager,staffEpoch:'9'});
+    await error(()=>save(ctx),/учётной/);
+    ctx.session=acting(lead);
+    assert.equal((await save(ctx)).duplicate,false);
   });
   await t.test('Смена роли администратором сохраняет настоящего автора. shadow.* отдельно не допускается',async()=>{
     const ctx=order(true);
@@ -208,8 +227,13 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     Object.assign(ctx.record.details,{method:'delivery',city:'Казань',street:'Улица 5',feeCents:null});
     const {id}=await save(ctx);
     assert.equal((await one('SELECT fee_cents FROM v2.orders WHERE id=$1',[id])).fee_cents,null);
-    assert.deepEqual((await local.query('SELECT target,state FROM v2.queue WHERE order_id=$1 ORDER BY target',[id])).rows,
-      [{target:'bank',state:'held'},{target:'onec',state:'held'}]);
+    assert.deepEqual((await local.query('SELECT target,state,reason FROM v2.queue WHERE order_id=$1 ORDER BY target',[id])).rows,
+      [{target:'bank',state:'held',reason:'awaiting_reconciliation'},{target:'onec',state:'held',reason:'manager_confirmation'}]);
+    const desk=order(true);
+    Object.assign(desk.record.details,{method:'delivery',city:'Казань',street:'Улица 5',feeCents:null});
+    const placed=await save(desk);
+    assert.deepEqual(await one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='onec'",[placed.id]),
+      {state:'held',reason:'delivery_review'});
   });
   await t.test('Дата вне расписания требует согласования даже при бесплатной доставке',async()=>{
     const zone={id:'kzn',active:true,name:'Казань',warehouse:'Москва',include:['Казань'],
@@ -222,7 +246,8 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     const stored=await one('SELECT details FROM v2.orders WHERE id=$1',[id]);
     assert.equal(stored.details.requestedDate,true);
     assert.equal(stored.details.date,date);
-    assert.equal((await one("SELECT state FROM v2.queue WHERE order_id=$1 AND target='onec'",[id])).state,'held');
+    assert.deepEqual(await one("SELECT state,reason FROM v2.queue WHERE order_id=$1 AND target='onec'",[id]),
+      {state:'held',reason:'manager_confirmation'});
     await local.query("DELETE FROM settings WHERE key='delivery_zones'");
   });
   await t.test('Повторный покупатель без регистрации. Только сотрудник, повторная проверка при изменении и повторе',async()=>{
@@ -293,6 +318,25 @@ test('Отдельная БД V2. Нумерация, доступы и атом
     assert.equal((await details()).addr_label,'Мастерская');
     const {label}=await one('SELECT label FROM v2.order_changes WHERE order_id=$1',[id]);
     assert.equal(label,'Название адреса · изменено');
+  });
+  await t.test('Главный сохраняет права автора при выборе другого менеджера 1С. Клиент видит только данные заказа',async()=>{
+    const ctx=order(true),{key,buyer}=ctx;
+    const changes=require('../v2Changes.cts');
+    ctx.session=access.orderScope({...switched('lead'),employee:lead});
+    Object.assign(ctx.record.details,{deskEmployee:6,method:'delivery',city:'Казань',street:'Улица 5'});
+    const {id}=await save(ctx);
+    const load=who=>changes.load(db,who,key,env);
+    assert.equal((await load(ctx.session)).canEdit,true);
+    assert.equal((await load(session(manager))).canEdit,true);
+    assert.equal(await load(session(await login(6))),null);
+    const record={...ctx.record,id:key,details:{...ctx.record.details,addr_label:'Офис'}};
+    await changes.save(db,{key,session:ctx.session,buyer,packages,record,version:1},env);
+    assert.equal((await load(session(lead))).canEdit,true);
+    assert.equal(await load(session(await login(6))),null);
+    assert.deepEqual(await one(`SELECT o.actor_id,c.actor_id AS editor,o.details->>'deskEmployee' AS employee
+      FROM v2.orders o JOIN v2.order_changes c ON c.order_id=o.id WHERE o.id=$1`,[id]),{actor_id:1,editor:1,employee:'3'});
+    const receipt=await require('../v2Receipts.cts').receipt(db,session(client),key,env);
+    assert.doesNotMatch(JSON.stringify(receipt),/deskEmployee|Покупатель [123]|actor_id|Комментарий к \{номер\}/);
   });
   await t.test('Перезапуск не сбрасывает счётчик. Просроченный heartbeat, отзыв прав и поздний импорт блокируют новые заказы',async()=>{
     const previous=(await ledger.status(db)).lastId;

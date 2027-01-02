@@ -124,7 +124,7 @@ async function fromOrder(db: Db,{session,buyer,record,key}: { session: Session; 
     !record.draft&&record.details?.kind===buyer.kind&&record.buyer===buyer.name&&
     record.details.buyer_phone===buyer.phone,changed);
   const d=record.details;
-  await require('./v2Orders.cts').managerFor(db,d,{...who,is_admin:!!session.admin});
+  await require('./v2Orders.cts').managerFor(db,d,{...who,id:who.employeeId??who.id,is_admin:!!session.admin&&!who.employeeId});
   return insertGuest(db,{phone:buyer.phone,name:buyer.name,kind:buyer.kind,kennel:clean(d.kennel,150),
     city:d.method==='delivery'&&!d.recipientOther?clean(d.city,120):'',manager:d.onec_manager_id,actor:who.id,key});
 }
@@ -264,7 +264,7 @@ function create({connect,env,archiveService,sms}: { connect: Connect; env: NodeJ
   async function employees(db: Db,who: Row){
     return (await db.query(`SELECT id,name,id=$1 AS self FROM public.users
       WHERE role IN ('manager','lead_manager') AND NOT is_admin AND NOT desk_guest
-        AND staff_epoch IS NOT NULL ORDER BY id=$1 DESC,name,id`,[who.id])).rows;
+        AND staff_epoch IS NOT NULL ORDER BY id=$1 DESC,name,id`,[who.employeeId??who.id])).rows;
   }
   function possible(row: Row,managers: Row[]){
     const index=archiveService?.current();

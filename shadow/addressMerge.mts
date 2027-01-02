@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import labels from '../src/services/clientLabels.js';
 import { display, type DeliveryAddress } from './addressRules.mts';
+import type { SavedAddress } from './shopAddresses.mts';
 
 export type BookAddress = DeliveryAddress & { label: string; note: string; id?: string };
 
@@ -50,6 +52,7 @@ const identity = ['region', 'type', 'flat', 'entrance', 'floor'] as const;
 type Row = {
   address: BookAddress;
   index: number;
+  sources: number[];
   saved: boolean;
   completeness: number;
   key: Record<typeof identity[number], string>;
@@ -109,6 +112,13 @@ function destinations(rows: Row[]): Row[][] {
         detailKeys.some(key => row.address[key])));
       return retained.length ? targets.concat(destinations(retained)) : targets;
     }
+    // A newly discovered destination can also match a partial row. Include
+    // it before assigning that row to what looked like the only candidate.
+    if (separate.length) {
+      pending = ambiguous.concat(Array.from(additions.values()).flat());
+      for (const group of anchors(separate, pending)) targets.push(group);
+      continue;
+    }
     for (const [target, candidates] of additions) {
       // Conflicting partial records must not override each other in input order.
       const conflicts = identity.filter(key => new Set(candidates.map(row => row.key[key]).filter(Boolean)).size > 1);
@@ -144,7 +154,8 @@ function combine(rows: Row[]) {
       if (!address[k].trim() && row.address[k].trim()) address[k] = row.address[k];
     }
   }
-  return { index, address, saved: first.saved, key: identityOf(rows), completeness: detailKeys.filter(k => address[k].trim()).length };
+  return { index, address, saved: first.saved, sources: rows.flatMap(row => row.sources),
+    key: identityOf(rows), completeness: detailKeys.filter(k => address[k].trim()).length };
 }
 
 // Partial rows can identify a destination only after they have been combined.
@@ -158,7 +169,7 @@ function resolveBuilding(rows: Row[]): Row[] {
   return result;
 }
 
-export function mergeAddresses(saved: readonly BookAddress[], historical: readonly BookAddress[]): BookAddress[] {
+function mergedRows(saved: readonly BookAddress[], historical: readonly BookAddress[]) {
   const buildings = new Map<string, Row[]>();
   [...saved, ...historical].forEach((address, index) => {
     const { building, region, type } = location(address.city, address.street);
@@ -169,8 +180,38 @@ export function mergeAddresses(saved: readonly BookAddress[], historical: readon
       floor: fold(address.floor).replace(/^эт(?:аж)? *(?=-?\d)/u, '')
     };
     const completeness = detailKeys.filter(k => address[k].trim()).length;
-    append(buildings, building, { address, index, saved: index < saved.length, completeness, key });
+    append(buildings, building, { address, index, sources: [index], saved: index < saved.length, completeness, key });
   });
-  return Array.from(buildings.values()).flatMap(resolveBuilding)
-    .sort((a, b) => a.index - b.index).map(result => result.address);
+  return Array.from(buildings.values()).flatMap(resolveBuilding).sort((a, b) => a.index - b.index);
+}
+
+export function mergeAddresses(saved: readonly BookAddress[], historical: readonly BookAddress[]): BookAddress[] {
+  return mergedRows(saved, historical).map(result => result.address);
+}
+
+// Desk orders arrive newest first. Never coalesce two existing IDs or copy
+// order comments into a customer's personal address book.
+export function mergeDeskAddresses(current: readonly SavedAddress[], incoming: readonly BookAddress[]) {
+  const addresses = current.slice();
+  let enriched = 0, named = 0;
+  for (const { sources, address, index } of mergedRows(current, incoming)) {
+    const previous = current[index];
+    if (sources.filter(i => i < current.length).length > 1) continue;
+    const orders = sources.filter(i => i >= current.length).sort((a, b) => a - b)
+      .map(i => incoming[i - current.length]!);
+    if (!orders.length) continue;
+    // The most complete spelling may come from an older order. Prefer the
+    // newest nonempty name and code when the customer has left them blank.
+    const next: SavedAddress = { ...address, id: previous?.id ?? randomUUID(), note: previous?.note ?? '' };
+    for (const key of ['label', 'intercom'] as const) {
+      if (!previous?.[key]?.trim()) next[key] = orders.find(row => row[key]?.trim())?.[key] ?? '';
+    }
+    if (!previous?.label?.trim() && next.label) named++;
+    if (!previous) addresses.push(next);
+    else if (previous.label !== next.label || detailKeys.some(key => previous[key] !== next[key])) {
+      addresses[index] = next;
+      enriched++;
+    }
+  }
+  return { addresses, added: addresses.length - current.length, enriched, named };
 }

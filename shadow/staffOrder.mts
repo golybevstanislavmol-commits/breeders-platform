@@ -50,7 +50,7 @@ type Row = {
 export type PaymentSnapshot = { source?: 'bank' | 'onec'; total: number; paid: number; due: number; checkedAt: string };
 export type Entry = {
   origin: 'site' | 'archive' | 'draft' | 'v2'; ref: string; number?: string; path?: string;
-  pricing?: boolean; pendingPrice?: boolean; channel?: string; date?: string; total?: number | null;
+  pricing?: boolean; pendingPrice?: boolean; awaitingConfirmation?: boolean; channel?: string; date?: string; total?: number | null;
   uid?: number | null; contact?: Client | null; row?: Row; order?: Archive;
   manager?: string; managerRef?: string | null; managerPending?: boolean;
   statusLabel?: string; exchangeState?: string; paymentReason?: string; paymentSnapshot?: PaymentSnapshot | null; bankObservation?: Reading | null;
@@ -327,7 +327,7 @@ export function project(e: Entry, index?: Index) {
   const who = person(e, index), o = e.row?.order, d = o?.details || e.order?.details || {}, assignee = assignedOrder(index, e);
   const provisional = e.pricing ? d.feeCents == null : e.origin === 'v2' ? d.feeCents === null : !!o && !!amounts(o)?.provisional;
   const payLabel = trim(d.paymentLabel) || trim(paymentLabel(d)) || 'Не указан';
-  const payment = settlement(e, provisional);
+  const payment = e.awaitingConfirmation ? { pay: d.payment === 'online' ? 'Ссылка после подтверждения' : 'Не запрошена' } : settlement(e, provisional);
   const linked = d.payment === 'online' && e.origin !== 'draft' || archivedLink(e);
   const p = {
     entry: e, number: number(e), path: path(e), subject: who.subject || '', name: who.name,
@@ -335,7 +335,7 @@ export function project(e: Entry, index?: Index) {
     owner: assignee?.key, ownerOnly: !!assignee?.ownerOnly, manager: e.manager || assignee?.name || '', managerRef: e.managerRef || '',
     managerId: o?.onec_manager_id || d.onec_manager_id || e.order?.managerId || null,
     payMethod: from(methods, d.payment) || payLabel, payLabel, ...payment,
-    ...(linked && describePayment(e, payment, provisional)),
+    ...(linked && !e.awaitingConfirmation && describePayment(e, payment, provisional)),
     date: e.date, total: e.total ?? null, ...(e.pendingPrice && { pendingPrice: true }), provisional, action: '', operational: ''
   };
   p.action = attention(e, p, true);

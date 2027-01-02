@@ -22,8 +22,8 @@ test('Перезапуск после фиксации заказа очищае
     keys.set(id,name);
     return revision;
   }
-  async function order(revision,id,kind='owner',acting=false,channel='shop'){
-    await db.query('INSERT INTO v2.orders VALUES($1,$2,$3,$4,$4,$5,$5)',[revision,channel,acting,id,kind]);
+  async function order(revision,id,kind='owner',acting=false,channel='shop',actor=id,role=kind){
+    await db.query('INSERT INTO v2.orders VALUES($1,$2,$3,$4,$5,$6,$7)',[revision,channel,acting,id,actor,role,kind]);
   }
   await order(await cart(1),1);
   await order(await cart(2),3);
@@ -33,9 +33,14 @@ test('Перезапуск после фиксации заказа очищае
   await order(await cart(6,'owner','cart/personal/acting.owner/6'),6);
   await cart(7);
   await order(await cart(8),8);
-  for(const id of [9,10,11]){
+  await order(await cart(12),12,'owner',true,'shop',1);
+  await order(await cart(13),13,'owner',true,'shop',1,'manager');
+  await order(await cart(14),14,'owner',false,'shop',1);
+  await order(await cart(15),16,'owner',true,'shop',1);
+  for(const id of [9,10,11,16,17]){
     const key=await cart(id,'breeder');
-    require('../priceOrders.cts').save(store,{key,live:id!==10,customer:{id},actor:{id:id===11?2:id},
+    const actor=id>=16?{id:1,is_admin:true}:{id:id===11?2:id};
+    require('../priceOrders.cts').save(store,{key,live:id!==10&&id!==17,customer:{id},actor,
       record:{items:[{unit:null,qty:1}],details:{kind:'breeder'}}});
   }
   // A new revision may already have replaced the purchased one.
@@ -48,8 +53,8 @@ test('Перезапуск после фиксации заказа очищае
   }};
   await reconcile(guarded,store);
   assert.deepEqual(read(8),newer);
-  for(const id of [2,3,4,5,6,7,10,11])assert.deepEqual(read(id).lines,[{id:11,qty:1}]);
-  for(const id of [1,9])assert.deepEqual(read(id).lines,[]);
+  for(const id of [2,3,4,5,6,7,10,11,13,14,15,17])assert.deepEqual(read(id).lines,[{id:11,qty:1}]);
+  for(const id of [1,9,12,16])assert.deepEqual(read(id).lines,[],String(id));
   await reconcile(db,store);
   assert.equal(commits,1);
   const session={identity:{version:'v1'},role:'owner',profile:{}};

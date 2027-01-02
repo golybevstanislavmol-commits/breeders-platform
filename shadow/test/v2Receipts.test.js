@@ -226,10 +226,18 @@ test('V2. Просмотр заказов отдела и персональны
   });
 
   await t.test('Администратор в выбранной роли получает лишь доступные ей заказы',async()=>{
-    const {rendered}=await load(act('breeder',4));
-    assert.match(rendered,/В режиме «Войти как»/);
-    assert.doesNotMatch(rendered,/data-tbank-|name="proof"|Отправить СМС|Проверить оплату|только для отдела/);
-    assert.ok(!rendered.includes(link));
+    const selected=act('breeder',4);
+    const {rendered}=await load(selected);
+    assert.match(rendered,/Перейти к оплате/);
+    assert.ok(rendered.includes(link));
+    assert.doesNotMatch(rendered,/В режиме «Войти как»|data-tbank-copy|data-tbank-url|name="proof"|Отправить СМС|Проверить оплату|только для отдела/);
+    const poll=who=>receipt(db,who,key,env,'csrf_token',bank,'payment-nonce',false,{index,paymentOnly:true});
+    const fragment=(await poll(selected)).rendered;
+    assert.equal(fragment,(await poll(buyer)).rendered);
+    assert.ok(fragment.includes(link));
+    assert.doesNotMatch(fragment,/data-tbank-copy|data-tbank-url|<script|<html/);
+    for(const invalid of [{...selected,customer:undefined},act('owner',5),act('manager')])
+      assert.equal(await poll(invalid),null);
     assert.equal((await load(act('manager'))).order.id,101);
     assert.equal((await load(act('manager'),delegated)).order.id,103);
     assert.doesNotMatch((await load(act('manager'),delegated)).rendered,/Обмен с 1С|Причина проверки/);
@@ -237,8 +245,33 @@ test('V2. Просмотр заказов отдела и персональны
     assert.equal(await load(act('breeder',4),delegated),null);
     const expired=act('breeder',4);expired.customer.stamp='stale';
     assert.equal(await load(expired),null);
+    assert.equal(await poll(expired),null);
     const forged=act('manager');forged.admin={...admin,epoch:'5'};
     assert.equal(await load(forged,delegated),null);
+  });
+
+  await t.test('Возобновление истёкшей оплаты одинаково при входе покупателя и выборе его администратором',async()=>{
+    await update('bank_expired',1500);
+    const service={...bank,resumePage:async(_,id)=>{assert.equal(id,101);return link}};
+    for(const who of [buyer,act('breeder',4)]){
+      const {rendered}=await load(who,key,service);
+      assert.ok(rendered.includes(link));
+      assert.match(rendered,/data-resume/);
+      assert.doesNotMatch(rendered,/data-tbank-copy|data-tbank-url|Проверить оплату|Отправить СМС/);
+    }
+    await update('bank_pending',1500);
+  });
+
+  await t.test('Права на повтор заказа определяет выбранный сотрудник, в аудите оплаты остаётся администратор',async()=>{
+    const employee=manager.identity,selected={...act('manager'),employee};
+    const {rendered}=await load(selected);
+    assert.match(rendered,/Повторить заказ/);
+    assert.doesNotMatch((await load(selected,delegated)).rendered,/Повторить заказ/);
+    const api=require('../v2Receipts.cts');
+    assert.equal((await api.paymentOrder(db,selected,key,index,env)).actor,1);
+    for(const invalid of [buyer.identity,lead.identity,{...employee,staffEpoch:'stale'}]){
+      assert.equal(await load({...selected,employee:invalid}),null);
+    }
   });
 
   await t.test('До согласования доставки, при оплате на месте и при неизвестной ссылке кнопки оплаты нет',async()=>{
@@ -413,5 +446,59 @@ test('V2. Просмотр заказов отдела и персональны
     assert.doesNotMatch((await load(author,pickup,null)).rendered,/Проверьте привязку|Обмен с 1С/);
     assert.match(warehouse,/Проверьте привязку склада заказа/);
     assert.doesNotMatch(warehouse,/Дата доставки не согласована|ONEC_WAREHOUSE/);
+  });
+
+  await t.test('Заказ клиента до подтверждения виден в обеих лентах и в карточке без запроса оплаты',async()=>{
+    const locator=randomUUID(),api=require('../v2Receipts.cts'),manager=await scope(3);
+    const administrator=access.orderScope({identity:admin,role:'admin'});
+    await insert(109,locator,4,4,{...details,warehouseRef:randomUUID()});
+    await db.exec(`UPDATE v2.orders SET channel='shop',actor_role='breeder' WHERE id=109;
+      UPDATE v2.queue SET state='held',reason='manager_confirmation' WHERE order_id=109;
+      INSERT INTO v2.queue(order_id,target,state,job_key,reason,payment_snapshot)
+      VALUES(109,'bank','held','bank/109','bank_pending','{"source":"bank","paid":1500,"due":4007000,"total":4008500}')`);
+    const blocked=async()=>assert.fail('Оплата до подтверждения');
+    const service={offer:blocked,staffState:blocked,resumePage:blocked};
+    const page=(who,ctx={})=>receipt(db,who,locator,env,'csrf_token',service,'nonce',false,{index,...ctx});
+    for(const who of [buyer,act('breeder',4),manager,stranger,lead,administrator,act('lead'),act('manager')]){
+      const shopper=who.role==='breeder';
+      const {rendered,order}=await page(who);
+      assert.equal(order.label,'Ожидает подтверждения');
+      assert.match(rendered,/Ожидает подтверждения/);
+      assert.match(rendered,/Ссылка после подтверждения/);
+      assert.doesNotMatch(rendered,/Проверить оплату|Отправить СМС|data-tbank-|data-buyer-payment|paymentClient.js|Уже оплачено|Оплачено/);
+      const list=await (shopper?buyerHistory:staffHistory)(db,who,index,env);
+      if(shopper){
+        const entry=require('../history.cts').purchases(list,4,null).find(e=>e.ref==='v109');
+        assert.equal(entry.statusLabel,order.label);
+        assert.equal(entry.paymentSummary,undefined);
+        assert.doesNotMatch(rendered,/Подтвердить заказ|\/confirm|name="version"/);
+        assert.equal(await page(who,{paymentOnly:true}),null);
+      }else{
+        const {select,read}=require('../staffList.cts');
+        const state=read({tab:'alert',filters:JSON.stringify({status:[order.label]})},'orders');
+        const found=select({kind:'orders',index:list,session:who,state}).rows;
+        assert.deepEqual(found.map(r=>r.path),[order.path]);
+        assert.equal(found[0].pay,'Ссылка после подтверждения');
+        assert.match(rendered,/Подтвердить заказ/);
+        assert.ok(rendered.includes('action="'+order.path+'/confirm"'));
+        assert.ok(rendered.includes('name="version" value="'+'a'.repeat(64)+'"'));
+        assert.equal(await api.paymentOrder(db,who,locator,index,env),undefined);
+      }
+    }
+    assert.equal(await page(owner),null);
+    await db.query(`UPDATE v2.orders SET details=details||'{"method":"delivery","requestedDate":true,"date":"2031-11-23"}'
+      WHERE id=109`);
+    const issue=(await page(manager)).rendered;
+    assert.match(issue,/Желаемая дата доставки не подтверждена/);
+    assert.doesNotMatch(issue,/Подтвердить заказ/);
+    assert.doesNotMatch((await page(buyer)).rendered,/Желаемая дата доставки не подтверждена/);
+    await db.exec(`UPDATE v2.orders SET details=details-'requestedDate' WHERE id=109;
+      UPDATE v2.queue SET state='queued',reason=NULL WHERE order_id=109 AND target='onec'`);
+    const result=await receipt(db,manager,locator,env,'csrf_token',bank,'nonce',false,
+      {index,confirmationMessage:'Заказ подтверждён.'});
+    assert.equal(result.order.label,'В обработке');
+    assert.match(result.rendered,/Заказ подтверждён\./);
+    assert.doesNotMatch(result.rendered,/Подтвердить заказ|Ожидает подтверждения/);
+    assert.equal((await api.paymentOrder(db,manager,locator,index,env)).order.id,109);
   });
 });

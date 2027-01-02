@@ -80,6 +80,7 @@ function start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,
     console.log('V2 read counters '+JSON.stringify(previous||current));
   }),history?.start(),orders?.start());
   if(history&&orders?.watchPayments)stop.push(orders.watchPayments(history));
+  if(orders?.addressSync)stop.push(orders.addressSync.start());
   if(snapshot&&history&&store.withProfile&&env.SHADOW_MODE==='mirror'&&
      env.RAILWAY_SERVICE_NAME==='ll-shadow'&&env.RAILWAY_GIT_BRANCH==='integration/ll-v2')
     stop.push(require('./addressImport.mts').start(store,history,status,require('./kennelImport.mts').backfill));

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import identityRules from '../src/onec/identity.js';
 import type { ShopperRole } from './roles.mts';
+import type { OrderRecord } from './v2Types.cts';
 
 export type Line = {
   id: number; qty: number;
@@ -17,12 +18,7 @@ type Profiles = {
   get(key: string): Cart | null | undefined;
   set(key: string, value: Cart): void;
 };
-type PricingOrder = {
-  id: string;
-  buyerSubject?: string;
-  details?: { kind?: ShopperRole };
-  shopPricing?: { live?: boolean; actor?: number };
-};
+type PricingOrder = Pick<OrderRecord,'id'|'buyerSubject'|'details'|'shopPricing'>;
 type Store = {
   profiles: Profiles;
   trial(revision: string): PricingOrder | null | undefined;
@@ -70,9 +66,10 @@ export async function reconcile(db: Database, store: Store) {
       candidates.push({name,user:Number(match[1]),cart});
     }
     if(!candidates.length)continue;
+    // Delegated purchases use the buyer's cart but keep the admin as author.
     const accepted=await db.query<Order>(`SELECT checkout_key,user_id,kind FROM v2.orders
-      WHERE checkout_key=ANY($1::uuid[]) AND channel='shop' AND NOT acting
-        AND actor_id=user_id AND actor_role=kind`,[candidates.map(c=>c.cart.revision)]);
+      WHERE checkout_key=ANY($1::uuid[]) AND channel='shop' AND actor_role=kind
+        AND ((NOT acting AND actor_id=user_id) OR (acting AND actor_id>0 AND actor_id<>user_id))`,[candidates.map(c=>c.cart.revision)]);
     const orders=new Map(accepted.rows.map(o=>[o.checkout_key,o]));
     let changed=false;
     for(const {name,user,cart} of candidates){
@@ -82,8 +79,10 @@ export async function reconcile(db: Database, store: Store) {
       }else{
         // Unpriced orders are durable before the manager issues their KM.
         const prior=store.trial(cart.revision);
-        if(!prior?.shopPricing?.live||prior.shopPricing.actor!==user||
-           prior.id!==cart.revision||prior.buyerSubject!=='u'+user||prior.details?.kind!==cart.kind)continue;
+        if(!prior?.shopPricing?.live||prior.id!==cart.revision||
+           prior.buyerSubject!=='u'+user||prior.details?.kind!==cart.kind)continue;
+        const {actor,acting}=prior.shopPricing;
+        if(!Number.isSafeInteger(actor)||actor<=0||(acting===true)!==(actor!==user))continue;
       }
       const current=store.profiles.get(name);
       if(current?.revision!==cart.revision||current.version!==cart.version||current.kind!==cart.kind)continue;

@@ -103,6 +103,22 @@ test('Геосаджест ищет дома без улицы в деревня
   assert.deepEqual(forQuote({city,street:'22, домофон 123'}),{city,street:'22'});
 });
 
+test('Улица без номера дома ищется и при пустом городе. Локально город не угадывается',async()=>{
+  const {calls,suggest}=fixture({response:()=>Response.json({results:[]})});
+  for(const street of ['Проспект мира ', 'Тверская улица', 'ул. Тверск', 'пр-т Мира']){
+    const result=await suggest({city:'',street},live());
+    assert.equal(calls.at(-1)?.url.searchParams.get('text'),street.trim());
+    assert.deepEqual(result.choices,[]);
+  }
+  const partial=await suggest({city:'Москва',street:'Проспект мира '},live());
+  assert.equal(calls.at(-1).url.searchParams.get('text'),'Москва, Проспект мира');
+  assert.equal(partial.choices[0].hasHouse,false);
+  assert.equal(partial.complete,false);
+  const repeated=await fixture().suggest({city:'Москва',street:'Тверская улица 13'},live());
+  assert.equal(repeated.choices.filter(x=>x.hasHouse).length,1);
+  assert.equal(repeated.choices[0].source,'Яндекс Геосаджест');
+});
+
 test('Do not send uncertain text, unmarked names, a partial place or extra form fields',async()=>{
   const {calls,suggest}=fixture();
   for(const body of [

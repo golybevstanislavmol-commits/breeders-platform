@@ -109,11 +109,13 @@ test('Присоединение React сохраняет начатый вво�
       env:{SHADOW_YANDEX_SUGGEST_KEY:'mock',RAILWAY_PUBLIC_DOMAIN:'ll-shadow-test.up.railway.app'},
       request:async url=>{
         requests.push(new URL(url).searchParams.get('text'));
-        const parts=requests.at(-1).includes('Варшавское')?
+        const parts=requests.at(-1).includes('Проспект мира')?
+          [['COUNTRY','Россия'],['LOCALITY','Москва'],['STREET','проспект Мира']]:
+          requests.at(-1).includes('Варшавское')?
           [['COUNTRY','Россия'],['LOCALITY','Москва'],['STREET','Варшавское шоссе'],['HOUSE','94']]:
           [['COUNTRY','Россия'],['PROVINCE','Московская область'],['LOCALITY','Домодедово'],
             ['LOCALITY','деревня Ляхово'],['HOUSE','22']];
-        return Response.json({results:[{tags:['house'],
+        return Response.json({results:[{tags:[parts.at(-1)[0].toLowerCase()],
           address:{component:parts.map(([type,name])=>({kind:[type],name}))}}]});
       }
     });
@@ -135,7 +137,7 @@ test('Присоединение React сохраняет начатый вво�
         offline:line.offline,
         async search(_input,_signal,parts){
           window.sent=parts;
-          if(parts.street==='ляхово 22'||parts.street.includes('Варшавское')){
+          if(parts.street==='ляхово 22'||parts.street.includes('Варшавское')||parts.street.includes('Проспект мира')){
             const {choices,offline}=await window.localHints(parts);
             return {suggestions:choices,offline};
           }
@@ -209,6 +211,28 @@ test('Присоединение React сохраняет начатый вво�
     assert.equal(await input.inputValue(),'');
     assert.equal(await input.evaluate(el=>el.validity.valid),true);
     assert.equal(await street.inputValue(),'Варшавское шоссе, 94к2');
+    // Android may leave the current word in composition while the buyer
+    // waits for results. A paste followed by change must also trigger one search.
+    await input.focus();
+    const count=requests.length;
+    await input.evaluate((el,ime)=>{
+      el.value='Проспект мира ';
+      el.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:ime,
+        inputType:ime?'insertCompositionText':'insertFromPaste'}));
+      if(!ime)el.dispatchEvent(new Event('change',{bubbles:true}));
+    },mobile);
+    const avenue=option.filter({hasText:'Москва, проспект Мира'});
+    await avenue.waitFor();
+    assert.equal(await option.count(),1);
+    assert.deepEqual(requests.slice(count),['Москва, Проспект мира']);
+    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+    if(mobile)await input.dispatchEvent('compositionend');
+    if(mobile)await avenue.tap();else await avenue.click();
+    assert.equal(await input.inputValue(),'Москва, проспект Мира, ');
+    assert.equal(await input.evaluate(el=>el.validity.customError),true);
+    await input.fill('Санкт-Петербург, Невский проспект 13');
+    await page.waitForFunction(()=>window.sent.street==='Санкт-Петербург, Невский проспект 13');
+    assert.equal(await page.evaluate(()=>window.sent.city),'');
     assert.deepEqual(errors,[]);
   });
 });

@@ -3,9 +3,10 @@ import { createRequire } from 'node:module';
 import { regionalPlan } from '../src/delivery/config.js';
 import { choices } from '../src/services/v2/shipHints.js';
 import geo from '../src/delivery/geo.js';
-import type { Suggestion } from './addressRules.mts';
+import { building, foldAddress as fold, roadOnly, trimAddress as trim, type Suggestion } from './addressRules.mts';
 
 const require = createRequire(import.meta.url);
+const hintKey = (city: string, street: string) => fold(city + '|' + street).replace(/[, ]+/g, ' ');
 type Directory = { cities: Map<string, string>; areas: Map<string, string> };
 type Input = Record<string, unknown>;
 type Place = { city: string; street: string; partial?: boolean; village?: boolean };
@@ -23,8 +24,6 @@ type Context = { interactive?: boolean; session?: object; diagnostics?: boolean 
 const include = ['Москва', 'Санкт-Петербург', 'Краснодар',
   ...regionalPlan().flatMap(r => r.cities.map(c => c.rule))];
 const config = { enabled: false, zones: [{ active: true, include }] };
-const fold = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
-const trim = (s: string) => s.replace(/^[ ,]+|[ ,]+$/g, '');
 let directory: Directory | undefined;
 function places() {
   if (directory) return directory;
@@ -97,43 +96,6 @@ function locality(raw: string): Place | null {
   return null;
 }
 
-// Reconstruct a street and optional building. Never forward the unmatched
-// tail, even if it has no apartment/phone marker. Unknown prose, initials,
-// a recipient's name before the address and ambiguous numbers stay local.
-const kind = '(?:ул(?:ица)?|пр-кт|просп(?:ект)?|пр-т|пер(?:еулок)?|пр-д|проезд|бульвар|б-р|набережная|наб|шоссе|ш|линия|площадь|пл|аллея|тупик|мкр|микрорайон)';
-const before = new RegExp('^' + kind + '(?:\\.\\s*|\\s+)', 'iu');
-const after = new RegExp('^' + kind + '\\.?(?=[ ,]|$)', 'iu');
-const road = /^(?:(?:большая|большой|малый|малая|верхняя|нижняя|старый|новый|красная|красный|академика|маршала|генерала|имени|\d{1,3}-(?:й|я|е)|\d{1,3} лет) )?[а-яё]{2,36}(?:-[а-яё]{2,30})?(?=[ ,]|$)|^(?:8 марта|9 мая|1905 года)(?=[ ,]|$)/iu;
-const building = /^(?:(?:дом|д|вл)\.?\s*|№\s*)?\d{1,4}(?!\d)(?:[а-яёa-z](?=$|[ ,./]|(?:к|стр)\d))?(?:\/\d{1,3}(?!\d))?(?:[, ]*(?:корпус|корп|к|строение|стр|литера|лит)\.?\s*\d{1,3}(?!\d)[а-яё]?(?=$|[ ,.]|(?:к|стр)\d)){0,2}/iu;
-const common = ['Тверская', 'Пушкина', 'Мира', 'Ленина', 'Ленинградское', 'Ленинский', 'Гагарина',
-  'Герцена', 'Советская', 'Московская', 'Невский', 'Победы', 'Садовая', 'Новослободская', 'Арбат',
-  'Кутузовский', 'Красная', 'Новая', 'Лесная', 'Свободы', 'Строителей', 'Садовническая', 'Молодёжная',
-  'Кирова', 'Жукова', 'Лермонтова', 'Гоголя', 'Маяковского', 'Чехова', 'Толстого', 'Чайковского',
-  'Дыбенко', 'Чапаева', 'Есенина', 'Горького', 'Космонавтов', 'Энгельса', 'Калинина', 'Октября',
-  '8 Марта', '9 Мая', '1905 года'].map(fold);
-function roadOnly(value: string) {
-  const type = before.exec(value)?.[0] || '';
-  const name = road.exec(value.slice(type.length))?.[0];
-  if (!name) return null;
-  let rest = trim(value.slice(type.length + name.length));
-  const suffix = after.exec(rest)?.[0] || '';
-  rest = trim(rest.slice(suffix.length));
-  if (type && suffix) return null;
-  const house = building.exec(rest)?.[0] || '';
-  if (rest && !house) return null;
-  // Require street-like wording for unlabelled input. In particular, an
-  // arbitrary single name in the street field is not a search query.
-  const stem = fold(name);
-  const recognizable = /(?:ая|яя|ый|ный|ский|ской|цкий|ное|кое|вое|овка|инка)$/iu.test(name) ||
-    /^(?:\d{1,3} лет |академика |маршала |генерала |имени )/iu.test(name) ||
-    common.some(word => word === stem || !house && word.startsWith(stem));
-  if (/^(?:тел|имя|контакт|клиент|получател|коммент|позвон|достав|заказ|курьер|код|домофон|подъезд|квартир|офис|этаж|остав|встреч|вход|пароль|секрет)/iu.test(name)) return null;
-  // Other syntactically valid roads can still be completed on this device.
-  // Do not relax the external filter for a surname or an unfamiliar word.
-  if (!recognizable && !type && !suffix && !house) return null;
-  const street = type + name + (suffix ? ' ' + suffix : '') + (house ? (value.includes(',') ? ', ' : ' ') + house : '');
-  return { street, hasHouse: !!house, localOnly: !recognizable };
-}
 export function address(body: Input): SafeAddress | null {
   const { city = '', street = '' } = body;
   if (typeof city !== 'string' || typeof street !== 'string' || city.length > 120 || street.length > 300 ||
@@ -234,12 +196,12 @@ export function createHints({ env = process.env, request = globalThis.fetch, clo
     const result = await localHints(safe);
     if (diagnostics) result.providerStatus = null;
     if (interactive !== true || env.SHADOW_MODE === 'training') return result;
-    // A street and house typed without a city can be searched, but cannot
-    // become a local delivery address until a locality has been selected.
+    // A recognised street is searchable before the house number is known.
+    // Without a city only the provider can supply the missing locality.
     const raw = body.street;
     const road = !safe && (body.city === undefined || body.city === '') && typeof raw === 'string' &&
       raw.length <= 300 && !/[\x00-\x1f\x7f]/.test(raw) && roadOnly(geo.toHouse(raw));
-    const hint = safe || (road && road.hasHouse ? { city: '', ...road } : null);
+    const hint = safe || (road ? { city: '', ...road } : null);
     if (!hint || hint.localOnly) return result;
     const key = env.SHADOW_YANDEX_SUGGEST_KEY?.trim(), domain = publicHost(env);
     const query = [hint.city, hint.street].filter(Boolean).join(', ');
@@ -264,10 +226,10 @@ export function createHints({ env = process.env, request = globalThis.fetch, clo
       for (const row of rows) {
         const city = geo.toHouse(row.city), street = geo.toHouse(row.street);
         if (!city || (city + street).includes(key)) continue;
-        merged.set(fold(city + '|' + street), { city, street, source: 'Яндекс Геосаджест', hasHouse: row.hasHouse === true });
+        merged.set(hintKey(city, street), { city, street, source: 'Яндекс Геосаджест', hasHouse: row.hasHouse === true });
       }
       for (const item of result.choices) {
-        const id = fold(item.city + '|' + item.street);
+        const id = hintKey(item.city, item.street);
         if (!merged.has(id)) merged.set(id, item);
       }
       result.choices = [...merged.values()].slice(0, 8);

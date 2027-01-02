@@ -89,3 +89,47 @@ export function display(city: string, street: string) {
   const number = houseLabel.exec(street)?.[1];
   return { place, context, line: number || street, houseOnly: !!number };
 }
+
+export const foldAddress = (s: string) => s.toLowerCase().replaceAll('ё', 'е');
+export const trimAddress = (s: string) => s.replace(/^[ ,]+|[ ,]+$/g, '');
+// Reconstruct a street and optional building. Never forward the unmatched
+// tail, even if it has no apartment/phone marker. Unknown prose, initials,
+// a recipient's name before the address and ambiguous numbers stay local.
+const kind = '(?:ул(?:ица)?|пр-кт|просп(?:ект)?|пр-т|пер(?:еулок)?|пр-д|проезд|бульвар|б-р|набережная|наб|шоссе|ш|линия|площадь|пл|аллея|тупик|мкр|микрорайон)';
+const before = new RegExp('^' + kind + '(?:\\.\\s*|\\s+)', 'iu');
+const after = new RegExp('^' + kind + '\\.?(?=[ ,]|$)', 'iu');
+const road = /^(?:(?:большая|большой|малый|малая|верхняя|нижняя|старый|новый|красная|красный|академика|маршала|генерала|имени|\d{1,3}-(?:й|я|е)|\d{1,3} лет) )?[а-яё]{2,36}(?:-[а-яё]{2,30})?(?=[ ,]|$)|^(?:8 марта|9 мая|1905 года)(?=[ ,]|$)/iu;
+export const building = /^(?:(?:дом|д|вл)\.?\s*|№\s*)?\d{1,4}(?!\d)(?:[а-яёa-z](?=$|[ ,./]|(?:к|стр)\d))?(?:\/\d{1,3}(?!\d))?(?:[, ]*(?:корпус|корп|к|строение|стр|литера|лит)\.?\s*\d{1,3}(?!\d)[а-яё]?(?=$|[ ,.]|(?:к|стр)\d)){0,2}/iu;
+const common = ['Тверская', 'Пушкина', 'Мира', 'Ленина', 'Ленинградское', 'Ленинский', 'Гагарина',
+  'Герцена', 'Советская', 'Московская', 'Невский', 'Победы', 'Садовая', 'Новослободская', 'Арбат',
+  'Кутузовский', 'Красная', 'Новая', 'Лесная', 'Свободы', 'Строителей', 'Садовническая', 'Молодёжная',
+  'Кирова', 'Жукова', 'Лермонтова', 'Гоголя', 'Маяковского', 'Чехова', 'Толстого', 'Чайковского',
+  'Дыбенко', 'Чапаева', 'Есенина', 'Горького', 'Космонавтов', 'Энгельса', 'Калинина', 'Октября',
+  '8 Марта', '9 Мая', '1905 года'].map(foldAddress);
+export function roadOnly(value: string, contextual = false) {
+  const type = before.exec(value)?.[0] || '';
+  const name = road.exec(value.slice(type.length))?.[0];
+  if (!name) return null;
+  let rest = trimAddress(value.slice(type.length + name.length));
+  const suffix = after.exec(rest)?.[0] || '';
+  rest = trimAddress(rest.slice(suffix.length));
+  if (type && suffix) return null;
+  const house = building.exec(rest)?.[0] || '';
+  if (rest && !house) return null;
+  // Require street-like wording for unlabelled input. In particular, an
+  // arbitrary single name in the street field is not a search query.
+  const stem = foldAddress(name);
+  // A partial city («Моск») or a village with a number («Ляхово 22»)
+  // must be resolved on its own, without prepending the form's city.
+  const known = common.includes(stem);
+  if (contextual && !type && !suffix && !known) return null;
+  const recognizable = /(?:ая|яя|ый|ный|ский|ской|цкий|ное|кое|вое|овка|инка)$/iu.test(name) ||
+    /^(?:\d{1,3} лет |академика |маршала |генерала |имени )/iu.test(name) ||
+    known || !house && common.some(word => word.startsWith(stem));
+  if (/^(?:тел|имя|контакт|клиент|получател|коммент|позвон|достав|заказ|курьер|код|домофон|подъезд|квартир|офис|этаж|остав|встреч|вход|пароль|секрет)/iu.test(name)) return null;
+  // Other syntactically valid roads can still be completed on this device.
+  // Do not relax the external filter for a surname or an unfamiliar word.
+  if (!recognizable && !type && !suffix && !house) return null;
+  const street = type + name + (suffix ? ' ' + suffix : '') + (house ? (value.includes(',') ? ', ' : ' ') + house : '');
+  return { street, hasHouse: !!house, localOnly: !recognizable };
+}

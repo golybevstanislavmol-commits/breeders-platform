@@ -91,6 +91,22 @@ async function start(env: NodeJS.ProcessEnv){
     if(transfer)require('./v2Import.cts').run(env,transfer)
       .then((ok: unknown)=>{transfer.state=ok?'verified':'failed'}).catch(()=>{transfer.state='failed'});
     stop=require('./background.cts').start({env,server,history,desk,store,sync,sites,orders,snapshot,photos,status,access});
+    // Short-lived release check using only public examples, with no user session or order data.
+    if(production(env))void (async()=>{
+      for(const [kind,city,street] of [
+        ['avenue','Москва','Проспект мира '],['house','Москва','Проспект мира 16'],
+        ['village','','ляхово 22'],['paste','','г. Москва, Варшавское шоссе д. 94']
+      ] as const){
+        const result=await suggest({city,street},{interactive:true,diagnostics:true,session:{}});
+        const rows=result.choices.filter((r:{source:string})=>r.source==='Яндекс Геосаджест');
+        const matched=rows.some((r:{street:string;city:string;hasHouse:boolean})=>kind==='village'
+          ?r.hasHouse&&/ляхово/iu.test(r.city)&&/22$/u.test(r.street)
+          :/москва/iu.test(r.city)&&(kind==='paste'?/варшавское.+94$/iu.test(r.street):
+            /мира/iu.test(r.street)&&(kind==='avenue'||(r.hasHouse&&/16$/u.test(r.street)))));
+        console.log('Address verification '+JSON.stringify({kind,status:result.providerStatus,
+          reason:result.providerReason,count:rows.length,matched}));
+      }
+    })().catch(()=>console.warn('Address verification unavailable'));
     if(production(env)&&/^\d{13}$/.test(env.LL_VERIFY_UNTIL||'')&&Date.now()<Number(env.LL_VERIFY_UNTIL)){
       for(const kind of ['village','control','paste'] as const){
         require('./desk.cts').geoCheck(suggest,kind)

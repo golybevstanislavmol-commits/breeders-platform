@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useQuery } from '@tanstack/react-query';
 import { toHouse } from '../../src/delivery/geo.js';
-import type { Suggestion } from '../addressRules.mts';
+import { roadOnly, type Suggestion } from '../addressRules.mts';
 import { query } from './query';
 
 type Input = HTMLInputElement;
@@ -153,8 +153,10 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     close();
     if (initial.length < 2) return;
     input.closest('label')?.after(list);
-    const parts = input === oneLine?.input ? { city: '', street: initial } : {
-      city: toHouse(fields?.read().city ?? city.value), street: input === city ? '' : toHouse(street.value)
+    const full = input === oneLine?.input;
+    const parts = {
+      city: full && !roadOnly(initial, true) ? '' : toHouse(fields?.read().city ?? city.value),
+      street: full ? initial : input === city ? '' : toHouse(street.value)
     };
     const revision = ++serial;
     open = { input, initial };
@@ -171,10 +173,9 @@ export function suggestions(city: Input, street: Input, refresh: () => void, fie
     input.autocomplete = 'off';
     input.addEventListener('blur', close, { signal });
     input.addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Escape') close(); }, { signal });
-    input.addEventListener('input', e => {
-      if (e instanceof InputEvent && e.isComposing) close();
-      else search(input);
-    }, { signal });
+    // Android may keep the word in composition while waiting for a choice.
+    // Debounce the lookup as usual, without committing the text or handling Enter.
+    input.addEventListener('input', () => search(input), { signal });
     input.addEventListener('change', () => search(input), { signal });
     input.addEventListener('compositionend', () => search(input), { signal });
   }

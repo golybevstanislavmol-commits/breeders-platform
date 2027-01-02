@@ -15,11 +15,11 @@ function sample(id,price){
   form_url:'https://epay.sberbank.ru/pp/pay_ru?orderId='+bank_id,edit_revision:0,order_id:id,public_code:'test',
   expires_at:new Date(Date.now()+500000),order_hash:fingerprint(o),amount_kopecks:total,credit_kopecks:0,total_kopecks:total};
  const db={query:async sql=>{assert.match(sql,/^SELECT/);return {rows:[sql.includes('FROM orders o JOIN')?o:l]}}};
- let paid=0,registered=true,inspections=0;
+ let paid=0,registered=true,inspections=0,closed=false;
  const r=reader({db,env,readState:async()=>({registered,state:'pending',id:bank_id}),
-  readPayments:async()=>new Map([[o.job.ref,{paid,total,due:total-paid,state:paid===0?'unpaid':paid===total?'paid':paid>total?'extra':'partial',closed:false}]]),
+  readPayments:async()=>new Map([[o.job.ref,{paid,total,due:total-paid,state:paid===0?'unpaid':paid===total?'paid':paid>total?'extra':'partial',closed}]]),
   inspect:async()=>{inspections++;return {...o.job,shipment:{paymentReady:true}}}});
- return {o,r,l,total,inspect:()=>inspections,pay:p=>paid=p,hold:()=>registered=false};
+ return {o,r,l,total,inspect:()=>inspections,pay:p=>paid=p,hold:()=>registered=false,close:()=>closed=true};
 }
 test('112. Ссылка доступна только после сверки. При изменении суммы и холде доступ снимается',async()=>{
  const {o,r,l,total,pay,hold,inspect}=sample(112,6283.2);
@@ -37,6 +37,16 @@ test('70. Полная оплата 1С блокирует ранее зарег
  const {o,r,l,total,pay,inspect}=sample(70,6247.5);pay(total);
  const a=await r.check(70);assert.equal(a.due,0);assert.equal(a.url,undefined);assert.equal(inspect(),0);
  const x=r.project(o);assert.equal(stateFor(x,l,balance(x,[l]),env),'paid');
+});
+test('Закрытый документ с полным поступлением погашает долг. Закрытие само по себе не подтверждает оплату',async()=>{
+ const {o,r,l,total,pay,close}=sample(70,6247.5);
+ close();l.ut_ambiguous=true;
+ for(const [paid,expected] of [[0,'review'],[total-1,'review'],[total,'paid'],[total+1,'overpaid']]){
+  pay(paid);
+  assert.equal((await r.check(70,true)).url,undefined);
+  const x=r.project(o),b=balance(x,[l]);
+  assert.equal(stateFor(x,l,b,env),expected);assert.ok(!usable(x,l,b,env));
+ }
 });
 test('Служебная проверка требует внутренний адрес, свежую подпись и не выдаёт банковские реквизиты',async()=>{
  const url='/internal/settlement/112/check/'+Date.now(),key='x'.repeat(48);

@@ -77,9 +77,13 @@ function balance(o,rows,fresh) {
   const newer=cache && !cache.stale && (!l?.ut_checked_at || new Date(cache.checked_at)>l.ut_checked_at);
   const ut=fresh || (newer?cache:null);
   const utPaid=Number(ut?.paid??l?.ut_paid??0);
-  const badUt=ut && (ut.closed || ut.state==='review' || Number(ut.total)!==total ||
+  // A closed document cannot authorize a charge. Its freshly verified
+  // full posting still settles an outstanding, uncaptured bank attempt.
+  const settled=ut?.verifiedPosting===true && !fresh && !bankPaid && utPaid>=total &&
+    rows.length===1 && l.state==='pending' && sameOrder(o,l);
+  const badUt=ut && (ut.closed && !settled || ut.state==='review' || Number(ut.total)!==total ||
       Number(ut.due)!==total-utPaid || !Number.isSafeInteger(utPaid) || utPaid<0);
-  const ambiguous=!!(badUt || (!fresh && l?.ut_ambiguous) ||
+  const ambiguous=!!(badUt || (!fresh && l?.ut_ambiguous && !settled) ||
     bankPaid && utPaid && (fresh ? !reflected(ut.credits,rows,utPaid) :
       utPaid>bankPaid || utPaid!==Number(l?.ut_paid) && utPaid!==bankPaid));
   const paid=bankPaid || utPaid;

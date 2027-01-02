@@ -70,7 +70,8 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
   if(!record||Date.now()-record.data.timestamp>ttl||record.raw!==keyFor(o))
     return {...o,exchange:'error'};
   const {total,paid,due,state,closed,timestamp}=record.data;
-  const ut_payment={total,paid,due,state,closed,checked_at:new Date(timestamp),stale:false};
+  const verifiedPosting=record.data.bank==='pending'&&paid>=total&&['paid','extra'].includes(state);
+  const ut_payment={total,paid,due,state,closed,verifiedPosting,checked_at:new Date(timestamp),stale:false};
   return {...o,ut_payment,exchange:record.job?'synced':'error',job:record.job||o.job};
  }
  async function load(id:number,observed?:Bank){
@@ -110,7 +111,7 @@ function reader({db,env,readState,readPayments,inspect=inspectOrder}:{
      link.public_code!==l.public_code||link.by_number!==l.by_number||
      digest(current,link)!==data.digest||+link.expires_at!==data.expires)return;
   memory.set(id,entry);
-  console.log('Payment reconciliation '+JSON.stringify({id,state:p.state,bank:b.state,phase,enabled:enabled(env)}));
+  console.log('Payment reconciliation '+JSON.stringify({id,state:p.state,bank:b.state,phase,closed:p.closed,enabled:enabled(env)}));
   return data;
  }
  async function check(id:number,force=false,observed?:Bank){
